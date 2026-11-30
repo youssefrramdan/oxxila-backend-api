@@ -129,5 +129,7 @@ export const listReturnsQueryValidator = [
       "refunded",
       "rejected",
     ]),
+  // Admin "returns for this order" lookups (order drawer); a bad id would otherwise 500 on cast.
+  query("order").optional().isMongoId().withMessage("Invalid order id"),
   validate,
 ];

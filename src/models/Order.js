@@ -101,6 +101,8 @@ const orderSchema = new mongoose.Schema(
     cancelledBy: { type: String, enum: ['user', 'admin'], default: null },
     createdBy: { type: mongoose.Schema.Types.ObjectId, ref: 'User', default: null },
     statusUpdatedBy: { type: mongoose.Schema.Types.ObjectId, ref: 'User', default: null },
+    // Created by src/scripts/seedTestDeliveredOrders.js — lets `--clean` find and remove them.
+    isTestSeed: { type: Boolean, default: false, select: false },
   },
   { timestamps: true }
 );

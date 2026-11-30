@@ -240,6 +240,9 @@ const formatEligibleOrder = (order, returnable) => {
     orderStatus: order.orderStatus,
     deliveredAt: order.deliveredAt,
     daysSinceDelivery,
+    // Lets the storefront show "N days left to return" without hard-coding the window.
+    returnWindowDays: RETURN_WINDOW_DAYS,
+    returnWindowEndsAt: deliveredAt ? getReturnWindowEnd(deliveredAt) : null,
     totalPrice: order.totalPrice,
     paymentMethod: order.paymentMethod,
     items: items.filter((i) => i.returnableQuantity > 0),
