@@ -24,6 +24,7 @@ import sendEmail from '../utils/email.js';
 import orderConfirmationTemplate from '../utils/emailTemplates/orderConfirmationTemplate.js';
 import logger from '../config/logger.js';
 import { refreshProductOffers, resolveProductPrice } from '../utils/productOffer.js';
+import { evaluatePromotions, getActivePromotions } from '../utils/promotions.js';
 import { mapBostaStateToPhase, normalizeBostaState, loadShipmentsForOrders } from './orderShipping.controller.js';
 import {
   buildOrderDeliveryEstimate,
@@ -787,8 +788,17 @@ export const prepareCheckoutFromCart = async (userId, addressInput) => {
     couponCode = null;
   }
 
+  // Automatic store promotions stack on top of the coupon (combined cap = subtotal).
+  const promotions = evaluatePromotions(await getActivePromotions(), {
+    lines: orderItems.map((item) => ({ price: item.price, quantity: item.quantity })),
+    subtotal,
+    otherDiscount: discountAmount,
+  });
+  discountAmount = roundMoney(discountAmount + promotions.promotionDiscount);
+  freeShipping = freeShipping || promotions.freeShipping;
+
   const shippingSnapshot = await buildShippingSnapshot(addressInput);
-  // freeShipping coupons waive zone/governorate shipping fees entirely
+  // freeShipping coupons / promotions waive zone/governorate shipping fees entirely
   const shippingPrice = freeShipping ? 0 : shippingSnapshot.shippingPrice;
   const shipping = {
     methodName: DEFAULT_SHIPPING_METHOD_NAME,
@@ -1366,9 +1376,70 @@ export const createOrderB2B = asyncHandler(async (req, res, next) => {
  * @route   GET /api/v1/orders/my-orders
  * @access  Private
  */
+/** `?group=` shortcuts for the customer orders page (Express 5's simple parser has no `[in]`). */
+const MY_ORDER_STATUS_GROUPS = {
+  active: ['pending', 'confirmed', 'processing', 'shipped', 'out_for_delivery', 'failed_attempt'],
+  delivered: ['delivered'],
+  cancelled: ['cancelled'],
+};
+const MY_ORDER_ITEM_PREVIEW_LIMIT = 4;
+
 export const getMyOrders = asyncHandler(async (req, res) => {
-  const { data, pagination } = await listOrders(req, { user: req.user._id });
-  sendResponse(res, { message: 'Orders retrieved successfully', data, pagination });
+  const userId = req.user._id;
+  // ApiFeatures.filter() merges every query key into the Mongo filter AFTER `{ user }`,
+  // so a raw `?user=<id>` would override ownership. Strip it along with our own `group` key.
+  const { user: _ignoredUser, group, ...query } = req.query;
+
+  const filter = { user: userId };
+  if (group && MY_ORDER_STATUS_GROUPS[group]) {
+    filter.orderStatus = { $in: MY_ORDER_STATUS_GROUPS[group] };
+    delete query.orderStatus;
+  } else if (group === 'returns') {
+    // Orders already marked returned, plus any order with a return request on file.
+    const orderIdsWithReturns = await ReturnRequest.distinct('order', { user: userId });
+    filter.$or = [
+      { orderStatus: { $in: ['returned', 'partially_returned'] } },
+      { _id: { $in: orderIdsWithReturns } },
+    ];
+    delete query.orderStatus;
+  }
+
+  const { data, pagination } = await listOrders({ query }, filter);
+
+  // List rows project items out; attach a few thumbnails for the order cards.
+  const previews = data.length
+    ? await Order.aggregate([
+        { $match: { _id: { $in: data.map((order) => order._id) } } },
+        {
+          $project: {
+            itemPreviews: {
+              $slice: [
+                {
+                  $map: {
+                    input: '$items',
+                    as: 'item',
+                    in: {
+                      name: '$$item.name',
+                      nameEn: '$$item.nameEn',
+                      nameAr: '$$item.nameAr',
+                      image: '$$item.image',
+                    },
+                  },
+                },
+                MY_ORDER_ITEM_PREVIEW_LIMIT,
+              ],
+            },
+          },
+        },
+      ])
+    : [];
+  const previewById = new Map(previews.map((row) => [String(row._id), row.itemPreviews ?? []]));
+  const withPreviews = data.map((order) => ({
+    ...order,
+    itemPreviews: previewById.get(String(order._id)) ?? [],
+  }));
+
+  sendResponse(res, { message: 'Orders retrieved successfully', data: withPreviews, pagination });
 });
 
 /**

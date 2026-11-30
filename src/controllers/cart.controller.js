@@ -7,6 +7,7 @@ import ApiError from '../utils/apiError.js';
 import sendResponse from '../utils/apiResponse.js';
 import { getCartSubtotal, getStoreCreditBalance, computeStoreCreditApplied } from './order.controller.js';
 import { refreshProductOffers, resolveProductPrice } from '../utils/productOffer.js';
+import { evaluatePromotions, getActivePromotions } from '../utils/promotions.js';
 
 const PRODUCT_CART_SELECT = 'name nameEn nameAr slug images price priceAfterDiscount offerEndsAt stock isActive';
 
@@ -70,6 +71,9 @@ const formatCartResponse = (result) => ({
   discountValue: result.discountValue ?? null,
   freeShipping: Boolean(result.freeShipping),
   discountAmount: result.cart.discountAmount,
+  // Automatic store promotions (buy X get Y / free shipping over N) — see utils/promotions.js.
+  promotionDiscount: result.promotionDiscount ?? 0,
+  promotion: result.promotion ?? { buyXGetY: null, freeShipping: null },
   storeCreditBalance: result.storeCreditBalance ?? 0,
   storeCreditApplied: result.storeCreditApplied ?? 0,
   subtotal: result.subtotal,
@@ -134,7 +138,15 @@ const getUpdatedCart = async (userId) => {
 
   const finalSubtotal = getCartSubtotal(cart);
   const couponDiscount = cart.discountAmount || 0;
-  const payableBeforeCredit = Math.max(0, finalSubtotal - couponDiscount);
+  const promotions = evaluatePromotions(await getActivePromotions(), {
+    lines: cart.items.map((item) => ({ price: item.price, quantity: item.quantity })),
+    subtotal: finalSubtotal,
+    otherDiscount: couponDiscount,
+  });
+  const payableBeforeCredit = Math.max(
+    0,
+    finalSubtotal - couponDiscount - promotions.promotionDiscount
+  );
   const storeCreditBalance = await getStoreCreditBalance(userId);
   const { storeCreditApplied, payableAfterCredit } = computeStoreCreditApplied(
     storeCreditBalance,
@@ -149,7 +161,9 @@ const getUpdatedCart = async (userId) => {
     totalPrice: payableAfterCredit,
     discountType,
     discountValue,
-    freeShipping,
+    freeShipping: freeShipping || promotions.freeShipping,
+    promotionDiscount: promotions.promotionDiscount,
+    promotion: promotions.summary,
   };
 };
 
@@ -205,6 +219,7 @@ const priceGuestLines = async (rawItems) => {
 
 export const previewGuestCart = asyncHandler(async (req, res) => {
   const { lines, subtotal } = await priceGuestLines(req.body?.items);
+  const promotions = evaluatePromotions(await getActivePromotions(), { lines, subtotal });
 
   sendResponse(res, {
     message: 'Guest cart priced successfully',
@@ -212,12 +227,14 @@ export const previewGuestCart = asyncHandler(async (req, res) => {
       items: lines,
       couponCode: null,
       discountType: null,
-      freeShipping: false,
+      freeShipping: promotions.freeShipping,
       discountAmount: 0,
+      promotionDiscount: promotions.promotionDiscount,
+      promotion: promotions.summary,
       storeCreditBalance: 0,
       storeCreditApplied: 0,
       subtotal,
-      totalPrice: subtotal,
+      totalPrice: Math.max(0, Math.round((subtotal - promotions.promotionDiscount) * 100) / 100),
     },
   });
 });
