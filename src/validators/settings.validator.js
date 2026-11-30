@@ -73,6 +73,13 @@ export const updateDeliverySettingsValidator = [
   validate,
 ];
 
+export const updateCertificateSettingsValidator = [
+  body('titleEn').optional().trim().isLength({ max: 120 }).withMessage('titleEn cannot exceed 120 characters'),
+  body('titleAr').optional().trim().isLength({ max: 120 }).withMessage('titleAr cannot exceed 120 characters'),
+  body('removeFile').optional().isBoolean().withMessage('removeFile must be a boolean'),
+  validate,
+];
+
 export const updateInstagramSettingsValidator = [
   body('posts')
     .optional()

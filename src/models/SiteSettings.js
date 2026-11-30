@@ -131,6 +131,12 @@ const siteSettingsSchema = new mongoose.Schema(
         message: `instagramPosts must contain exactly ${INSTAGRAM_SLOTS} items`,
       },
     },
+    /** Ministry of Health certificate (image or PDF) shown from the Docs "Authenticity Seal" button. */
+    healthCertificate: {
+      fileUrl: { type: String, default: '', trim: true },
+      titleEn: { type: String, default: '', trim: true, maxlength: 120 },
+      titleAr: { type: String, default: '', trim: true, maxlength: 120 },
+    },
     /** Landing "How it works" section. */
     howItWorks: {
       title: { type: String, default: 'How it works', trim: true, maxlength: 120 },

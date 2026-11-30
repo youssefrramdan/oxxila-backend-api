@@ -11,6 +11,8 @@ import {
   updateSocialSettings,
   getInstagramSettings,
   updateInstagramSettings,
+  getCertificateSettings,
+  updateCertificateSettings,
   getDeliverySettings,
   updateDeliverySettings,
   getHowItWorksSettings,
@@ -25,6 +27,7 @@ import {
   updateContactSettingsValidator,
   updateSocialSettingsValidator,
   updateInstagramSettingsValidator,
+  updateCertificateSettingsValidator,
   updateDeliverySettingsValidator,
   updateHowItWorksSettingsValidator,
   updateUtilityBarSettingsValidator,
@@ -37,6 +40,11 @@ const router = Router();
 const instagramUpload = createUploader('oxxila/settings/instagram', {
   allowedFormats: ['jpeg', 'jpg', 'png', 'webp'],
   maxFileSizeMB: 10,
+});
+
+const certificateUpload = createUploader('oxxila/settings/certificate', {
+  allowedFormats: ['jpeg', 'jpg', 'png', 'webp', 'pdf'],
+  maxFileSizeMB: 15,
 });
 
 const howItWorksUpload = createUploader('oxxila/settings/how-it-works', {
@@ -88,8 +96,20 @@ router.put(
   updateDeliverySettings,
 );
 
+// Ministry of Health certificate
+router.get('/certificate', getCertificateSettings);
+router.put(
+  '/certificate',
+  protectedRoutes,
+  allowTo('admin'),
+  requirePermission('websiteContent', 'update'),
+  certificateUpload.single('certificateFile'),
+  updateCertificateSettingsValidator,
+  updateCertificateSettings,
+);
+
 // Instagram grid
-router.get('/instagram', getInstagramSettings);
+router.get('/instagram', getInstagramSettings)
 router.put(
   '/instagram',
   protectedRoutes,

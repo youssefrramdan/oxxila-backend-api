@@ -10,6 +10,8 @@ const normalizeItems = (items) => {
   return items.map((item) => ({
     title: String(item?.title ?? '').trim(),
     description: String(item?.description ?? '').trim(),
+    titleAr: String(item?.titleAr ?? '').trim(),
+    descriptionAr: String(item?.descriptionAr ?? '').trim(),
   }));
 };
 
@@ -21,8 +23,14 @@ const toPublicSection = (section) => ({
   items: (section.items ?? []).map((item) => ({
     title: item.title ?? '',
     description: item.description ?? '',
+    titleAr: item.titleAr ?? '',
+    descriptionAr: item.descriptionAr ?? '',
   })),
   buttonLabel: section.buttonLabel ?? '',
+  titleAr: section.titleAr ?? '',
+  subtitleAr: section.subtitleAr ?? '',
+  bodyAr: section.bodyAr ?? '',
+  buttonLabelAr: section.buttonLabelAr ?? '',
 });
 
 const toPublicPage = (doc) => {
@@ -31,6 +39,8 @@ const toPublicPage = (doc) => {
     slug: plain.slug,
     title: plain.title ?? '',
     subtitle: plain.subtitle ?? '',
+    titleAr: plain.titleAr ?? '',
+    subtitleAr: plain.subtitleAr ?? '',
     sections: (plain.sections ?? []).map(toPublicSection),
     isPublished: Boolean(plain.isPublished),
     updatedAt: plain.updatedAt,
@@ -84,11 +94,21 @@ export const getContentPages = asyncHandler(async (req, res) => {
     req.user?.role === 'admin' && String(req.query.includeDrafts) === 'true';
 
   const filter = includeDrafts ? {} : { isPublished: true };
+
+  // ?full=true&slugs=about,privacy → complete pages (sections included) in ONE request, so the
+  // Docs page doesn't need a round-trip per policy.
+  const full = String(req.query.full) === 'true';
+  const slugs = String(req.query.slugs ?? '')
+    .split(',')
+    .map((slug) => slug.trim())
+    .filter((slug) => CONTENT_PAGE_SLUGS.includes(slug));
+  if (slugs.length > 0) filter.slug = { $in: slugs };
+
   const pages = await ContentPage.find(filter).sort({ slug: 1 }).lean();
 
   sendResponse(res, {
     message: 'Content pages retrieved successfully',
-    data: pages.map(toListItem),
+    data: pages.map(full ? toPublicPage : toListItem),
   });
 });
 
@@ -138,6 +158,8 @@ export const updateContentPage = asyncHandler(async (req, res, next) => {
 
   if (req.body.title !== undefined) page.title = String(req.body.title).trim();
   if (req.body.subtitle !== undefined) page.subtitle = String(req.body.subtitle ?? '').trim();
+  if (req.body.titleAr !== undefined) page.titleAr = String(req.body.titleAr ?? '').trim();
+  if (req.body.subtitleAr !== undefined) page.subtitleAr = String(req.body.subtitleAr ?? '').trim();
   if (req.body.isPublished !== undefined) {
     page.isPublished = req.body.isPublished === true || req.body.isPublished === 'true';
   }
@@ -147,14 +169,35 @@ export const updateContentPage = asyncHandler(async (req, res, next) => {
       return next(new ApiError('sections must be an array', 400));
     }
 
-    page.sections = req.body.sections.map((section, index) => ({
-      key: String(section?.key ?? `section-${index + 1}`).trim() || `section-${index + 1}`,
-      title: String(section?.title ?? '').trim(),
-      subtitle: String(section?.subtitle ?? '').trim(),
-      body: String(section?.body ?? ''),
-      items: normalizeItems(section?.items),
-      buttonLabel: String(section?.buttonLabel ?? '').trim(),
-    }));
+    const existingByKey = new Map((page.sections ?? []).map((s) => [s.key, s]));
+    // Arabic fields not sent by an older admin form are kept from the stored section (never wiped).
+    const keepAr = (incoming, stored, field) =>
+      String(incoming?.[field] !== undefined ? incoming[field] : (stored?.[field] ?? '')).trim();
+
+    page.sections = req.body.sections.map((section, index) => {
+      const key = String(section?.key ?? `section-${index + 1}`).trim() || `section-${index + 1}`;
+      const stored = existingByKey.get(key);
+      const items = normalizeItems(section?.items).map((item, i) => ({
+        ...item,
+        titleAr: section?.items?.[i]?.titleAr !== undefined ? item.titleAr : (stored?.items?.[i]?.titleAr ?? ''),
+        descriptionAr:
+          section?.items?.[i]?.descriptionAr !== undefined
+            ? item.descriptionAr
+            : (stored?.items?.[i]?.descriptionAr ?? ''),
+      }));
+      return {
+        key,
+        title: String(section?.title ?? '').trim(),
+        subtitle: String(section?.subtitle ?? '').trim(),
+        body: String(section?.body ?? ''),
+        items,
+        buttonLabel: String(section?.buttonLabel ?? '').trim(),
+        titleAr: keepAr(section, stored, 'titleAr'),
+        subtitleAr: keepAr(section, stored, 'subtitleAr'),
+        bodyAr: keepAr(section, stored, 'bodyAr'),
+        buttonLabelAr: keepAr(section, stored, 'buttonLabelAr'),
+      };
+    });
     page.markModified('sections');
   }
 

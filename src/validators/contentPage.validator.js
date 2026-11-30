@@ -22,6 +22,18 @@ export const updateContentPageValidator = [
     .trim()
     .isLength({ max: 500 })
     .withMessage('subtitle cannot exceed 500 characters'),
+  body('titleAr').optional().trim().isLength({ max: 200 }).withMessage('titleAr cannot exceed 200 characters'),
+  body('subtitleAr')
+    .optional()
+    .trim()
+    .isLength({ max: 500 })
+    .withMessage('subtitleAr cannot exceed 500 characters'),
+  body('sections.*.titleAr').optional().trim().isLength({ max: 200 }),
+  body('sections.*.subtitleAr').optional().trim().isLength({ max: 500 }),
+  body('sections.*.bodyAr').optional().isString().isLength({ max: 20000 }),
+  body('sections.*.buttonLabelAr').optional().trim().isLength({ max: 120 }),
+  body('sections.*.items.*.titleAr').optional().trim().isLength({ max: 200 }),
+  body('sections.*.items.*.descriptionAr').optional().trim().isLength({ max: 2000 }),
   body('isPublished')
     .optional()
     .isBoolean()

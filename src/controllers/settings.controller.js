@@ -43,6 +43,12 @@ const toDelivery = (doc) => ({
   maxDays: doc.delivery?.maxDays ?? 5,
 });
 
+const toCertificate = (doc) => ({
+  fileUrl: doc.healthCertificate?.fileUrl ?? '',
+  titleEn: doc.healthCertificate?.titleEn ?? '',
+  titleAr: doc.healthCertificate?.titleAr ?? '',
+});
+
 const toInstagramPosts = (doc) =>
   (doc.instagramPosts ?? []).map((post, index) => ({
     index,
@@ -126,6 +132,7 @@ const toPublicSettings = (doc) => {
     howItWorks: toHowItWorks(plain),
     delivery: toDelivery(plain),
     utilityBar: toUtilityBar(plain),
+    certificate: toCertificate(plain),
     updatedAt: plain.updatedAt,
   };
 };
@@ -328,6 +335,64 @@ export const updateDeliverySettings = asyncHandler(async (req, res) => {
   sendResponse(res, {
     message: 'Delivery settings updated successfully',
     data: toDelivery(settings),
+  });
+});
+
+/**
+ * @desc    Get the Ministry of Health certificate (file URL + optional captions)
+ * @route   GET /api/v1/settings/certificate
+ * @access  Public
+ */
+export const getCertificateSettings = asyncHandler(async (_req, res) => {
+  const settings = await SiteSettings.getSingleton();
+  sendResponse(res, {
+    message: 'Certificate settings retrieved successfully',
+    data: toCertificate(settings),
+  });
+});
+
+/**
+ * @desc    Update the Ministry of Health certificate
+ * @route   PUT /api/v1/settings/certificate
+ * @access  Admin
+ *
+ * Multipart: `certificateFile` (jpeg/png/webp/pdf), `titleEn`, `titleAr`, `removeFile=true` to clear.
+ */
+export const updateCertificateSettings = asyncHandler(async (req, res) => {
+  const settings = await SiteSettings.getSingleton();
+  const current = settings.healthCertificate ?? {};
+
+  const uploaded = req.file ?? req.files?.certificateFile?.[0];
+  const removeFile = req.body.removeFile === true || String(req.body.removeFile) === 'true';
+
+  let fileUrl = current.fileUrl ?? '';
+  if (uploaded?.path) fileUrl = uploaded.path;
+  else if (removeFile) fileUrl = '';
+
+  settings.healthCertificate = {
+    fileUrl,
+    titleEn: req.body.titleEn !== undefined ? String(req.body.titleEn).trim() : (current.titleEn ?? ''),
+    titleAr: req.body.titleAr !== undefined ? String(req.body.titleAr).trim() : (current.titleAr ?? ''),
+  };
+  settings.markModified('healthCertificate');
+  await settings.save();
+
+  recordAdminActivity(req, {
+    tab: 'settings',
+    action: 'update',
+    resourceType: 'siteSettings',
+    resourceId: 'certificate',
+    resourceLabel: 'Health certificate',
+    summary: uploaded?.path
+      ? 'Uploaded the Ministry of Health certificate'
+      : removeFile
+        ? 'Removed the Ministry of Health certificate'
+        : 'Updated certificate captions',
+  });
+
+  sendResponse(res, {
+    message: 'Certificate settings updated successfully',
+    data: toCertificate(settings),
   });
 });
 

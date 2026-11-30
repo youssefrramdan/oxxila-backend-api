@@ -21,6 +21,9 @@ const sectionItemSchema = new mongoose.Schema(
   {
     title: { type: String, default: '', trim: true, maxlength: 200 },
     description: { type: String, default: '', trim: true, maxlength: 2000 },
+    // Arabic copy (storefront shows it when the language is Arabic; falls back to the English fields)
+    titleAr: { type: String, default: '', trim: true, maxlength: 200 },
+    descriptionAr: { type: String, default: '', trim: true, maxlength: 2000 },
   },
   { _id: false },
 );
@@ -33,6 +36,10 @@ const sectionSchema = new mongoose.Schema(
     body: { type: String, default: '', trim: true, maxlength: 20000 },
     items: { type: [sectionItemSchema], default: [] },
     buttonLabel: { type: String, default: '', trim: true, maxlength: 120 },
+    titleAr: { type: String, default: '', trim: true, maxlength: 200 },
+    subtitleAr: { type: String, default: '', trim: true, maxlength: 500 },
+    bodyAr: { type: String, default: '', trim: true, maxlength: 20000 },
+    buttonLabelAr: { type: String, default: '', trim: true, maxlength: 120 },
   },
   { _id: false },
 );
@@ -48,6 +55,8 @@ const contentPageSchema = new mongoose.Schema(
     },
     title: { type: String, required: true, trim: true, maxlength: 200 },
     subtitle: { type: String, default: '', trim: true, maxlength: 500 },
+    titleAr: { type: String, default: '', trim: true, maxlength: 200 },
+    subtitleAr: { type: String, default: '', trim: true, maxlength: 500 },
     sections: {
       type: [sectionSchema],
       default: [],
@@ -58,18 +67,30 @@ const contentPageSchema = new mongoose.Schema(
 );
 
 /** Empty shells only — never overwrites seeded / admin CMS data. */
-contentPageSchema.statics.ensureDefaults = async function ensureDefaults() {
-  for (const slug of CONTENT_PAGE_SLUGS) {
-    const exists = await this.exists({ slug });
-    if (exists) continue;
-    await this.create({
-      slug,
-      title: PAGE_SHELL_TITLES[slug] ?? slug,
-      subtitle: '',
-      sections: [],
-      isPublished: true,
+// Runs once per process: every public page request used to repeat these queries (5 sequential DB
+// round-trips), which made the Docs page take seconds to load.
+let defaultsPromise = null;
+
+contentPageSchema.statics.ensureDefaults = function ensureDefaults() {
+  if (!defaultsPromise) {
+    defaultsPromise = (async () => {
+      for (const slug of CONTENT_PAGE_SLUGS) {
+        const exists = await this.exists({ slug });
+        if (exists) continue;
+        await this.create({
+          slug,
+          title: PAGE_SHELL_TITLES[slug] ?? slug,
+          subtitle: '',
+          sections: [],
+          isPublished: true,
+        });
+      }
+    })().catch((error) => {
+      defaultsPromise = null; // retry on the next request
+      throw error;
     });
   }
+  return defaultsPromise;
 };
 
 contentPageSchema.statics.isValidSlug = function isValidSlug(slug) {
