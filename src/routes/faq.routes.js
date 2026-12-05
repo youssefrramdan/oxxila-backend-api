@@ -2,6 +2,7 @@
 import { Router } from 'express';
 import {
   getProductFaqs,
+  getAdminFaqs,
   createFaq,
   updateFaq,
   deleteFaq,
@@ -18,6 +19,9 @@ import { protectedRoutes, allowTo } from '../middlewares/auth.middleware.js';
 import { requirePermission } from '../middlewares/permission.middleware.js';
 
 const router = Router();
+
+// Dashboard list: every FAQ (active and hidden), optionally ?product=<id>
+router.get('/', protectedRoutes, allowTo('admin'), requirePermission('faqs', 'read'), getAdminFaqs);
 
 router.put(
   '/:id',

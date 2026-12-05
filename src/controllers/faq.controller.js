@@ -38,6 +38,29 @@ export const getProductFaqs = asyncHandler(async (req, res, next) => {
   });
 });
 
+// @desc    List FAQs for the dashboard (active and hidden), optionally for one product
+// @route   GET /api/v1/faqs?product=<id>
+// @access  Admin
+export const getAdminFaqs = asyncHandler(async (req, res, next) => {
+  const filter = {};
+  const productId = typeof req.query.product === 'string' ? req.query.product.trim() : '';
+  if (productId) {
+    if (!/^[a-f\d]{24}$/i.test(productId)) return next(new ApiError('Invalid product id', 400));
+    filter.product = productId;
+  }
+
+  const faqs = await FAQ.find(filter)
+    .sort({ updatedAt: -1 })
+    .limit(1000)
+    .populate('product', 'name')
+    .lean();
+
+  sendResponse(res, {
+    message: 'FAQs retrieved successfully',
+    data: faqs,
+  });
+});
+
 // @desc    Create FAQ for a product
 // @route   POST /api/v1/products/:productId/faqs
 // @access  Admin
