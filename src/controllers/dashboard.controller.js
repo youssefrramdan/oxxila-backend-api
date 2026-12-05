@@ -163,6 +163,34 @@ const buildKpis = async (days) => {
 
 const formatWeekKey = (year, week) => `${year}-W${String(week).padStart(2, '0')}`;
 
+/** ISO week-numbering year and week of a date (UTC). */
+const isoWeekOf = (date) => {
+  const day = new Date(Date.UTC(date.getUTCFullYear(), date.getUTCMonth(), date.getUTCDate()));
+  day.setUTCDate(day.getUTCDate() + 4 - (day.getUTCDay() || 7));
+  const year = day.getUTCFullYear();
+  const week = Math.ceil(((day - Date.UTC(year, 0, 1)) / 86400000 + 1) / 7);
+  return { year, week };
+};
+
+/** Every ISO week touching [start, end], weeks without orders as zero (like the daily series). */
+const fillWeeklySeries = (rows, start, end) => {
+  const bucketMap = new Map(rows.map((row) => [formatWeekKey(row._id.year, row._id.week), row]));
+  const keys = [];
+  const cursor = startOfUtcDay(start);
+  const last = startOfUtcDay(end);
+  while (cursor <= last) {
+    const { year, week } = isoWeekOf(cursor);
+    const key = formatWeekKey(year, week);
+    if (keys[keys.length - 1] !== key) keys.push(key);
+    cursor.setUTCDate(cursor.getUTCDate() + 1);
+  }
+  return keys.map((key) => ({
+    date: key,
+    revenue: roundMoney(bucketMap.get(key)?.revenue ?? 0),
+    orders: bucketMap.get(key)?.orders ?? 0,
+  }));
+};
+
 const fillDailySeries = (rows, start, end) => {
   const bucketMap = new Map(rows.map((row) => [row._id, row]));
   const series = [];
@@ -211,11 +239,7 @@ const buildRevenueChart = async (days, interval) => {
     return {
       interval,
       periodDays: days,
-      points: rows.map((row) => ({
-        date: formatWeekKey(row._id.year, row._id.week),
-        revenue: roundMoney(row.revenue),
-        orders: row.orders,
-      })),
+      points: fillWeeklySeries(rows, currentStart, end),
     };
   }
 
