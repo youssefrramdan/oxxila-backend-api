@@ -4,6 +4,7 @@ import jwt from 'jsonwebtoken';
 import asyncHandler from 'express-async-handler';
 import passport from 'passport';
 import User from '../models/User.js';
+import { onUserCreated } from '../utils/loyalty.js';
 import RefreshToken from '../models/RefreshToken.js';
 import ApiError from '../utils/apiError.js';
 import sendResponse from '../utils/apiResponse.js';
@@ -33,7 +34,11 @@ export const register = asyncHandler(async (req, res, next) => {
   if (await User.findOne({ email: req.body.email })) {
     return next(new ApiError('Email already in use', 409));
   }
-  const user = await User.create(req.body);
+  // Whitelist: never let a public signup set role, points, referral fields, etc.
+  const { name, email, password, phone, ref, locale } = req.body;
+  const user = await User.create({ name, email, password, phone });
+  // Invite code + signup bonus + welcome email (never fails the signup).
+  await onUserCreated(user, { referralCode: ref, locale: locale === 'en' ? 'en' : 'ar' });
   sendResponse(res, {
     statusCode: 201,
     message: 'Registered successfully',

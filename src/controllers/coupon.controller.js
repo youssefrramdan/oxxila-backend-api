@@ -18,17 +18,28 @@ import {
  * @access  Admin
  */
 export const getCoupons = asyncHandler(async (req, res) => {
-  const features = new ApiFeatures(Coupon.find(), req.query).filter().sort().limitFields();
+  const features = new ApiFeatures(
+    Coupon.find().populate('owner', 'name email').populate('assignedTo', 'name email'),
+    req.query
+  )
+    .filter()
+    .sort()
+    .limitFields();
 
   await features.paginate();
 
-  const coupons = await features.mongooseQuery;
+  const [coupons, sourceRows] = await Promise.all([
+    features.mongooseQuery,
+    // Totals per coupon type, for the dashboard's type filter tabs.
+    Coupon.aggregate([{ $group: { _id: { $ifNull: ['$source', 'admin'] }, count: { $sum: 1 } } }]),
+  ]);
   const pagination = features.getPaginationResult();
+  const sourceCounts = Object.fromEntries(sourceRows.map((row) => [row._id, row.count]));
 
   sendResponse(res, {
     message: 'Coupons retrieved successfully',
     data: coupons,
-    pagination: { ...pagination, results: coupons.length },
+    pagination: { ...pagination, results: coupons.length, sourceCounts },
   });
 });
 

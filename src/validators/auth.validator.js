@@ -14,7 +14,8 @@ export const registerValidator = [
   body('email').trim().isEmail().withMessage('Valid email is required').normalizeEmail(),
   passwordRule('password'),
   body('phone').notEmpty().withMessage('Please provide phone number'),
-  body('role').optional().isIn(['user', 'admin']).withMessage('Invalid role'),
+  body('ref').optional({ values: 'falsy' }).isString().isLength({ max: 20 }).withMessage('Invalid invite code'),
+  body('locale').optional().isIn(['ar', 'en']),
   validate,
 ];
 

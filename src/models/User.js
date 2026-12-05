@@ -57,6 +57,18 @@ const userSchema = new Schema(
     active: { type: Boolean, default: true },
     storeCreditBalance: { type: Number, default: 0, min: 0 },
 
+    // --- Loyalty / referral ---
+    /** Personal invite code (same as the referral coupon code). */
+    referralCode: { type: String, uppercase: true, trim: true, unique: true, sparse: true },
+    referralCoupon: { type: Schema.Types.ObjectId, ref: 'Coupon', default: null },
+    /** Who invited this customer (set when they sign up through an invite link). */
+    referredBy: { type: Schema.Types.ObjectId, ref: 'User', default: null },
+    /** Confirmed, spendable points (pending points live in PointsTransaction). */
+    pointsBalance: { type: Number, default: 0, min: 0 },
+    onboarding: {
+      rewardsTourSeenAt: { type: Date, default: null },
+    },
+
     phone: { type: String, trim: true, maxlength: 30, default: '' },
 
     // Each item gets its own _id (default) for checkout address selection.

@@ -1,0 +1,83 @@
+// src/routes/loyalty.routes.js
+import { Router } from 'express';
+import { body, param } from 'express-validator';
+import {
+  adjustUserPoints,
+  createReward,
+  deleteReward,
+  getInvite,
+  getMyLoyalty,
+  getMySummary,
+  getSettings,
+  getUserLoyalty,
+  listRewards,
+  markTourSeen,
+  redeemMyReward,
+  updateReward,
+  updateSettings,
+} from '../controllers/loyalty.controller.js';
+import { protectedRoutes, allowTo } from '../middlewares/auth.middleware.js';
+import { requirePermission } from '../middlewares/permission.middleware.js';
+import validate from '../middlewares/validate.middleware.js';
+import { REWARD_TYPES } from '../models/Reward.js';
+
+const router = Router();
+
+const idParam = [param('id').isMongoId().withMessage('Invalid id'), validate];
+const nonNegative = (field) => body(field).optional().toFloat().isFloat({ min: 0 }).withMessage(`${field} must be 0 or more`);
+const settingsValidator = [
+  body('enabled').optional().isBoolean().toBoolean(),
+  body('referralDiscountType').optional().isIn(['percentage', 'fixed']),
+  nonNegative('referralDiscountValue'),
+  nonNegative('referralMinOrder'),
+  ...['firstOrderPoints', 'repeatCustomerPoints', 'selfUsePoints', 'ownPurchasePoints', 'signupBonusPoints'].map(
+    (field) => body(field).optional().toInt().isInt({ min: 0, max: 100000 }).withMessage(`${field} must be 0-100000`)
+  ),
+  body('referralDiscountValue').custom((value, { req }) => {
+    if (req.body.referralDiscountType === 'percentage' && Number(value) > 100) {
+      throw new Error('Percentage cannot exceed 100');
+    }
+    return true;
+  }),
+  validate,
+];
+const rewardValidator = (optional) => {
+  const maybe = (chain) => (optional ? chain.optional() : chain);
+  return [
+    maybe(body('nameEn')).isString().trim().isLength({ min: 2, max: 80 }),
+    maybe(body('nameAr')).isString().trim().isLength({ min: 2, max: 80 }),
+    maybe(body('type')).isIn(REWARD_TYPES),
+    maybe(body('pointsCost')).toInt().isInt({ min: 1, max: 1000000 }),
+    nonNegative('value'),
+    nonNegative('minOrderAmount'),
+    body('validityDays').optional().toInt().isInt({ min: 1, max: 365 }),
+    body('product').optional({ values: 'null' }).isMongoId(),
+    body('isActive').optional().isBoolean().toBoolean(),
+    body('sortOrder').optional().toInt().isInt(),
+    validate,
+  ];
+};
+
+// Public
+router.get('/invite/:code', param('code').isLength({ min: 3, max: 20 }), validate, getInvite);
+
+router.use(protectedRoutes);
+
+// Customer
+router.get('/me/summary', getMySummary);
+router.get('/me', getMyLoyalty);
+router.patch('/me/onboarding', markTourSeen);
+router.post('/rewards/:id/redeem', idParam, redeemMyReward);
+
+// Admin
+router.use(allowTo('admin'));
+router.get('/settings', requirePermission('loyalty', 'read'), getSettings);
+router.put('/settings', requirePermission('loyalty', 'update'), settingsValidator, updateSettings);
+router.get('/rewards', requirePermission('loyalty', 'read'), listRewards);
+router.post('/rewards', requirePermission('loyalty', 'create'), rewardValidator(false), createReward);
+router.put('/rewards/:id', requirePermission('loyalty', 'update'), idParam, rewardValidator(true), updateReward);
+router.delete('/rewards/:id', requirePermission('loyalty', 'delete'), idParam, deleteReward);
+router.get('/users/:id', requirePermission('customers', 'read'), idParam, getUserLoyalty);
+router.post('/users/:id/adjust', requirePermission('loyalty', 'update'), idParam, adjustUserPoints);
+
+export default router;

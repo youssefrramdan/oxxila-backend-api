@@ -59,6 +59,11 @@ const paymentSessionSchema = new mongoose.Schema(
     totalPrice: { type: Number, required: true, min: 0 },
     couponCode: { type: String, default: null },
     couponId: { type: mongoose.Schema.Types.ObjectId, ref: 'Coupon', default: null },
+    // Split of discountAmount for reports (orders before this field existed: null).
+    couponDiscountAmount: { type: Number, default: null, min: 0 },
+    promotionDiscountAmount: { type: Number, default: null, min: 0 },
+    couponSource: { type: String, enum: ['admin', 'referral', 'reward', null], default: null },
+    couponOwner: { type: mongoose.Schema.Types.ObjectId, ref: 'User', default: null },
     provider: { type: String, enum: ['stripe', 'paymob'], required: true },
     providerSessionId: { type: String, required: true, index: true },
     status: {

@@ -25,6 +25,7 @@ import orderConfirmationTemplate from '../utils/emailTemplates/orderConfirmation
 import logger from '../config/logger.js';
 import { refreshProductOffers, resolveProductPrice } from '../utils/productOffer.js';
 import { evaluatePromotions, getActivePromotions } from '../utils/promotions.js';
+import { couponSnapshot, recordOrderPoints, reconcileOrderPoints } from '../utils/loyalty.js';
 import { mapBostaStateToPhase, normalizeBostaState, loadShipmentsForOrders } from './orderShipping.controller.js';
 import {
   buildOrderDeliveryEstimate,
@@ -627,10 +628,12 @@ export const redeemStoreCredit = async ({ userId, amount, orderId, session }) =>
  * Previews (guest/cart) never call this — they don't consume anything.
  */
 const commitCouponUsage = async (couponId, userId) => {
+  // Referral coupons are reusable: count every use but keep usedBy as the set of buyers.
+  const repeatable = await Coupon.exists({ _id: couponId, allowRepeatUse: true });
   const result = await Coupon.updateOne(
     {
       _id: couponId,
-      usedBy: { $ne: userId },
+      ...(repeatable ? {} : { usedBy: { $ne: userId } }),
       $or: [{ maxUsage: null }, { maxUsage: { $exists: false } }, { $expr: { $lt: ['$usageCount', '$maxUsage'] } }],
     },
     { $addToSet: { usedBy: userId }, $inc: { usageCount: 1 } }
@@ -772,17 +775,19 @@ export const prepareCheckoutFromCart = async (userId, addressInput) => {
 
   let { discountAmount = 0, couponCode, couponId } = cart;
   let freeShipping = false;
+  let couponFields = couponSnapshot(null);
   if (couponId) {
     const coupon = await Coupon.findById(couponId);
     // Lazy import avoids a hard circular-import edge at module-eval time; cart.controller.js owns coupon validation.
     const { assertCouponApplicable, calculateCouponDiscount, isFreeShippingCoupon } = await import(
       './cart.controller.js'
     );
-    if (assertCouponApplicable(coupon, userId, subtotal)) {
+    if (assertCouponApplicable(coupon, userId, subtotal, orderItems)) {
       throw new ApiError('Cart coupon is no longer valid. Remove it and try again.', 400);
     }
     freeShipping = isFreeShippingCoupon(coupon);
-    discountAmount = calculateCouponDiscount(coupon, subtotal);
+    discountAmount = calculateCouponDiscount(coupon, subtotal, orderItems);
+    couponFields = couponSnapshot(coupon);
   } else {
     discountAmount = 0;
     couponCode = null;
@@ -794,6 +799,8 @@ export const prepareCheckoutFromCart = async (userId, addressInput) => {
     subtotal,
     otherDiscount: discountAmount,
   });
+  const couponDiscountAmount = roundMoney(discountAmount);
+  const promotionDiscountAmount = promotions.promotionDiscount;
   discountAmount = roundMoney(discountAmount + promotions.promotionDiscount);
   freeShipping = freeShipping || promotions.freeShipping;
 
@@ -824,6 +831,9 @@ export const prepareCheckoutFromCart = async (userId, addressInput) => {
     couponCode,
     couponId,
     freeShipping,
+    couponDiscountAmount: couponId ? couponDiscountAmount : null,
+    promotionDiscountAmount,
+    ...couponFields,
   };
 };
 
@@ -890,6 +900,10 @@ export const fulfillCheckout = async (snapshot, payment, options = {}) => {
     totalPrice,
     couponCode,
     couponId,
+    couponDiscountAmount = null,
+    promotionDiscountAmount = null,
+    couponSource = null,
+    couponOwner = null,
   } = snapshot;
 
   const order = await runInTransaction(async (session) => {
@@ -912,6 +926,10 @@ export const fulfillCheckout = async (snapshot, payment, options = {}) => {
           totalPrice,
           couponCode,
           couponId,
+          couponDiscountAmount,
+          promotionDiscountAmount,
+          couponSource,
+          couponOwner,
           paymentMethod: payment.method,
           paymentStatus: payment.status,
           paymentProvider: payment.provider ?? null,
@@ -938,6 +956,8 @@ export const fulfillCheckout = async (snapshot, payment, options = {}) => {
   });
 
   if (couponId && userId) await commitCouponUsage(couponId, userId);
+  // Pending loyalty points (owner of a referral code + the buyer); never blocks checkout.
+  void recordOrderPoints(order);
   // After commit so a mail failure never rolls back the order; not awaited so the
   // shopper isn't kept waiting on SMTP (notifyOrderConfirmation logs its own errors).
   void notifyOrderConfirmation(order);
@@ -1053,7 +1073,7 @@ const queryPaginatedOrders = async (filter, req, { populateUser = false } = {}) 
 
 /** Mark paid order refunded, restore stock; idempotent if already refunded. */
 const markOrderRefundedInDb = async (orderId) => {
-  return runInTransaction(async (session) => {
+  const refunded = await runInTransaction(async (session) => {
     const order = await Order.findOneAndUpdate(
       { _id: orderId, paymentStatus: 'paid' },
       { paymentStatus: 'refunded', orderStatus: 'cancelled' },
@@ -1071,6 +1091,9 @@ const markOrderRefundedInDb = async (orderId) => {
     await restoreStockForOrderItems(order.items, session);
     return order;
   });
+  // After commit: reverse loyalty points + give coupon usage back.
+  if (refunded?._id) void reconcileOrderPoints(refunded._id);
+  return refunded;
 };
 
 /** Full Stripe/Paymob refund for a paid card order, then mark refunded in DB. */
@@ -1494,6 +1517,8 @@ export const updateOrderStatus = asyncHandler(async (req, res, next) => {
 
   const order = await Order.findByIdAndUpdate(req.params.id, update, { new: true, runValidators: true })
     .populate('user', 'name email phone avatar');
+  // Delivered → confirm pending points; cancelled/returned → reverse them.
+  void reconcileOrderPoints(order._id);
 
   const orderLabel = buildOrderActivityLabel(order);
 
@@ -1553,6 +1578,7 @@ export const cancelOrder = asyncHandler(async (req, res, next) => {
   if (!updated) {
     return next(new ApiError('The order status changed. Please refresh and try again.', 409));
   }
+  void reconcileOrderPoints(updated._id);
 
   if (isAdmin) {
     const orderLabel = buildOrderActivityLabel(updated);

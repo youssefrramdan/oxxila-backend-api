@@ -3,6 +3,7 @@ import passport from 'passport';
 import { Strategy as GoogleStrategy } from 'passport-google-oauth20';
 import FacebookStrategy from 'passport-facebook';
 import User from '../models/User.js';
+import { onUserCreated } from '../utils/loyalty.js';
 import dotenv from 'dotenv';
 dotenv.config();
 
@@ -57,6 +58,7 @@ passport.use(
             avatar: profile.photos?.[0]?.value || '',
             authProvider: 'google',
           });
+          await onUserCreated(user);
         }
 
         if (!user.active) {
@@ -112,6 +114,7 @@ if (facebookOAuthEnabled) {
               avatar: profile.photos?.[0]?.value || '',
               authProvider: 'facebook',
             });
+            await onUserCreated(user);
           }
 
           if (!user.active) {

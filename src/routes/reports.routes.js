@@ -12,12 +12,21 @@ import {
   productSalesExportValidator,
   productSalesListValidator,
 } from '../validators/reports.validator.js';
+import {
+  exportCouponsReportCsv,
+  getCouponsReport,
+  getPointsReport,
+} from '../controllers/loyaltyReports.controller.js';
 import { protectedRoutes, allowTo } from '../middlewares/auth.middleware.js';
 import { requirePermission } from '../middlewares/permission.middleware.js';
 
 const router = Router();
 
 router.use(protectedRoutes, allowTo('admin'));
+
+router.get('/coupons/export', requirePermission('reports', 'read'), exportCouponsReportCsv);
+router.get('/coupons', requirePermission('reports', 'read'), getCouponsReport);
+router.get('/points', requirePermission('reports', 'read'), getPointsReport);
 
 router.get(
   '/product-sales/export',

@@ -39,6 +39,7 @@ import {
   returnAdminDetailPopulate,
 } from "../utils/populate/returnPopulate.js";
 import { buildFieldChange, recordAdminActivity } from "../utils/adminActivity.js";
+import { reconcileOrderPoints } from "../utils/loyalty.js";
 
 // --- constants ---
 
@@ -754,6 +755,8 @@ const finalizeReturnRefund = async (returnRequest, order) => {
     return { updated: next, storeCreditIssued: issued };
   });
 
+  // Fully returned order → reverse its loyalty points (after the transaction commits).
+  void reconcileOrderPoints(order._id);
   return { returnRequest: updated, gatewayRefundId, alreadyDone: false, storeCreditIssued };
 };
 

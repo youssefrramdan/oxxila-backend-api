@@ -8,6 +8,12 @@ import ApiError from '../utils/apiError.js';
 import ApiFeatures from '../utils/apiFeatures.js';
 import sendResponse from '../utils/apiResponse.js';
 import { recordAdminActivity } from '../utils/adminActivity.js';
+import { onUserCreated } from '../utils/loyalty.js';
+
+/** Loyalty fields change only through the points ledger, never a raw profile update. */
+const LOYALTY_FIELDS = ['pointsBalance', 'referralCode', 'referralCoupon', 'referredBy', 'onboarding'];
+const withoutLoyaltyFields = (body) =>
+  Object.fromEntries(Object.entries(body ?? {}).filter(([key]) => !LOYALTY_FIELDS.includes(key)));
 
 const COUNTED_ORDER_STATUSES = { $nin: ['cancelled'] };
 const PAID_ORDER_MATCH = { paymentStatus: 'paid', orderStatus: COUNTED_ORDER_STATUSES };
@@ -244,7 +250,8 @@ export const getSpecificUser = asyncHandler(async (req, res, next) => {
  * @access  Admin
  */
 export const createUser = asyncHandler(async (req, res) => {
-  const user = await User.create(req.body);
+  const user = await User.create(withoutLoyaltyFields(req.body));
+  await onUserCreated(user);
   recordAdminActivity(req, {
     tab: 'customers',
     action: 'create',
@@ -262,7 +269,7 @@ export const createUser = asyncHandler(async (req, res) => {
  * @access  Admin
  */
 export const updateUser = asyncHandler(async (req, res, next) => {
-  const { password, role, ...rest } = req.body;
+  const { password, role, ...rest } = withoutLoyaltyFields(req.body);
   const existing = await User.findById(req.params.id).lean();
   if (!existing) return next(new ApiError(`No user found with id: ${req.params.id}`, 404));
 

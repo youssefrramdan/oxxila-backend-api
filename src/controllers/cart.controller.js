@@ -8,6 +8,7 @@ import sendResponse from '../utils/apiResponse.js';
 import { getCartSubtotal, getStoreCreditBalance, computeStoreCreditApplied } from './order.controller.js';
 import { refreshProductOffers, resolveProductPrice } from '../utils/productOffer.js';
 import { evaluatePromotions, getActivePromotions } from '../utils/promotions.js';
+import Reward from '../models/Reward.js';
 
 const PRODUCT_CART_SELECT = 'name nameEn nameAr slug images price priceAfterDiscount offerEndsAt stock isActive';
 
@@ -16,9 +17,20 @@ const GUEST_CART_MAX_LINES = 50;
 
 // --- coupon validation (single source of truth — order.controller.js reuses assertCouponApplicable) ---
 
+const lineProductId = (line) => String(line?.product?._id ?? line?.product ?? '');
+
+/** Cart/order line for a `freeProduct` coupon's product (lines: [{ product, price, quantity }]). */
+const findFreeProductLine = (coupon, lines) =>
+  (lines ?? []).find((line) => lineProductId(line) === String(coupon.freeProduct));
+
 /** Compute coupon discount amount capped at the cart subtotal (0 for freeShipping) */
-export const calculateCouponDiscount = (coupon, subtotal) => {
+export const calculateCouponDiscount = (coupon, subtotal, lines = null) => {
   if (!coupon || coupon.discountType === 'freeShipping') return 0;
+  if (coupon.discountType === 'freeProduct') {
+    // One unit of the reward product becomes free.
+    const line = findFreeProductLine(coupon, lines);
+    return line ? Math.round(Math.min(Number(line.price) || 0, subtotal) * 100) / 100 : 0;
+  }
 
   const raw =
     coupon.discountType === 'percentage'
@@ -32,15 +44,28 @@ export const calculateCouponDiscount = (coupon, subtotal) => {
 export const isFreeShippingCoupon = (coupon) => coupon?.discountType === 'freeShipping';
 
 /** Return an ApiError if the coupon cannot be applied; otherwise null */
-export const assertCouponApplicable = (coupon, userId, subtotal) => {
+export const assertCouponApplicable = (coupon, userId, subtotal, lines = null) => {
   if (!coupon?.isActive) return new ApiError('Invalid or inactive coupon', 400);
+  // Reward coupons are personal (minted when THIS customer spent points).
+  if (coupon.assignedTo) {
+    if (!userId) return new ApiError('Sign in to use this reward', 401);
+    if (String(coupon.assignedTo) !== String(userId)) {
+      return new ApiError('This reward belongs to another account', 403);
+    }
+  }
+  if (coupon.discountType === 'freeProduct' && lines && !findFreeProductLine(coupon, lines)) {
+    return new ApiError('Add the free product to your bag to use this reward', 400);
+  }
   if (coupon.expiresAt && coupon.expiresAt < new Date())
     return new ApiError('Coupon has expired', 400);
   if (coupon.maxUsage != null && coupon.usageCount >= coupon.maxUsage)
     return new ApiError('Coupon usage limit has been reached', 400);
 
+  // Referral (invite) codes can be used on every order.
   const alreadyUsed =
-    userId && coupon.usedBy?.some((id) => id.toString() === userId.toString());
+    !coupon.allowRepeatUse &&
+    userId &&
+    coupon.usedBy?.some((id) => id.toString() === userId.toString());
   if (alreadyUsed) return new ApiError('You have already used this coupon', 400);
 
   if (subtotal <= 0) return new ApiError('Cart is empty', 400);
@@ -74,6 +99,8 @@ const formatCartResponse = (result) => ({
   // Automatic store promotions (buy X get Y / free shipping over N) — see utils/promotions.js.
   promotionDiscount: result.promotionDiscount ?? 0,
   promotion: result.promotion ?? { buyXGetY: null, freeShipping: null },
+  /** Set when the applied coupon came from redeeming points — drives the cart reward banner. */
+  reward: result.reward ?? null,
   storeCreditBalance: result.storeCreditBalance ?? 0,
   storeCreditApplied: result.storeCreditApplied ?? 0,
   subtotal: result.subtotal,
@@ -113,11 +140,12 @@ const getUpdatedCart = async (userId) => {
   let discountType = null;
   let discountValue = null;
   let freeShipping = false;
+  let rewardSummary = null;
 
   if (cart.couponId) {
     const coupon = await Coupon.findById(cart.couponId);
 
-    if (assertCouponApplicable(coupon, userId, subtotal)) {
+    if (assertCouponApplicable(coupon, userId, subtotal, cart.items)) {
       cart.couponCode = null;
       cart.couponId = null;
       cart.discountAmount = 0;
@@ -126,7 +154,21 @@ const getUpdatedCart = async (userId) => {
       discountType = coupon.discountType;
       discountValue = coupon.discountValue;
       freeShipping = isFreeShippingCoupon(coupon);
-      const discount = calculateCouponDiscount(coupon, subtotal);
+      const discount = calculateCouponDiscount(coupon, subtotal, cart.items);
+      if (coupon.source === 'reward') {
+        const reward = coupon.reward ? await Reward.findById(coupon.reward).lean() : null;
+        rewardSummary = {
+          rewardId: coupon.reward ?? null,
+          couponCode: coupon.code,
+          type: coupon.discountType,
+          nameEn: reward?.nameEn ?? coupon.code,
+          nameAr: reward?.nameAr ?? coupon.code,
+          productId: coupon.freeProduct ?? null,
+          // Free shipping saves whatever the zone costs — only known at checkout.
+          savedAmount: coupon.discountType === 'freeShipping' ? null : discount,
+          expiresAt: coupon.expiresAt,
+        };
+      }
       if (cart.discountAmount !== discount) {
         cart.discountAmount = discount;
         changed = true;
@@ -164,6 +206,7 @@ const getUpdatedCart = async (userId) => {
     freeShipping: freeShipping || promotions.freeShipping,
     promotionDiscount: promotions.promotionDiscount,
     promotion: promotions.summary,
+    reward: rewardSummary,
   };
 };
 
@@ -251,12 +294,12 @@ export const previewGuestCoupon = asyncHandler(async (req, res, next) => {
   const code = String(req.body?.code ?? '').trim();
   if (!code || code.length > 40) return next(new ApiError('Enter a valid promo code', 400));
 
-  const { subtotal } = await priceGuestLines(req.body?.items);
+  const { lines, subtotal } = await priceGuestLines(req.body?.items);
   const coupon = await findActiveCouponByCode(code);
-  const problem = assertCouponApplicable(coupon, null, subtotal);
+  const problem = assertCouponApplicable(coupon, null, subtotal, lines);
   if (problem) return next(problem);
 
-  const discountAmount = calculateCouponDiscount(coupon, subtotal);
+  const discountAmount = calculateCouponDiscount(coupon, subtotal, lines);
   sendResponse(res, {
     message: 'Coupon is valid',
     data: {
@@ -489,12 +532,12 @@ export const applyCoupon = asyncHandler(async (req, res, next) => {
   if (!cart?.items.length) return next(new ApiError('Cart is empty', 400));
 
   const subtotal = getCartSubtotal(cart);
-  const validationError = assertCouponApplicable(coupon, req.user._id, subtotal);
+  const validationError = assertCouponApplicable(coupon, req.user._id, subtotal, cart.items);
   if (validationError) return next(validationError);
 
   cart.couponCode = coupon.code;
   cart.couponId = coupon._id;
-  cart.discountAmount = calculateCouponDiscount(coupon, subtotal);
+  cart.discountAmount = calculateCouponDiscount(coupon, subtotal, cart.items);
   await cart.save();
 
   const result = await getUpdatedCart(req.user._id);
