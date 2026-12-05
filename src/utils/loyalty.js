@@ -476,7 +476,7 @@ export const redeemReward = async (userId, rewardId) => {
 /** Points summary for the header strip / account (after settling pending rows). */
 export const getPointsSummary = async (userId) => {
   await reconcilePendingPoints({ userId });
-  const [user, pendingAgg, lifetimeAgg] = await Promise.all([
+  const [user, pendingAgg, lifetimeAgg, welcomeRow] = await Promise.all([
     User.findById(userId).select('pointsBalance referralCode referralCoupon onboarding'),
     PointsTransaction.aggregate([
       { $match: { user: new mongoose.Types.ObjectId(String(userId)), status: 'pending' } },
@@ -492,9 +492,12 @@ export const getPointsSummary = async (userId) => {
       },
       { $group: { _id: null, points: { $sum: '$points' } } },
     ]),
+    PointsTransaction.findOne({ user: userId, kind: 'signup_bonus', status: 'confirmed' }).select('points').lean(),
   ]);
   return {
     balance: user?.pointsBalance ?? 0,
+    /** Welcome points this customer got (shown counting up in the rewards tour). */
+    welcomeBonus: welcomeRow?.points ?? 0,
     pending: pendingAgg[0]?.points ?? 0,
     lifetime: lifetimeAgg[0]?.points ?? 0,
     referralCode: user?.referralCode ?? null,
