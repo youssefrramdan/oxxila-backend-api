@@ -15,6 +15,7 @@ const ruleFields = (optional) => {
     maybe(body('startDate')).isISO8601().withMessage('Start date must be a valid date').toDate(),
     maybe(body('endDate')).isISO8601().withMessage('End date must be a valid date').toDate(),
     body('isActive').optional().isBoolean().withMessage('isActive must be true or false').toBoolean(),
+    body('showBanner').optional().isBoolean().withMessage('showBanner must be true or false').toBoolean(),
   ];
 };
 

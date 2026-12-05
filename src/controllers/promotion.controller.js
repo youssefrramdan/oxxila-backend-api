@@ -16,6 +16,7 @@ const EDITABLE_FIELDS = [
   'startDate',
   'endDate',
   'isActive',
+  'showBanner',
 ];
 
 const pickEditable = (body) =>
@@ -32,7 +33,7 @@ export const getActivePromotionsHandler = asyncHandler(async (req, res) => {
     message: 'Active promotions retrieved successfully',
     data: [active.buyXGetY, active.freeShipping]
       .filter(Boolean)
-      .map(({ _id, type, nameEn, nameAr, buyQuantity, freeQuantity, minSubtotal, startDate, endDate }) => ({
+      .map(({ _id, type, nameEn, nameAr, buyQuantity, freeQuantity, minSubtotal, startDate, endDate, showBanner }) => ({
         _id,
         type,
         nameEn,
@@ -42,6 +43,7 @@ export const getActivePromotionsHandler = asyncHandler(async (req, res) => {
         minSubtotal,
         startDate,
         endDate,
+        showBanner: showBanner !== false,
       })),
   });
 });

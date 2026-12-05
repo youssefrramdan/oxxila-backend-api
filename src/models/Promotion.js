@@ -20,6 +20,8 @@ const promotionSchema = new mongoose.Schema(
     startDate: { type: Date, required: [true, 'Start date is required'] },
     endDate: { type: Date, required: [true, 'End date is required'] },
     isActive: { type: Boolean, default: true },
+    /** Show it in the storefront countdown bar (it still applies in the cart when hidden). */
+    showBanner: { type: Boolean, default: true },
     createdBy: { type: mongoose.Schema.Types.ObjectId, ref: 'User', default: null },
   },
   { timestamps: true }
