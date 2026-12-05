@@ -8,6 +8,8 @@
     "dev": "node --watch src/server.js",
     "seed:content-pages": "node scripts/seed-content-pages.js",
     "seed:utility-bar": "node scripts/seed-utility-bar.js",
+    "seed:website-content": "node scripts/seed-website-content.js",
+    "seed:website-content:dry": "node scripts/seed-website-content.js --dry-run",
     "backfill:admin-audit": "node scripts/backfill-admin-audit.js",
     "backfill:admin-audit:dry": "node scripts/backfill-admin-audit.js --dry-run",
     "backfill:catalog-names": "node scripts/backfill-catalog-names.js",
@@ -16,6 +18,7 @@
     "seed:catalog-arabic:dry": "node scripts/seed-catalog-arabic-names.js --dry-run",
     "seed:catalog-arabic:force": "node scripts/seed-catalog-arabic-names.js --force",
     "seed:test-orders": "node src/scripts/seedTestDeliveredOrders.js",
+    "loyalty:backfill": "node src/scripts/backfillReferralCoupons.js",
     "seed:test-orders:clean": "node src/scripts/seedTestDeliveredOrders.js --clean",
     "test:email": "node scripts/send-test-email.js",
     "test": "echo \"No tests configured\" && exit 1"
