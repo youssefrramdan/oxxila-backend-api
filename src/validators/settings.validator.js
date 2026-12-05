@@ -11,6 +11,8 @@ const optionalTrimmedUrl = (field) =>
     .withMessage(`${field} must be a valid http(s) URL`);
 
 export const updateContactSettingsValidator = [
+  body('enabled').optional().isBoolean({ loose: false }).withMessage('enabled must be true or false'),
+  body('hiddenFields').optional().isArray({ max: 4 }).withMessage('hiddenFields must be a list'),
   body('phone')
     .optional()
     .trim()
@@ -52,6 +54,8 @@ export const updateContactSettingsValidator = [
 ];
 
 export const updateSocialSettingsValidator = [
+  body('enabled').optional().isBoolean({ loose: false }).withMessage('enabled must be true or false'),
+  body('hiddenNetworks').optional().isArray({ max: 5 }).withMessage('hiddenNetworks must be a list'),
   optionalTrimmedUrl('facebook'),
   optionalTrimmedUrl('twitter'),
   optionalTrimmedUrl('instagram'),
@@ -74,6 +78,7 @@ export const updateDeliverySettingsValidator = [
 ];
 
 export const updateCertificateSettingsValidator = [
+  body('enabled').optional().isBoolean({ loose: false }).withMessage('enabled must be true or false'),
   body('titleEn').optional().trim().isLength({ max: 120 }).withMessage('titleEn cannot exceed 120 characters'),
   body('titleAr').optional().trim().isLength({ max: 120 }).withMessage('titleAr cannot exceed 120 characters'),
   body('removeFile').optional().isBoolean().withMessage('removeFile must be a boolean'),
@@ -81,14 +86,16 @@ export const updateCertificateSettingsValidator = [
 ];
 
 export const updateInstagramSettingsValidator = [
+  body('enabled').optional().isBoolean({ loose: false }).withMessage('enabled must be true or false'),
+  body('posts.*.enabled').optional().isBoolean().withMessage('posts.*.enabled must be true or false'),
   body('posts')
     .optional()
-    .isArray({ min: 4, max: 4 })
-    .withMessage('posts must be an array of exactly 4 items'),
+    .isArray({ min: 1, max: 12 })
+    .withMessage('posts must be an array of 1–12 items'),
   body('instagramPosts')
     .optional()
-    .isArray({ min: 4, max: 4 })
-    .withMessage('instagramPosts must be an array of exactly 4 items'),
+    .isArray({ min: 1, max: 12 })
+    .withMessage('instagramPosts must be an array of 1–12 items'),
   body('posts.*.image')
     .optional({ values: 'falsy' })
     .trim()
@@ -123,6 +130,8 @@ export const updateInstagramSettingsValidator = [
 ];
 
 export const updateHowItWorksSettingsValidator = [
+  body('enabled').optional().isBoolean({ loose: false }).withMessage('enabled must be true or false'),
+  body('steps.*.enabled').optional().isBoolean().withMessage('steps.*.enabled must be true or false'),
   body('title')
     .optional()
     .trim()
@@ -133,11 +142,12 @@ export const updateHowItWorksSettingsValidator = [
     .trim()
     .isLength({ min: 2, max: 120 })
     .withMessage('titleEn must be 2–120 characters'),
+  // Both languages are required: the store has no built-in text to fall back on.
   body('titleAr')
-    .optional()
+    .if(body('titleEn').exists())
     .trim()
-    .isLength({ max: 120 })
-    .withMessage('titleAr cannot exceed 120 characters'),
+    .isLength({ min: 1, max: 120 })
+    .withMessage('titleAr is required (1–120 characters)'),
   body('thumbnailImage')
     .optional({ values: 'falsy' })
     .trim()
@@ -150,38 +160,34 @@ export const updateHowItWorksSettingsValidator = [
     .withMessage('videoUrl must be a valid URL'),
   body('steps')
     .optional()
-    .isArray({ min: 3, max: 3 })
-    .withMessage('steps must be an array of exactly 3 items'),
+    .isArray({ min: 1, max: 8 })
+    .withMessage('steps must be an array of 1–8 items'),
   body('steps.*.title')
     .optional()
     .trim()
     .isLength({ min: 2, max: 120 })
     .withMessage('Each step title must be 2–120 characters'),
   body('steps.*.titleEn')
-    .optional()
     .trim()
     .isLength({ min: 2, max: 120 })
-    .withMessage('Each step titleEn must be 2–120 characters'),
+    .withMessage('Each step needs an English title (2–120 characters)'),
   body('steps.*.titleAr')
-    .optional()
     .trim()
-    .isLength({ max: 120 })
-    .withMessage('Each step titleAr cannot exceed 120 characters'),
+    .isLength({ min: 2, max: 120 })
+    .withMessage('Each step needs an Arabic title (2–120 characters)'),
   body('steps.*.description')
     .optional()
     .trim()
     .isLength({ min: 2, max: 1000 })
     .withMessage('Each step description must be 2–1000 characters'),
   body('steps.*.descriptionEn')
-    .optional()
     .trim()
     .isLength({ min: 2, max: 1000 })
-    .withMessage('Each step descriptionEn must be 2–1000 characters'),
+    .withMessage('Each step needs an English description (2–1000 characters)'),
   body('steps.*.descriptionAr')
-    .optional()
     .trim()
-    .isLength({ max: 1000 })
-    .withMessage('Each step descriptionAr cannot exceed 1000 characters'),
+    .isLength({ min: 2, max: 1000 })
+    .withMessage('Each step needs an Arabic description (2–1000 characters)'),
   validate,
 ];
 
@@ -191,16 +197,15 @@ const utilityPromoFields = (prefix) => [
     .trim()
     .isLength({ max: 120 })
     .withMessage(`${prefix}.title cannot exceed 120 characters`),
+  // Every message needs both languages: the store has no built-in text to fall back on.
   body(`${prefix}.titleEn`)
-    .optional()
     .trim()
-    .isLength({ max: 120 })
-    .withMessage(`${prefix}.titleEn cannot exceed 120 characters`),
+    .isLength({ min: 1, max: 120 })
+    .withMessage('Each message needs an English title (up to 120 characters)'),
   body(`${prefix}.titleAr`)
-    .optional()
     .trim()
-    .isLength({ max: 120 })
-    .withMessage(`${prefix}.titleAr cannot exceed 120 characters`),
+    .isLength({ min: 1, max: 120 })
+    .withMessage('Each message needs an Arabic title (up to 120 characters)'),
   body(`${prefix}.subtitle`)
     .optional()
     .trim()
@@ -219,6 +224,8 @@ const utilityPromoFields = (prefix) => [
 ];
 
 export const updateUtilityBarSettingsValidator = [
+  body('enabled').optional().isBoolean({ loose: false }).withMessage('enabled must be true or false'),
+  body('promos.*.enabled').optional().isBoolean().withMessage('promos.*.enabled must be true or false'),
   body('promos')
     .optional()
     .isArray({ min: 1, max: 8 })

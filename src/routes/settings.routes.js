@@ -53,7 +53,7 @@ const howItWorksUpload = createUploader('oxxila/settings/how-it-works', {
 });
 
 const instagramImageFields = Array.from(
-  { length: SiteSettings.INSTAGRAM_SLOTS },
+  { length: SiteSettings.INSTAGRAM_MAX_POSTS },
   (_, index) => ({ name: `instagramImage${index}`, maxCount: 1 }),
 );
 
@@ -66,7 +66,7 @@ router.put(
   '/contact',
   protectedRoutes,
   allowTo('admin'),
-  requirePermission('settings', 'update'),
+  requirePermission('websiteContent', 'update'),
   updateContactSettingsValidator,
   updateContactSettings,
 );
@@ -80,7 +80,7 @@ router.put(
   '/social',
   protectedRoutes,
   allowTo('admin'),
-  requirePermission('settings', 'update'),
+  requirePermission('websiteContent', 'update'),
   updateSocialSettingsValidator,
   updateSocialSettings,
 );
@@ -114,7 +114,7 @@ router.put(
   '/instagram',
   protectedRoutes,
   allowTo('admin'),
-  requirePermission('settings', 'update'),
+  requirePermission('websiteContent', 'update'),
   instagramUpload.fields(instagramImageFields),
   parseInstagramBody,
   updateInstagramSettingsValidator,
@@ -127,7 +127,7 @@ router.put(
   '/how-it-works',
   protectedRoutes,
   allowTo('admin'),
-  requirePermission('settings', 'update'),
+  requirePermission('websiteContent', 'update'),
   howItWorksUpload.single('thumbnailImage'),
   parseHowItWorksBody,
   updateHowItWorksSettingsValidator,
@@ -140,7 +140,7 @@ router.put(
   '/utility-bar',
   protectedRoutes,
   allowTo('admin'),
-  requirePermission('settings', 'update'),
+  requirePermission('websiteContent', 'update'),
   updateUtilityBarSettingsValidator,
   updateUtilityBarSettings,
 );

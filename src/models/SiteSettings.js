@@ -1,8 +1,12 @@
 // src/models/SiteSettings.js
 import mongoose from 'mongoose';
+import { HOW_IT_WORKS_SEED, UTILITY_BAR_PROMOS_SEED } from '../data/websiteContentDefaults.js';
 
+/** Default counts for a fresh store; admins can add more up to the max. */
 const INSTAGRAM_SLOTS = 4;
+const INSTAGRAM_MAX_POSTS = 12;
 const HOW_IT_WORKS_STEPS = 3;
+const HOW_IT_WORKS_MAX_STEPS = 8;
 const UTILITY_BAR_MAX_PROMOS = 8;
 
 const emptyInstagramPosts = () =>
@@ -12,41 +16,17 @@ const emptyInstagramPosts = () =>
     alt: '',
   }));
 
-const defaultHowItWorksSteps = () => [
-  {
-    title: 'Choose Your Skin Concern',
-    titleEn: 'Choose Your Skin Concern',
-    titleAr: '',
-    description:
-      'Select your main concern — acne, pigmentation, sensitivity, dryness, or pores — and we will instantly filter the right products for you.',
-    descriptionEn:
-      'Select your main concern — acne, pigmentation, sensitivity, dryness, or pores — and we will instantly filter the right products for you.',
-    descriptionAr: '',
-  },
-  {
-    title: 'Get Clear, Doctor-Based Explanations',
-    titleEn: 'Get Clear, Doctor-Based Explanations',
-    titleAr: '',
-    description:
-      'Understand ingredients and routines with expert-backed guidance tailored to your unique skin profile and goals.',
-    descriptionEn:
-      'Understand ingredients and routines with expert-backed guidance tailored to your unique skin profile and goals.',
-    descriptionAr: '',
-  },
-  {
-    title: 'One Step Checkout & Delivery',
-    titleEn: 'One Step Checkout & Delivery',
-    titleAr: '',
-    description:
-      'Add to cart, checkout securely, and get dermatologist-trusted products delivered straight to your door.',
-    descriptionEn:
-      'Add to cart, checkout securely, and get dermatologist-trusted products delivered straight to your door.',
-    descriptionAr: '',
-  },
-];
+const defaultHowItWorksSteps = () =>
+  HOW_IT_WORKS_SEED.steps.map((step) => ({
+    ...step,
+    title: step.titleEn,
+    description: step.descriptionEn,
+  }));
 
 const instagramPostSchema = new mongoose.Schema(
   {
+    /** Shown on the storefront (dashboard checkbox). */
+    enabled: { type: Boolean, default: true },
     image: { type: String, default: '', trim: true },
     postUrl: { type: String, default: '', trim: true },
     alt: { type: String, default: '', trim: true, maxlength: 200 },
@@ -56,6 +36,8 @@ const instagramPostSchema = new mongoose.Schema(
 
 const howItWorksStepSchema = new mongoose.Schema(
   {
+    /** Shown on the storefront (dashboard checkbox). */
+    enabled: { type: Boolean, default: true },
     title: { type: String, default: '', trim: true, maxlength: 120 },
     titleEn: { type: String, default: '', trim: true, maxlength: 120 },
     titleAr: { type: String, default: '', trim: true, maxlength: 120 },
@@ -68,6 +50,8 @@ const howItWorksStepSchema = new mongoose.Schema(
 
 const utilityPromoSchema = new mongoose.Schema(
   {
+    /** Shown on the storefront (dashboard checkbox). */
+    enabled: { type: Boolean, default: true },
     title: { type: String, default: '', trim: true, maxlength: 120 },
     titleEn: { type: String, default: '', trim: true, maxlength: 120 },
     titleAr: { type: String, default: '', trim: true, maxlength: 120 },
@@ -78,24 +62,12 @@ const utilityPromoSchema = new mongoose.Schema(
   { _id: false },
 );
 
-const defaultUtilityBarPromos = () => [
-  {
-    title: 'Free shipping over 50 EGP orders',
-    titleEn: 'Free shipping over 50 EGP orders',
-    titleAr: '',
-    subtitle: 'Limited-time offer',
-    subtitleEn: 'Limited-time offer',
-    subtitleAr: '',
-  },
-  {
-    title: 'Return within 20 days',
-    titleEn: 'Return within 20 days',
-    titleAr: '',
-    subtitle: 'from purchase date',
-    subtitleEn: 'from purchase date',
-    subtitleAr: '',
-  },
-];
+const defaultUtilityBarPromos = () =>
+  UTILITY_BAR_PROMOS_SEED.map((promo) => ({
+    ...promo,
+    title: promo.titleEn,
+    subtitle: promo.subtitleEn,
+  }));
 
 const siteSettingsSchema = new mongoose.Schema(
   {
@@ -107,6 +79,10 @@ const siteSettingsSchema = new mongoose.Schema(
       immutable: true,
     },
     contact: {
+      /** Shown on the storefront (dashboard show/hide switch). */
+      enabled: { type: Boolean, default: true },
+      /** Items hidden on the store: 'phone' | 'email' | 'location' | 'whatsapp'. */
+      hiddenFields: { type: [String], default: [] },
       phone: { type: String, default: '080 152 111 55 17', trim: true },
       email: { type: String, default: 'contact@oxilla.com', trim: true, lowercase: true },
       location: { type: String, default: 'Texas, USA', trim: true },
@@ -116,40 +92,52 @@ const siteSettingsSchema = new mongoose.Schema(
       whatsappDialCode: { type: String, default: '20', trim: true },
     },
     social: {
+      /** Shown on the storefront (dashboard show/hide switch). */
+      enabled: { type: Boolean, default: true },
+      /** Networks whose icon is hidden on the store (link kept). */
+      hiddenNetworks: { type: [String], default: [] },
       facebook: { type: String, default: '', trim: true },
       twitter: { type: String, default: '', trim: true },
       instagram: { type: String, default: '', trim: true },
       linkedin: { type: String, default: '', trim: true },
       youtube: { type: String, default: '', trim: true },
     },
+    /** Footer Instagram grid shown on the storefront. */
+    instagramEnabled: { type: Boolean, default: true },
     /** Exactly 4 footer Instagram tiles (image + post link). */
     instagramPosts: {
       type: [instagramPostSchema],
       default: emptyInstagramPosts,
       validate: {
-        validator: (posts) => Array.isArray(posts) && posts.length === INSTAGRAM_SLOTS,
-        message: `instagramPosts must contain exactly ${INSTAGRAM_SLOTS} items`,
+        validator: (posts) =>
+          Array.isArray(posts) && posts.length >= 1 && posts.length <= INSTAGRAM_MAX_POSTS,
+        message: `instagramPosts must contain 1–${INSTAGRAM_MAX_POSTS} items`,
       },
     },
     /** Ministry of Health certificate (image or PDF) shown from the Docs "Authenticity Seal" button. */
     healthCertificate: {
+      /** Shown on the storefront (dashboard show/hide switch). */
+      enabled: { type: Boolean, default: true },
       fileUrl: { type: String, default: '', trim: true },
       titleEn: { type: String, default: '', trim: true, maxlength: 120 },
       titleAr: { type: String, default: '', trim: true, maxlength: 120 },
     },
     /** Landing "How it works" section. */
     howItWorks: {
+      /** Shown on the storefront (dashboard show/hide switch). */
+      enabled: { type: Boolean, default: true },
       title: { type: String, default: 'How it works', trim: true, maxlength: 120 },
       titleEn: { type: String, default: 'How it works', trim: true, maxlength: 120 },
-      titleAr: { type: String, default: '', trim: true, maxlength: 120 },
+      titleAr: { type: String, default: HOW_IT_WORKS_SEED.titleAr, trim: true, maxlength: 120 },
       thumbnailImage: { type: String, default: '', trim: true },
       videoUrl: { type: String, default: '', trim: true },
       steps: {
         type: [howItWorksStepSchema],
         default: defaultHowItWorksSteps,
         validate: {
-          validator: (steps) => Array.isArray(steps) && steps.length === HOW_IT_WORKS_STEPS,
-          message: `howItWorks.steps must contain exactly ${HOW_IT_WORKS_STEPS} items`,
+          validator: (steps) =>
+            Array.isArray(steps) && steps.length >= 1 && steps.length <= HOW_IT_WORKS_MAX_STEPS,
+          message: `howItWorks.steps must contain 1–${HOW_IT_WORKS_MAX_STEPS} items`,
         },
       },
     },
@@ -176,6 +164,8 @@ const siteSettingsSchema = new mongoose.Schema(
     },
     /** Top utility bar — rotating promo slides (title + subtitle). */
     utilityBar: {
+      /** Shown on the storefront (dashboard show/hide switch). */
+      enabled: { type: Boolean, default: true },
       promos: {
         type: [utilityPromoSchema],
         default: defaultUtilityBarPromos,
@@ -194,13 +184,17 @@ const siteSettingsSchema = new mongoose.Schema(
 );
 
 siteSettingsSchema.statics.INSTAGRAM_SLOTS = INSTAGRAM_SLOTS;
+siteSettingsSchema.statics.INSTAGRAM_MAX_POSTS = INSTAGRAM_MAX_POSTS;
+siteSettingsSchema.statics.HOW_IT_WORKS_MAX_STEPS = HOW_IT_WORKS_MAX_STEPS;
 siteSettingsSchema.statics.HOW_IT_WORKS_STEPS = HOW_IT_WORKS_STEPS;
 siteSettingsSchema.statics.UTILITY_BAR_MAX_PROMOS = UTILITY_BAR_MAX_PROMOS;
 
 const normalizeInstagramPosts = (existing) => {
-  const posts = emptyInstagramPosts();
-  (existing || []).slice(0, INSTAGRAM_SLOTS).forEach((post, i) => {
+  const kept = (existing || []).slice(0, INSTAGRAM_MAX_POSTS);
+  const posts = kept.length > 0 ? kept.map(() => ({})) : emptyInstagramPosts();
+  kept.forEach((post, i) => {
     posts[i] = {
+      enabled: post?.enabled !== false,
       image: post?.image ?? '',
       postUrl: post?.postUrl ?? '',
       alt: post?.alt ?? '',
@@ -218,6 +212,7 @@ const normalizeStep = (existing, fallback) => {
     ''
   ).trim();
   return {
+    enabled: existing?.enabled !== false,
     title: titleEn,
     titleEn,
     titleAr: (existing?.titleAr ?? '').trim(),
@@ -229,9 +224,14 @@ const normalizeStep = (existing, fallback) => {
 
 const normalizeHowItWorks = (existing) => {
   const defaults = defaultHowItWorksSteps();
-  const steps = defaults.map((fallback, i) => normalizeStep(existing?.steps?.[i], fallback));
+  const source =
+    Array.isArray(existing?.steps) && existing.steps.length > 0
+      ? existing.steps.slice(0, HOW_IT_WORKS_MAX_STEPS)
+      : defaults;
+  const steps = source.map((step, i) => normalizeStep(step, defaults[i] ?? {}));
   const titleEn = (existing?.titleEn || existing?.title || 'How it works').trim();
   return {
+    enabled: existing?.enabled !== false,
     title: titleEn,
     titleEn,
     titleAr: (existing?.titleAr ?? '').trim(),
@@ -245,6 +245,7 @@ const normalizePromo = (promo) => {
   const titleEn = (promo?.titleEn || promo?.title || '').trim();
   const subtitleEn = (promo?.subtitleEn || promo?.subtitle || '').trim();
   return {
+    enabled: promo?.enabled !== false,
     title: titleEn,
     titleEn,
     titleAr: (promo?.titleAr ?? '').trim(),
@@ -259,6 +260,7 @@ const normalizeUtilityBar = (existing) => {
 
   if (Array.isArray(existing?.promos) && existing.promos.length > 0) {
     return {
+      enabled: existing?.enabled !== false,
       promos: existing.promos.slice(0, UTILITY_BAR_MAX_PROMOS).map(normalizePromo),
       rotateIntervalSeconds: existing.rotateIntervalSeconds ?? 6,
     };
@@ -272,6 +274,7 @@ const normalizeUtilityBar = (existing) => {
   }
 
   return {
+    enabled: existing?.enabled !== false,
     promos: legacyPromos.length > 0 ? legacyPromos : defaults,
     rotateIntervalSeconds: existing?.rotateIntervalSeconds ?? 6,
   };
@@ -280,7 +283,7 @@ const normalizeUtilityBar = (existing) => {
 const needsHowItWorksBilingualBackfill = (section) => {
   if (!section) return true;
   if (!section.titleEn && section.title) return true;
-  if (!Array.isArray(section.steps) || section.steps.length !== HOW_IT_WORKS_STEPS) return true;
+  if (!Array.isArray(section.steps) || section.steps.length < 1 || section.steps.length > HOW_IT_WORKS_MAX_STEPS) return true;
   return section.steps.some(
     (step) =>
       (!step?.titleEn && step?.title) ||
@@ -317,7 +320,11 @@ siteSettingsSchema.statics.getSingleton = async function getSingleton() {
       dirty = true;
     }
 
-    if (!Array.isArray(doc.instagramPosts) || doc.instagramPosts.length !== INSTAGRAM_SLOTS) {
+    if (
+      !Array.isArray(doc.instagramPosts) ||
+      doc.instagramPosts.length < 1 ||
+      doc.instagramPosts.length > INSTAGRAM_MAX_POSTS
+    ) {
       doc.instagramPosts = normalizeInstagramPosts(doc.instagramPosts);
       dirty = true;
     }
@@ -325,7 +332,8 @@ siteSettingsSchema.statics.getSingleton = async function getSingleton() {
     if (
       !doc.howItWorks ||
       !Array.isArray(doc.howItWorks.steps) ||
-      doc.howItWorks.steps.length !== HOW_IT_WORKS_STEPS ||
+      doc.howItWorks.steps.length < 1 ||
+      doc.howItWorks.steps.length > HOW_IT_WORKS_MAX_STEPS ||
       needsHowItWorksBilingualBackfill(doc.howItWorks)
     ) {
       doc.howItWorks = normalizeHowItWorks(doc.howItWorks);

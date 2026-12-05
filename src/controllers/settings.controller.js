@@ -10,14 +10,32 @@ import { buildWhatsAppUrl } from '../utils/whatsappUrl.js';
 import { parsePhoneDigits, validateWhatsAppPhone } from '../utils/phoneNumber.js';
 
 const SOCIAL_KEYS = ['facebook', 'twitter', 'instagram', 'linkedin', 'youtube'];
-const INSTAGRAM_SLOTS = SiteSettings.INSTAGRAM_SLOTS;
-const HOW_IT_WORKS_STEPS = SiteSettings.HOW_IT_WORKS_STEPS;
+const CONTACT_FIELDS = ['phone', 'email', 'location', 'whatsapp'];
+
+/** Keeps only known, unique keys from a list sent by the dashboard. */
+const pickKeys = (value, allowed) => {
+  const list = Array.isArray(value) ? value : typeof value === 'string' ? value.split(',') : [];
+  return [...new Set(list.map((item) => String(item).trim()).filter((item) => allowed.includes(item)))];
+};
+const INSTAGRAM_MAX_POSTS = SiteSettings.INSTAGRAM_MAX_POSTS;
+const HOW_IT_WORKS_MAX_STEPS = SiteSettings.HOW_IT_WORKS_MAX_STEPS;
 const UTILITY_BAR_MAX_PROMOS = SiteSettings.UTILITY_BAR_MAX_PROMOS;
+
+/** Accepts booleans and multipart text ("true" / "false"); undefined when absent. */
+const parseEnabled = (value) => {
+  if (value === undefined || value === null || value === '') return undefined;
+  if (typeof value === 'boolean') return value;
+  return ['true', '1'].includes(String(value).trim().toLowerCase());
+};
+
+const isEnabled = (section) => section?.enabled !== false;
 
 const toContact = (doc) => {
   const whatsapp = doc.contact?.whatsapp ?? '';
   const whatsappDialCode = doc.contact?.whatsappDialCode ?? '20';
   return {
+    enabled: isEnabled(doc.contact),
+    hiddenFields: pickKeys(doc.contact?.hiddenFields, CONTACT_FIELDS),
     phone: doc.contact?.phone ?? '',
     email: doc.contact?.email ?? '',
     location: doc.contact?.location ?? '',
@@ -29,6 +47,8 @@ const toContact = (doc) => {
 };
 
 const toSocial = (doc) => ({
+  enabled: isEnabled(doc.social),
+  hiddenNetworks: pickKeys(doc.social?.hiddenNetworks, SOCIAL_KEYS),
   facebook: doc.social?.facebook ?? '',
   twitter: doc.social?.twitter ?? '',
   instagram: doc.social?.instagram ?? '',
@@ -44,6 +64,7 @@ const toDelivery = (doc) => ({
 });
 
 const toCertificate = (doc) => ({
+  enabled: isEnabled(doc.healthCertificate),
   fileUrl: doc.healthCertificate?.fileUrl ?? '',
   titleEn: doc.healthCertificate?.titleEn ?? '',
   titleAr: doc.healthCertificate?.titleAr ?? '',
@@ -52,10 +73,16 @@ const toCertificate = (doc) => ({
 const toInstagramPosts = (doc) =>
   (doc.instagramPosts ?? []).map((post, index) => ({
     index,
+    enabled: post.enabled !== false,
     image: post.image ?? '',
     postUrl: post.postUrl ?? '',
     alt: post.alt ?? '',
   }));
+
+const toInstagram = (doc) => ({
+  enabled: doc.instagramEnabled !== false,
+  posts: toInstagramPosts(doc),
+});
 
 const pickEn = (...values) => {
   for (const value of values) {
@@ -68,6 +95,7 @@ const toHowItWorks = (doc) => {
   const section = doc.howItWorks ?? {};
   const titleEn = pickEn(section.titleEn, section.title, 'How it works');
   return {
+    enabled: isEnabled(section),
     title: titleEn,
     titleEn,
     titleAr: section.titleAr ?? '',
@@ -78,6 +106,7 @@ const toHowItWorks = (doc) => {
       const stepDescriptionEn = pickEn(step.descriptionEn, step.description);
       return {
         index,
+        enabled: step.enabled !== false,
         title: stepTitleEn,
         titleEn: stepTitleEn,
         titleAr: step.titleAr ?? '',
@@ -92,11 +121,13 @@ const toHowItWorks = (doc) => {
 const toUtilityBar = (doc) => {
   const section = doc.utilityBar ?? {};
   return {
+    enabled: isEnabled(section),
     promos: (section.promos ?? []).map((promo, index) => {
       const titleEn = pickEn(promo.titleEn, promo.title);
       const subtitleEn = pickEn(promo.subtitleEn, promo.subtitle);
       return {
         index,
+        enabled: promo.enabled !== false,
         title: titleEn,
         titleEn,
         titleAr: promo.titleAr ?? '',
@@ -129,6 +160,7 @@ const toPublicSettings = (doc) => {
     contact: toContact(plain),
     social: toSocial(plain),
     instagramPosts: toInstagramPosts(plain),
+    instagramEnabled: plain.instagramEnabled !== false,
     howItWorks: toHowItWorks(plain),
     delivery: toDelivery(plain),
     utilityBar: toUtilityBar(plain),
@@ -203,6 +235,11 @@ export const getContactSettings = asyncHandler(async (_req, res) => {
 export const updateContactSettings = asyncHandler(async (req, res, next) => {
   const settings = await SiteSettings.getSingleton();
   const { phone, email, location, whatsapp, whatsappDialCode } = req.body;
+  const enabled = parseEnabled(req.body.enabled);
+  if (enabled !== undefined) settings.contact.enabled = enabled;
+  if (req.body.hiddenFields !== undefined) {
+    settings.contact.hiddenFields = pickKeys(req.body.hiddenFields, CONTACT_FIELDS);
+  }
 
   if (phone !== undefined) settings.contact.phone = String(phone).trim();
   if (email !== undefined) settings.contact.email = String(email).trim().toLowerCase();
@@ -268,6 +305,12 @@ export const getSocialSettings = asyncHandler(async (_req, res) => {
  */
 export const updateSocialSettings = asyncHandler(async (req, res) => {
   const settings = await SiteSettings.getSingleton();
+
+  const enabled = parseEnabled(req.body.enabled);
+  if (enabled !== undefined) settings.social.enabled = enabled;
+  if (req.body.hiddenNetworks !== undefined) {
+    settings.social.hiddenNetworks = pickKeys(req.body.hiddenNetworks, SOCIAL_KEYS);
+  }
 
   for (const key of SOCIAL_KEYS) {
     if (req.body[key] === undefined) continue;
@@ -369,7 +412,9 @@ export const updateCertificateSettings = asyncHandler(async (req, res) => {
   if (uploaded?.path) fileUrl = uploaded.path;
   else if (removeFile) fileUrl = '';
 
+  const enabled = parseEnabled(req.body.enabled);
   settings.healthCertificate = {
+    enabled: enabled ?? current.enabled !== false,
     fileUrl,
     titleEn: req.body.titleEn !== undefined ? String(req.body.titleEn).trim() : (current.titleEn ?? ''),
     titleAr: req.body.titleAr !== undefined ? String(req.body.titleAr).trim() : (current.titleAr ?? ''),
@@ -405,7 +450,7 @@ export const getInstagramSettings = asyncHandler(async (_req, res) => {
   const settings = await SiteSettings.getSingleton();
   sendResponse(res, {
     message: 'Instagram settings retrieved successfully',
-    data: toInstagramPosts(settings),
+    data: toInstagram(settings),
   });
 });
 
@@ -420,17 +465,22 @@ export const getInstagramSettings = asyncHandler(async (_req, res) => {
 export const updateInstagramSettings = asyncHandler(async (req, res, next) => {
   const settings = await SiteSettings.getSingleton();
   const posts = req.body.posts ?? req.body.instagramPosts;
+  const enabled = parseEnabled(req.body.enabled);
+  if (enabled !== undefined) settings.instagramEnabled = enabled;
 
   if (posts !== undefined) {
-    if (!Array.isArray(posts) || posts.length !== INSTAGRAM_SLOTS) {
-      return next(new ApiError(`posts must contain exactly ${INSTAGRAM_SLOTS} items`, 400));
+    if (!Array.isArray(posts) || posts.length < 1 || posts.length > INSTAGRAM_MAX_POSTS) {
+      return next(new ApiError(`posts must contain 1–${INSTAGRAM_MAX_POSTS} items`, 400));
     }
 
     settings.instagramPosts = posts.map((post, index) => {
       const current = settings.instagramPosts[index] || {};
+      const postEnabled = parseEnabled(post?.enabled);
       return {
+        enabled: postEnabled ?? current.enabled !== false,
+        // Sent as-is: tiles can be added, removed and reordered, so no positional fallback.
         image:
-          post?.image !== undefined && post.image !== null && String(post.image).trim() !== ''
+          post?.image !== undefined && post.image !== null
             ? String(post.image).trim()
             : current.image || '',
         postUrl:
@@ -446,7 +496,7 @@ export const updateInstagramSettings = asyncHandler(async (req, res, next) => {
   }
 
   const files = req.files && typeof req.files === 'object' ? req.files : {};
-  for (let index = 0; index < INSTAGRAM_SLOTS; index += 1) {
+  for (let index = 0; index < settings.instagramPosts.length; index += 1) {
     const uploaded = files[`instagramImage${index}`]?.[0];
     if (!uploaded?.path) continue;
     if (!settings.instagramPosts[index]) {
@@ -469,7 +519,7 @@ export const updateInstagramSettings = asyncHandler(async (req, res, next) => {
 
   sendResponse(res, {
     message: 'Instagram settings updated successfully',
-    data: toInstagramPosts(settings),
+    data: toInstagram(settings),
   });
 });
 
@@ -498,6 +548,9 @@ export const updateHowItWorksSettings = asyncHandler(async (req, res, next) => {
   const settings = await SiteSettings.getSingleton();
   if (!settings.howItWorks) settings.howItWorks = {};
 
+  const enabled = parseEnabled(req.body.enabled);
+  if (enabled !== undefined) settings.howItWorks.enabled = enabled;
+
   const titlePair = resolveBilingualPair(req.body, 'titleEn', 'titleAr', 'title');
   if (titlePair.en !== undefined) {
     settings.howItWorks.titleEn = titlePair.en;
@@ -515,8 +568,12 @@ export const updateHowItWorksSettings = asyncHandler(async (req, res, next) => {
   }
 
   if (req.body.steps !== undefined) {
-    if (!Array.isArray(req.body.steps) || req.body.steps.length !== HOW_IT_WORKS_STEPS) {
-      return next(new ApiError(`steps must contain exactly ${HOW_IT_WORKS_STEPS} items`, 400));
+    if (
+      !Array.isArray(req.body.steps) ||
+      req.body.steps.length < 1 ||
+      req.body.steps.length > HOW_IT_WORKS_MAX_STEPS
+    ) {
+      return next(new ApiError(`steps must contain 1–${HOW_IT_WORKS_MAX_STEPS} items`, 400));
     }
 
     settings.howItWorks.steps = req.body.steps.map((step, index) => {
@@ -536,7 +593,9 @@ export const updateHowItWorksSettings = asyncHandler(async (req, res, next) => {
         stepDescription.en !== undefined
           ? stepDescription.en
           : pickEn(current.descriptionEn, current.description);
+      const stepEnabled = parseEnabled(step?.enabled);
       return {
+        enabled: stepEnabled ?? current.enabled !== false,
         title: titleEn,
         titleEn,
         titleAr: stepTitle.ar !== undefined ? stepTitle.ar : current.titleAr || '',
@@ -596,6 +655,9 @@ export const updateUtilityBarSettings = asyncHandler(async (req, res, next) => {
   const settings = await SiteSettings.getSingleton();
   if (!settings.utilityBar) settings.utilityBar = { promos: [], rotateIntervalSeconds: 6 };
 
+  const enabled = parseEnabled(req.body.enabled);
+  if (enabled !== undefined) settings.utilityBar.enabled = enabled;
+
   if (req.body.rotateIntervalSeconds !== undefined) {
     const seconds = Number(req.body.rotateIntervalSeconds);
     if (!Number.isFinite(seconds) || seconds < 3 || seconds > 60) {
@@ -626,6 +688,7 @@ export const updateUtilityBarSettings = asyncHandler(async (req, res, next) => {
         const titleEn = titlePair.en ?? '';
         const subtitleEn = subtitlePair.en ?? '';
         return {
+          enabled: parseEnabled(promo?.enabled) ?? true,
           title: titleEn,
           titleEn,
           titleAr: titlePair.ar ?? '',
