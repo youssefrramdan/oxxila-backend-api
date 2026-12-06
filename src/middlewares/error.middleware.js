@@ -49,6 +49,8 @@ const sendErrorDev = (err, res) =>
     success: false,
     status:  err.status,
     message: err.message,
+    ...(err.code ? { code: err.code } : {}),
+    ...(err.details ? { details: err.details } : {}),
     stack:   err.stack,
     error:   err,
   });
@@ -58,6 +60,8 @@ const sendErrorProd = (err, res) =>
     success: false,
     status:  err.status,
     message: err.message,
+    ...(err.isOperational && err.code ? { code: err.code } : {}),
+    ...(err.isOperational && err.details ? { details: err.details } : {}),
   });
 
 // ─── Global Handler ───────────────────────────────────────────────────────────

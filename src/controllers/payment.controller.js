@@ -16,6 +16,9 @@ import {
   toMinorUnits,
 } from './order.controller.js';
 import PaymentGateway from '../models/PaymentGateway.js';
+import logger from '../config/logger.js';
+import { takeStock } from '../utils/stock.js';
+import { STOCK_HOLD_MS, consumeHold, releaseHold, releaseUserHolds } from '../utils/stockHolds.js';
 
 // How long a PaymentSession stays valid before checkout fulfillment is rejected
 const PAYMENT_SESSION_TTL_MS = 24 * 60 * 60 * 1000;
@@ -115,18 +118,61 @@ const fulfillPaymentSession = async (paymentSessionId, paymentReference) => {
     throw new ApiError('Payment session is not available for fulfillment', 409);
   }
 
+  // Normally the stock was set aside when the shopper started paying. If they paid after the
+  // hold ran out, fulfillCheckout takes stock now — and may find the item sold out meanwhile.
+  const held = await consumeHold(paymentSessionId);
   try {
     const order = await fulfillCheckout(
       { ...locked.toObject(), userId: locked.user, orderItems: locked.items, shipping: locked.shipping },
-      { method: 'card', status: 'paid', provider: locked.provider, reference: paymentReference }
+      { method: 'card', status: 'paid', provider: locked.provider, reference: paymentReference },
+      // The card is already charged: never refuse over the coupon's last use.
+      { stockAlreadyTaken: held, strictCoupon: false }
     );
 
     await updateSessionStatus(paymentSessionId, 'completed', { order: order._id });
     return order;
   } catch (err) {
+    if (held) {
+      // Keep the set-aside stock with the session so a retry (or the sweeper) handles it.
+      await PaymentSession.updateOne({ _id: paymentSessionId }, { stockReserved: true });
+    }
+    if (!held && err?.code === 'OUT_OF_STOCK') {
+      await refundSoldOutPayment(locked, paymentReference, err);
+      return null;
+    }
     await PaymentSession.updateOne({ _id: paymentSessionId, status: 'processing' }, { status: 'pending' });
     throw err;
   }
+};
+
+/**
+ * Paid after the stock hold ran out and the item sold out meanwhile: send the money back
+ * straight away and mark the session, so the payment page can say what happened.
+ */
+const refundSoldOutPayment = async (session, paymentReference, cause) => {
+  let refundReference = null;
+  try {
+    if (session.provider === 'stripe') {
+      const paymentIntent = await resolveStripePaymentIntentId(paymentReference);
+      refundReference = (await createStripeRefund({ paymentIntentId: paymentIntent })).id ?? null;
+    } else {
+      const refund = await createPaymobRefund({
+        transactionId: paymentReference,
+        amountCents: toMinorUnits(session.totalPrice),
+      });
+      refundReference = refund?.id ? String(refund.id) : null;
+    }
+  } catch (err) {
+    // Money is still with us: leave the session failed + flagged so an admin refunds by hand.
+    logger.error(`Sold-out refund FAILED for payment session ${session._id} (${paymentReference}): ${err.message}`);
+    await updateSessionStatus(session._id, 'failed', { refundReason: 'out_of_stock_refund_failed' });
+    return;
+  }
+  logger.warn(`Payment session ${session._id} paid after stock ran out — refunded (${cause?.details?.name ?? ''})`);
+  await updateSessionStatus(session._id, 'refunded', {
+    refundReason: 'out_of_stock',
+    refundReference,
+  });
 };
 
 /** Shape a new PaymentSession document from prepareCheckoutFromCart output. */
@@ -185,6 +231,8 @@ const createStripeCheckoutSession = async ({ paymentSessionId, totalPrice, userE
       },
     ],
     metadata: { paymentSessionId },
+    // Same life as the stock hold, so a shopper can't pay long after their item was given back.
+    expires_at: Math.floor((Date.now() + STOCK_HOLD_MS) / 1000),
     success_url: `${successUrl}?session_id={CHECKOUT_SESSION_ID}`,
     cancel_url: cancelUrl,
   });
@@ -341,7 +389,7 @@ const createPaymobCheckout = async ({ paymentSessionId, totalPrice, user, req })
     billing_data: paymobBillingData(user),
     special_reference: paymentSessionId,
     extras: { paymentSessionId },
-    expiration: 3600,
+    expiration: Math.floor(STOCK_HOLD_MS / 1000),
     ...(callbackUrl && {
       notification_url: callbackUrl,
       redirection_url: callbackUrl,
@@ -540,6 +588,9 @@ export const createPaymentSession = asyncHandler(async (req, res, next) => {
     return next(new ApiError(`Payment provider "${provider}" is currently disabled`, 400));
   }
 
+  // A retry (back from the payment page, pay again) must not compete with its own older hold.
+  await releaseUserHolds(userId);
+
   const addressInput = { addressId, governorateId, districtId, addressLine, phone };
   const resolved = await resolveCheckoutAddressInput(userId, addressInput);
   const checkout = await prepareCheckoutFromCart(userId, resolved);
@@ -553,6 +604,20 @@ export const createPaymentSession = asyncHandler(async (req, res, next) => {
 
   const paymentSession = await PaymentSession.create(buildPaymentSessionDoc(userId, provider, checkout, locale));
 
+  // Set the stock aside while the shopper is on the payment page (all lines or none).
+  try {
+    await takeStock(checkout.orderItems);
+  } catch (err) {
+    await PaymentSession.deleteOne({ _id: paymentSession._id });
+    throw err;
+  }
+  paymentSession.stockReserved = true;
+  paymentSession.reservedUntil = new Date(Date.now() + STOCK_HOLD_MS);
+  await PaymentSession.updateOne(
+    { _id: paymentSession._id },
+    { stockReserved: true, reservedUntil: paymentSession.reservedUntil }
+  );
+
   let providerPayload;
   try {
     providerPayload = await startProvider({
@@ -562,6 +627,7 @@ export const createPaymentSession = asyncHandler(async (req, res, next) => {
       req,
     });
   } catch (err) {
+    await releaseHold({ _id: paymentSession._id });
     await PaymentSession.deleteOne({ _id: paymentSession._id });
     throw err;
   }
@@ -574,6 +640,7 @@ export const createPaymentSession = asyncHandler(async (req, res, next) => {
       provider,
       totalPrice: checkout.totalPrice,
       expiresAt: paymentSession.expiresAt,
+      reservedUntil: paymentSession.reservedUntil,
       ...providerPayload,
     },
   });
@@ -661,6 +728,7 @@ export const getPaymentSessionStatus = asyncHandler(async (req, res, next) => {
     data: {
       _id: paymentSession._id,
       status: paymentSession.status,
+      refundReason: paymentSession.refundReason ?? null,
       provider: paymentSession.provider,
       totalPrice: paymentSession.totalPrice,
       order: paymentSession.order,

@@ -86,6 +86,28 @@ const findActiveCouponByCode = (code) =>
 
 // --- cart pricing/formatting ---
 
+/** 409 the storefront can turn into "only N left". */
+const notEnoughStock = (product, requested) =>
+  new ApiError(product.stock > 0 ? `Only ${product.stock} left in stock` : 'This product is out of stock', 409, {
+    code: 'OUT_OF_STOCK',
+    details: {
+      productId: String(product._id),
+      name: product.nameEn || product.name,
+      nameAr: product.nameAr || '',
+      requested,
+      available: Math.max(0, product.stock ?? 0),
+    },
+  });
+
+/** One "your bag changed" message for the storefront (shown once, then dismissed). */
+const cartNotice = (type, product, extra = {}) => ({
+  type,
+  productId: product?._id ? String(product._id) : null,
+  name: product?.nameEn || product?.name || '',
+  nameAr: product?.nameAr || '',
+  ...extra,
+});
+
 /** Shape cart + pricing fields for API responses */
 const formatCartResponse = (result) => ({
   _id: result.cart._id,
@@ -105,6 +127,8 @@ const formatCartResponse = (result) => ({
   storeCreditApplied: result.storeCreditApplied ?? 0,
   subtotal: result.subtotal,
   totalPrice: result.totalPrice,
+  // What changed since the shopper last looked: sold out / fewer left / new price / coupon dropped.
+  notices: result.notices ?? [],
 });
 
 /** Refresh item prices, coupon validity, and store-credit totals for a user's cart */
@@ -116,13 +140,31 @@ const getUpdatedCart = async (userId) => {
   if (!cart) return null;
 
   let changed = false;
+  const notices = [];
 
-  // Lines whose product was deleted populate to null; drop them so clients never see a dangling line.
-  const liveItems = cart.items.filter((item) => item.product);
-  if (liveItems.length !== cart.items.length) {
-    cart.items = liveItems;
+  // Someone else bought the last units, the product was hidden or deleted: take the line out
+  // and say so, instead of letting checkout fail with a surprise error.
+  const liveItems = [];
+  for (const item of cart.items) {
+    const product = item.product;
+    if (!product) {
+      notices.push(cartNotice('removed', null, { reason: 'unavailable' }));
+    } else if (!product.isActive) {
+      notices.push(cartNotice('removed', product, { reason: 'unavailable' }));
+    } else if ((product.stock ?? 0) <= 0) {
+      notices.push(cartNotice('removed', product, { reason: 'outOfStock' }));
+    } else {
+      if (item.quantity > product.stock) {
+        notices.push(cartNotice('reduced', product, { from: item.quantity, to: product.stock }));
+        item.quantity = product.stock;
+        changed = true;
+      }
+      liveItems.push(item);
+      continue;
+    }
     changed = true;
   }
+  if (liveItems.length !== cart.items.length) cart.items = liveItems;
 
   const cartProducts = cart.items.map((item) => item.product).filter(Boolean);
   await refreshProductOffers(cartProducts);
@@ -131,6 +173,10 @@ const getUpdatedCart = async (userId) => {
     if (!item.product) continue;
     const currentPrice = resolveProductPrice(item.product);
     if (item.price !== currentPrice) {
+      // A line saved with price 0 is a brand-new line, not a price change.
+      if (item.price > 0) {
+        notices.push(cartNotice('priceChanged', item.product, { from: item.price, to: currentPrice }));
+      }
       item.price = currentPrice;
       changed = true;
     }
@@ -146,6 +192,7 @@ const getUpdatedCart = async (userId) => {
     const coupon = await Coupon.findById(cart.couponId);
 
     if (assertCouponApplicable(coupon, userId, subtotal, cart.items)) {
+      if (cart.couponCode) notices.push({ type: 'couponRemoved', code: cart.couponCode });
       cart.couponCode = null;
       cart.couponId = null;
       cart.discountAmount = 0;
@@ -207,6 +254,7 @@ const getUpdatedCart = async (userId) => {
     promotionDiscount: promotions.promotionDiscount,
     promotion: promotions.summary,
     reward: rewardSummary,
+    notices,
   };
 };
 
@@ -237,18 +285,30 @@ const normalizeGuestItems = (rawItems) => {
 /** Price guest lines with live offers, clamped to stock (shared by cart + coupon previews). */
 const priceGuestLines = async (rawItems) => {
   const items = normalizeGuestItems(rawItems);
-  const products = items.length
-    ? await Product.find({ _id: { $in: items.map((i) => i.productId) }, isActive: true })
+  const found = items.length
+    ? await Product.find({ _id: { $in: items.map((i) => i.productId) } })
         .select(PRODUCT_CART_SELECT)
         .lean()
     : [];
+  const products = found.filter((p) => p.isActive);
   await refreshProductOffers(products);
-  const byId = new Map(products.map((p) => [String(p._id), p]));
+  const byId = new Map(found.map((p) => [String(p._id), p]));
 
   const lines = [];
+  const notices = [];
   for (const { productId, quantity } of items) {
     const product = byId.get(productId);
-    if (!product || product.stock <= 0) continue;
+    if (!product || !product.isActive) {
+      notices.push(cartNotice('removed', product ?? null, { productId, reason: 'unavailable' }));
+      continue;
+    }
+    if (product.stock <= 0) {
+      notices.push(cartNotice('removed', product, { reason: 'outOfStock' }));
+      continue;
+    }
+    if (quantity > product.stock) {
+      notices.push(cartNotice('reduced', product, { from: quantity, to: product.stock }));
+    }
     lines.push({
       _id: productId,
       product,
@@ -257,11 +317,11 @@ const priceGuestLines = async (rawItems) => {
     });
   }
   const subtotal = Math.round(lines.reduce((sum, l) => sum + l.price * l.quantity, 0) * 100) / 100;
-  return { lines, subtotal };
+  return { lines, subtotal, notices };
 };
 
 export const previewGuestCart = asyncHandler(async (req, res) => {
-  const { lines, subtotal } = await priceGuestLines(req.body?.items);
+  const { lines, subtotal, notices } = await priceGuestLines(req.body?.items);
   const promotions = evaluatePromotions(await getActivePromotions(), { lines, subtotal });
 
   sendResponse(res, {
@@ -278,6 +338,7 @@ export const previewGuestCart = asyncHandler(async (req, res) => {
       storeCreditApplied: 0,
       subtotal,
       totalPrice: Math.max(0, Math.round((subtotal - promotions.promotionDiscount) * 100) / 100),
+      notices,
     },
   });
 });
@@ -285,7 +346,7 @@ export const previewGuestCart = asyncHandler(async (req, res) => {
 /**
  * @desc    Show a guest how much a promo code would save — WITHOUT consuming it.
  *          Usage (usageCount / usedBy) is only recorded when an order is actually placed
- *          (commitCouponUsage after checkout), so previewing never burns a code.
+ *          (claimCouponUse at checkout), so previewing never burns a code.
  *          Per-customer reuse can't be checked without an account; it is enforced at checkout.
  * @route   POST /api/v1/cart/coupon/preview
  * @access  Public
@@ -411,7 +472,7 @@ export const addToCart = asyncHandler(async (req, res, next) => {
 
   const product = await Product.findById(productId);
   if (!product || !product.isActive) return next(new ApiError('Product not found', 404));
-  if (product.stock < quantity) return next(new ApiError('Not enough stock', 400));
+  if (product.stock < quantity) return next(notEnoughStock(product, quantity));
 
   let cart = await Cart.findOne({ user: req.user._id });
 
@@ -431,7 +492,7 @@ export const addToCart = asyncHandler(async (req, res, next) => {
 
     if (existingItem) {
       const newQty = existingItem.quantity + quantity;
-      if (product.stock < newQty) return next(new ApiError('Not enough stock', 400));
+      if (product.stock < newQty) return next(notEnoughStock(product, newQty));
       existingItem.quantity = newQty;
       existingItem.price = resolveProductPrice(product);
     } else {
@@ -470,7 +531,7 @@ export const updateCartItem = asyncHandler(async (req, res, next) => {
 
   const product = await Product.findById(item.product);
   if (!product || !product.isActive) return next(new ApiError('Product not found', 404));
-  if (product.stock < quantity) return next(new ApiError('Not enough stock', 400));
+  if (product.stock < quantity) return next(notEnoughStock(product, quantity));
 
   item.quantity = quantity;
   item.price = resolveProductPrice(product);

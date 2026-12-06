@@ -40,6 +40,7 @@ import {
 } from '../utils/adminActivity.js';
 import { buildOrderActivityLabel } from '../utils/adminActivityLabels.js';
 import { runInTransaction } from '../utils/mongoTransaction.js';
+import { giveBackStock, takeStock } from '../utils/stock.js';
 
 // Stripe / Paymob card gateways eligible for refund flows
 const CARD_PROVIDERS = new Set(['stripe', 'paymob']);
@@ -621,15 +622,15 @@ export const redeemStoreCredit = async ({ userId, amount, orderId, session }) =>
 };
 
 /**
- * Count a coupon use AFTER the order is placed (and, for cards, paid). One atomic update:
- *  - skips if this user is already recorded (safe for webhook/redirect retries),
- *  - never pushes usageCount past maxUsage, so "10 uses" can't become 11 when the last
- *    two customers check out at the same moment.
- * Previews (guest/cart) never call this — they don't consume anything.
+ * Reserve one use of a coupon BEFORE the order is written. One atomic update:
+ *  - skips if this user already used a one-per-customer code (webhook/redirect retries),
+ *  - never pushes usageCount past maxUsage, so when the last use of a "10 uses" code is
+ *    taken by two customers at the same moment only one gets it.
+ * Returns whether a use was reserved. Previews (guest/cart) never call this.
  */
-const commitCouponUsage = async (couponId, userId) => {
+const claimCouponUse = async (couponId, userId) => {
   // Referral coupons are reusable: count every use but keep usedBy as the set of buyers.
-  const repeatable = await Coupon.exists({ _id: couponId, allowRepeatUse: true });
+  const repeatable = Boolean(await Coupon.exists({ _id: couponId, allowRepeatUse: true }));
   const result = await Coupon.updateOne(
     {
       _id: couponId,
@@ -638,59 +639,39 @@ const commitCouponUsage = async (couponId, userId) => {
     },
     { $addToSet: { usedBy: userId }, $inc: { usageCount: 1 } }
   );
-  if (result.matchedCount === 0) {
-    logger.warn(`Coupon ${couponId} usage not recorded for user ${userId} (already counted or limit reached)`);
-  }
+  return { claimed: result.modifiedCount === 1, repeatable };
+};
+
+/** Undo claimCouponUse when the order could not be written. */
+const releaseCouponUse = async (couponId, userId, repeatable) => {
+  await Coupon.updateOne(
+    { _id: couponId, usageCount: { $gt: 0 } },
+    { $inc: { usageCount: -1 }, ...(repeatable ? {} : { $pull: { usedBy: userId } }) }
+  );
 };
 
 // ── Stock adjustments ──
 
-/** Bulk-adjust product stock/soldCount by delta (-1 checkout, +1 restore). */
-const stockBulkWrite = (items, delta, session) =>
-  Product.bulkWrite(
-    items.map((item) => ({
-      updateOne: {
-        filter:
-          delta < 0
-            ? { _id: item.product, stock: { $gte: item.quantity }, isActive: true }
-            : { _id: item.product },
-        update: { $inc: { stock: delta * item.quantity, soldCount: -delta * item.quantity } },
-      },
-    })),
-    { session, ordered: true }
-  );
-
-/** Decrement stock for checkout; throws with a specific product name on shortfall. */
-const decrementStockForOrderItems = async (orderItems, session) => {
-  if (!orderItems?.length) return;
-
-  const result = await stockBulkWrite(orderItems, -1, session);
-  if (result.modifiedCount === orderItems.length) return;
-
-  for (const item of orderItems) {
-    const product = await Product.findById(item.product).session(session).select('stock isActive name');
-    if (!product?.isActive || product.stock < item.quantity) {
-      throw new ApiError(`Not enough stock for "${item.name}"`, 400);
-    }
-  }
-  throw new ApiError('Not enough stock for one or more items', 400);
-};
-
 /** Restore stock after cancel/refund (exported for reuse). */
-export const restoreStockForOrderItems = async (orderItems, session) => {
-  if (!orderItems?.length) return;
-  await stockBulkWrite(orderItems, 1, session);
-};
+export const restoreStockForOrderItems = (orderItems, session) => giveBackStock(orderItems, session);
 
 /** Map populated cart lines to order item snapshots; validates stock/active. */
 const mapCartItemsToOrderItems = (cartItems) =>
   cartItems.map((item) => {
     const product = item.product;
-    if (!product?.isActive) {
-      throw new ApiError(`Product is no longer available: ${product?._id ?? 'unknown'}`, 400);
-    }
-    if (product.stock < item.quantity) {
-      throw new ApiError(`Not enough stock for "${product.name}"`, 400);
+    if (!product?.isActive || product.stock < item.quantity) {
+      const name = product?.nameEn || product?.name || 'item';
+      // The cart page refreshes on this code and tells the shopper what changed.
+      throw new ApiError(`Not enough stock for "${name}"`, 409, {
+        code: 'OUT_OF_STOCK',
+        details: {
+          productId: String(product?._id ?? ''),
+          name,
+          nameAr: product?.nameAr || '',
+          requested: item.quantity,
+          available: product?.isActive ? Math.max(0, product.stock ?? 0) : 0,
+        },
+      });
     }
     return {
       product: product._id,
@@ -886,7 +867,9 @@ const notifyOrderConfirmation = async (order) => {
 
 /** Persist order + stock debit + optional credit redeem + clear cart in a transaction. */
 export const fulfillCheckout = async (snapshot, payment, options = {}) => {
-  const { clearCart = true } = options;
+  // stockAlreadyTaken: a card payment whose stock was held when it started.
+  // strictCoupon: refuse when the coupon's last use was just taken (false once the card is charged).
+  const { clearCart = true, stockAlreadyTaken = false, strictCoupon = true } = options;
   const userId = snapshot.user ?? snapshot.userId ?? null;
   const customerName = snapshot.customerName ? String(snapshot.customerName).trim() : null;
   const items = snapshot.orderItems ?? snapshot.items;
@@ -906,9 +889,26 @@ export const fulfillCheckout = async (snapshot, payment, options = {}) => {
     couponOwner = null,
   } = snapshot;
 
-  const order = await runInTransaction(async (session) => {
+  let coupon = { claimed: false, repeatable: false };
+  if (couponId && userId) {
+    coupon = await claimCouponUse(couponId, userId);
+    if (!coupon.claimed && strictCoupon) {
+      throw new ApiError('This coupon has reached its usage limit. Remove it and try again.', 409, {
+        code: 'COUPON_USED_UP',
+      });
+    }
+  }
+
+  let stockTakenHere = false;
+  let orderWritten = false;
+  let order;
+  try {
+    order = await runInTransaction(async (session) => {
     const writeOpts = session ? { session } : {};
-    await decrementStockForOrderItems(items, session);
+    if (!stockAlreadyTaken) {
+      await takeStock(items, session);
+      stockTakenHere = !session;
+    }
 
     const [created] = await Order.create(
       [
@@ -944,6 +944,8 @@ export const fulfillCheckout = async (snapshot, payment, options = {}) => {
       writeOpts
     );
 
+    if (!session) orderWritten = true;
+
     if (storeCreditApplied > 0 && userId) {
       await redeemStoreCredit({ userId, amount: storeCreditApplied, orderId: created._id, session });
     }
@@ -953,9 +955,17 @@ export const fulfillCheckout = async (snapshot, payment, options = {}) => {
     }
 
     return created;
-  });
+    });
+  } catch (err) {
+    // No transaction on a standalone server: undo what this attempt already took — unless the
+    // order itself was written, in which case the stock and coupon belong to it.
+    if (!orderWritten) {
+      if (stockTakenHere) await giveBackStock(items);
+      if (coupon.claimed) await releaseCouponUse(couponId, userId, coupon.repeatable);
+    }
+    throw err;
+  }
 
-  if (couponId && userId) await commitCouponUsage(couponId, userId);
   // Pending loyalty points (owner of a referral code + the buyer); never blocks checkout.
   void recordOrderPoints(order);
   // After commit so a mail failure never rolls back the order; not awaited so the

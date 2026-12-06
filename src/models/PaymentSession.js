@@ -68,12 +68,19 @@ const paymentSessionSchema = new mongoose.Schema(
     providerSessionId: { type: String, required: true, index: true },
     status: {
       type: String,
-      enum: ['pending', 'processing', 'completed', 'failed', 'expired'],
+      // refunded: paid after its stock hold ran out and the item had sold out → money sent back.
+      enum: ['pending', 'processing', 'completed', 'failed', 'expired', 'refunded'],
       default: 'pending',
       index: true,
     },
     order: { type: mongoose.Schema.Types.ObjectId, ref: 'Order', default: null },
     expiresAt: { type: Date, required: true },
+    // Stock set aside when the shopper goes to pay, so nobody else can buy the same last unit
+    // meanwhile. Released by the sweeper after reservedUntil (see utils/stockHolds.js).
+    stockReserved: { type: Boolean, default: false, index: true },
+    reservedUntil: { type: Date, default: null },
+    refundReason: { type: String, default: null },
+    refundReference: { type: String, default: null },
   },
   { timestamps: true }
 );

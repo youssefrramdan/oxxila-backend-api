@@ -7,6 +7,7 @@ import ShippingMethodSetting from './models/ShippingMethodSetting.js';
 import SiteSettings from './models/SiteSettings.js';
 import ContentPage from './models/ContentPage.js';
 import AdminRole from './models/AdminRole.js';
+import { startStockHoldSweeper } from './utils/stockHolds.js';
 import dotenv from 'dotenv';
 
 await databaseConnection();
@@ -23,6 +24,9 @@ const PORT = process.env.PORT || 3000;
 const server = app.listen(PORT, () => {
   logger.info(`Server is running on port ${PORT}`);
 });
+
+// Gives back stock held for card checkouts that were never paid.
+startStockHoldSweeper();
 
 const gracefulShutdown = (signal) => {
   logger.info(`${signal} received. Shutting down gracefully...`);

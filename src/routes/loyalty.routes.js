@@ -6,6 +6,7 @@ import {
   createReward,
   deleteReward,
   getInvite,
+  getSignupPerks,
   getMyLoyalty,
   getMySummary,
   getSettings,
@@ -59,6 +60,7 @@ const rewardValidator = (optional) => {
 };
 
 // Public
+router.get('/perks', getSignupPerks);
 router.get('/invite/:code', param('code').isLength({ min: 3, max: 20 }), validate, getInvite);
 
 router.use(protectedRoutes);

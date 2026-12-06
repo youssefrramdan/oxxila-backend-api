@@ -199,6 +199,23 @@ export const markTourSeen = asyncHandler(async (req, res) => {
 });
 
 /** @route GET /api/v1/loyalty/invite/:code — public, for the "X gave you N% off" banner. */
+/**
+ * @route GET /api/v1/loyalty/perks — public: what a new customer gets for signing up
+ * (welcome points + the discount an invite code gives), shown before they register.
+ */
+export const getSignupPerks = asyncHandler(async (req, res) => {
+  const settings = await LoyaltySettings.getSingleton();
+  sendResponse(res, {
+    message: 'Signup perks',
+    data: {
+      enabled: Boolean(settings.enabled),
+      signupBonusPoints: settings.enabled ? settings.signupBonusPoints ?? 0 : 0,
+      referralDiscountType: settings.referralDiscountType,
+      referralDiscountValue: settings.enabled ? settings.referralDiscountValue ?? 0 : 0,
+    },
+  });
+});
+
 export const getInvite = asyncHandler(async (req, res, next) => {
   const coupon = await Coupon.findOne({
     code: String(req.params.code || '').toUpperCase().trim(),
