@@ -78,6 +78,13 @@ const aggregateRevenue = async (start, end) => {
   };
 };
 
+/** Every order placed in the window (COD, card, B2B), whatever its payment state; cancelled excluded. */
+const countNewOrders = (start, end) =>
+  Order.countDocuments({
+    orderStatus: COUNTED_ORDER_STATUSES,
+    createdAt: { $gte: start, $lte: end },
+  });
+
 const countCheckoutAttempts = async (start, end) => {
   const [orders, sessions, carts] = await Promise.all([
     Order.countDocuments({
@@ -121,6 +128,8 @@ const buildKpis = async (days) => {
     previousAttempts,
     currentActiveCarts,
     previousActiveCarts,
+    currentNewOrders,
+    previousNewOrders,
   ] = await Promise.all([
     aggregateRevenue(currentStart, end),
     aggregateRevenue(previousStart, previousEnd),
@@ -131,6 +140,8 @@ const buildKpis = async (days) => {
       'items.0': { $exists: true },
       updatedAt: { $lte: previousEnd },
     }),
+    countNewOrders(currentStart, end),
+    countNewOrders(previousStart, previousEnd),
   ]);
 
   const currentConversion = buildConversionRate(currentRevenue.orders, currentAttempts);
@@ -144,8 +155,8 @@ const buildKpis = async (days) => {
       trend: calcTrend(currentRevenue.revenue, previousRevenue.revenue),
     },
     orders: {
-      value: currentRevenue.orders,
-      trend: calcTrend(currentRevenue.orders, previousRevenue.orders),
+      value: currentNewOrders,
+      trend: calcTrend(currentNewOrders, previousNewOrders),
     },
     conversionRate: {
       value: currentConversion,
@@ -213,11 +224,15 @@ const fillDailySeries = (rows, start, end) => {
 
 const buildRevenueChart = async (days, interval) => {
   const { currentStart, end } = periodBounds(days);
+  // Every placed order counts toward `orders`; only paid ones add to `revenue`.
   const matchStage = {
     $match: {
-      ...PAID_ORDER_MATCH,
+      orderStatus: COUNTED_ORDER_STATUSES,
       createdAt: { $gte: currentStart, $lte: end },
     },
+  };
+  const paidRevenue = {
+    $sum: { $cond: [{ $eq: ['$paymentStatus', 'paid'] }, '$totalPrice', 0] },
   };
 
   if (interval === 'weekly') {
@@ -229,7 +244,7 @@ const buildRevenueChart = async (days, interval) => {
             year: { $isoWeekYear: '$createdAt' },
             week: { $isoWeek: '$createdAt' },
           },
-          revenue: { $sum: '$totalPrice' },
+          revenue: paidRevenue,
           orders: { $sum: 1 },
         },
       },
@@ -248,7 +263,7 @@ const buildRevenueChart = async (days, interval) => {
     {
       $group: {
         _id: { $dateToString: { format: '%Y-%m-%d', date: '$createdAt' } },
-        revenue: { $sum: '$totalPrice' },
+        revenue: paidRevenue,
         orders: { $sum: 1 },
       },
     },

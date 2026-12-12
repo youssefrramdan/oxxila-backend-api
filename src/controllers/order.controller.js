@@ -22,6 +22,7 @@ import ApiFeatures from '../utils/apiFeatures.js';
 import sendResponse from '../utils/apiResponse.js';
 import sendEmail from '../utils/email.js';
 import orderConfirmationTemplate from '../utils/emailTemplates/orderConfirmationTemplate.js';
+import adminNewOrderTemplate from '../utils/emailTemplates/adminNewOrderTemplate.js';
 import logger from '../config/logger.js';
 import { refreshProductOffers, resolveProductPrice } from '../utils/productOffer.js';
 import { evaluatePromotions, getActivePromotions } from '../utils/promotions.js';
@@ -865,6 +866,54 @@ const notifyOrderConfirmation = async (order) => {
   }
 };
 
+/** Admin dashboard link that opens this order's details drawer. */
+const buildAdminOrderUrl = (orderId) => {
+  const base = (process.env.ADMIN_URL || process.env.CLIENT_URL || 'http://localhost:3000').replace(/\/$/, '');
+  return `${base}/admin/orders?open=${encodeURIComponent(String(orderId))}`;
+};
+
+/** Public URL of a storefront static file used in emails (Oxxila/public/...). */
+const buildEmailAssetUrl = (file) => {
+  const base = (process.env.EMAIL_ASSETS_URL || process.env.CLIENT_URL || 'http://localhost:3000').replace(/\/$/, '');
+  return `${base}/${file}`;
+};
+
+const DEFAULT_ORDER_NOTIFY_EMAIL = 'order@oxxilapharma.com';
+
+/** Fire-and-forget "new order" email to the orders team; never blocks/fails checkout. */
+const notifyAdminNewOrder = async (order) => {
+  const to = (process.env.ORDER_NOTIFY_EMAIL ?? DEFAULT_ORDER_NOTIFY_EMAIL).trim();
+  if (!order || !to) return;
+
+  try {
+    const user = order.user ? await User.findById(order.user).select('name email') : null;
+    const { subject, html, text } = adminNewOrderTemplate({
+      orderId: order._id,
+      adminOrderUrl: buildAdminOrderUrl(order._id),
+      logoUrl: buildEmailAssetUrl('email/oxxila-logo.png'),
+      markUrl: buildEmailAssetUrl('email/oxxila-mark.png'),
+      customerName: order.customerName || user?.name,
+      customerEmail: user?.email,
+      items: order.items,
+      subtotal: order.subtotal,
+      shippingPrice: order.shippingPrice,
+      discountAmount: order.discountAmount,
+      storeCreditApplied: order.storeCreditApplied,
+      totalPrice: order.totalPrice,
+      couponCode: order.couponCode,
+      paymentMethod: order.paymentMethod,
+      paymentStatus: order.paymentStatus,
+      shippingAddress: order.shippingAddress,
+      createdAt: order.createdAt,
+      createdByAdmin: Boolean(order.createdBy),
+    });
+
+    await sendEmail({ email: to, subject, html, text, replyTo: user?.email || undefined });
+  } catch (err) {
+    logger.error(`Admin new-order email failed for order ${order._id}: ${err.message}`);
+  }
+};
+
 /** Persist order + stock debit + optional credit redeem + clear cart in a transaction. */
 export const fulfillCheckout = async (snapshot, payment, options = {}) => {
   // stockAlreadyTaken: a card payment whose stock was held when it started.
@@ -971,6 +1020,7 @@ export const fulfillCheckout = async (snapshot, payment, options = {}) => {
   // After commit so a mail failure never rolls back the order; not awaited so the
   // shopper isn't kept waiting on SMTP (notifyOrderConfirmation logs its own errors).
   void notifyOrderConfirmation(order);
+  void notifyAdminNewOrder(order);
   return order;
 };
 
