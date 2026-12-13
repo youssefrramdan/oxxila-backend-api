@@ -20,11 +20,9 @@ import ReturnRequest from '../models/ReturnRequest.js';
 import User from '../models/User.js';
 import WithdrawalRequest from '../models/WithdrawalRequest.js';
 import logger from '../config/logger.js';
-import { RETURN_WINDOW_DAYS } from './returnWindow.js';
 
 const oid = (id) => new mongoose.Types.ObjectId(String(id));
 export const roundMoney = (value) => Math.round((Number(value) || 0) * 100) / 100;
-const DAY = 24 * 60 * 60 * 1000;
 
 const LIVE_ORDER = { orderStatus: { $nin: ['cancelled', 'returned'] }, paymentStatus: { $ne: 'refunded' } };
 const DELIVERED = ['delivered', 'partially_returned'];
@@ -194,10 +192,10 @@ export const reconcileOrderCommission = async (orderId) => {
         base = Math.max(0, commissionBase(order) - (refunded?.amount || 0));
       }
       const amount = roundMoney((base * row.rate) / 100);
-      if (row.status === 'pending') {
-        const settings = await getPartnerSettings();
-        row.status = 'holding';
-        row.availableAt = new Date(+(order.deliveredAt ?? new Date()) + RETURN_WINDOW_DAYS * DAY);
+      // Available for withdrawal as soon as the order is delivered (no returns-window hold).
+      if (row.status === 'pending' || row.status === 'holding') {
+        row.status = 'available';
+        row.availableAt = order.deliveredAt ?? new Date();
       }
       if (row.amount !== amount) {
         row.amount = amount;
@@ -211,11 +209,11 @@ export const reconcileOrderCommission = async (orderId) => {
   }
 };
 
-/** holding → available once the returns window passed. */
+/** Releases rows left in the old returns-window hold: nothing is held any more. */
 export const releaseDueCommissions = (partnerId = null) =>
   CommissionTransaction.updateMany(
-    { status: 'holding', availableAt: { $lte: new Date() }, ...(partnerId ? { partner: partnerId } : {}) },
-    { $set: { status: 'available' } }
+    { status: 'holding', ...(partnerId ? { partner: partnerId } : {}) },
+    { $set: { status: 'available', availableAt: new Date() } }
   );
 
 // ── Challenges ──
@@ -276,9 +274,9 @@ const payAward = async (award, settings) => {
         partner: award.partner,
         kind: 'challenge',
         amount: roundMoney(award.value),
-        status: 'holding',
+        status: 'available',
         award: award._id,
-        availableAt: new Date(Date.now() + RETURN_WINDOW_DAYS * DAY),
+        availableAt: new Date(),
       });
     } catch (error) {
       if (error?.code !== 11000) throw error;

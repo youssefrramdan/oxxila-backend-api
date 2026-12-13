@@ -10,8 +10,8 @@ export const COMMISSION_KINDS = [
 
 /**
  * Partner money ledger (EGP). Credits move:
- *   pending (order not delivered yet) → holding (delivered, inside the returns window)
- *   → available (holding and availableAt passed) ; or → reversed (cancelled / returned).
+ *   pending (order not delivered yet) → available (delivered) ; or → reversed (cancelled / returned).
+ *   'holding' is legacy (an old returns-window hold) and is released to available on read.
  * Withdrawals live in WithdrawalRequest and are subtracted from the available total.
  */
 const commissionTransactionSchema = new mongoose.Schema(
