@@ -55,10 +55,8 @@ const payoutValidator = [
 
 const settingsValidator = [
   body('partnerCommissionRate').optional().toFloat().isFloat({ min: 0, max: 100 }),
-  body('partnerHoldDays').optional().toInt().isInt({ min: 0, max: 90 }),
   body('partnerMinWithdrawal').optional().toFloat().isFloat({ min: 0, max: 1000000 }),
   body('partnerSelfCommission').optional().isBoolean().toBoolean(),
-  body('partnerNotifyEmail').optional({ values: 'falsy' }).isEmail(),
   validate,
 ];
 

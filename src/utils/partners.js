@@ -20,6 +20,7 @@ import ReturnRequest from '../models/ReturnRequest.js';
 import User from '../models/User.js';
 import WithdrawalRequest from '../models/WithdrawalRequest.js';
 import logger from '../config/logger.js';
+import { RETURN_WINDOW_DAYS } from './returnWindow.js';
 
 const oid = (id) => new mongoose.Types.ObjectId(String(id));
 export const roundMoney = (value) => Math.round((Number(value) || 0) * 100) / 100;
@@ -196,7 +197,7 @@ export const reconcileOrderCommission = async (orderId) => {
       if (row.status === 'pending') {
         const settings = await getPartnerSettings();
         row.status = 'holding';
-        row.availableAt = new Date(+(order.deliveredAt ?? new Date()) + (settings.partnerHoldDays ?? 14) * DAY);
+        row.availableAt = new Date(+(order.deliveredAt ?? new Date()) + RETURN_WINDOW_DAYS * DAY);
       }
       if (row.amount !== amount) {
         row.amount = amount;
@@ -277,7 +278,7 @@ const payAward = async (award, settings) => {
         amount: roundMoney(award.value),
         status: 'holding',
         award: award._id,
-        availableAt: new Date(Date.now() + (settings.partnerHoldDays ?? 14) * DAY),
+        availableAt: new Date(Date.now() + RETURN_WINDOW_DAYS * DAY),
       });
     } catch (error) {
       if (error?.code !== 11000) throw error;

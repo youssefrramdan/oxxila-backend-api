@@ -31,26 +31,22 @@ import {
 import { formatReportPeriodIso, resolveReportDateRange } from '../utils/reportDateRange.js';
 import { notifyWithdrawalRequested, notifyWithdrawalUpdated, notifyPayoutMethodAdded } from '../utils/partnerEmails.js';
 import { buildPartnersWorkbook } from '../utils/partnersExcel.js';
+import { RETURN_WINDOW_DAYS } from '../utils/returnWindow.js';
 
 const oid = (id) => new mongoose.Types.ObjectId(String(id));
 const DAY = 24 * 60 * 60 * 1000;
 const NEW_METHOD_WAIT_MS = DAY;
-const SETTINGS_FIELDS = [
-  'partnerCommissionRate',
-  'partnerHoldDays',
-  'partnerMinWithdrawal',
-  'partnerSelfCommission',
-  'partnerNotifyEmail',
-];
+// The hold period follows the store's return window (RETURN_WINDOW_DAYS) and the withdrawal
+// email comes from PARTNER_WITHDRAWAL_EMAIL: both live in .env, not in these settings.
+const SETTINGS_FIELDS = ['partnerCommissionRate', 'partnerMinWithdrawal', 'partnerSelfCommission'];
 const pick = (body, keys) =>
   Object.fromEntries(keys.filter((key) => body?.[key] !== undefined).map((key) => [key, body[key]]));
 
 const publicSettings = (s) => ({
   partnerCommissionRate: s.partnerCommissionRate,
-  partnerHoldDays: s.partnerHoldDays,
   partnerMinWithdrawal: s.partnerMinWithdrawal,
   partnerSelfCommission: s.partnerSelfCommission,
-  partnerNotifyEmail: s.partnerNotifyEmail ?? '',
+  holdDays: RETURN_WINDOW_DAYS,
   referralDiscountType: s.referralDiscountType,
   referralDiscountValue: s.referralDiscountValue,
 });
@@ -131,7 +127,7 @@ const partnerOverview = async (user) => {
     balance,
     rate: { base: baseRate, boost: boost.boost, total: baseRate + boost.boost, boostUntil: boost.until, custom: user.partner?.commissionRate != null },
     minWithdrawal: settings.partnerMinWithdrawal,
-    holdDays: settings.partnerHoldDays,
+    holdDays: RETURN_WINDOW_DAYS,
     orderCount: orderStats[0]?.orders ?? 0,
     sales: roundMoney(orderStats[0]?.sales ?? 0),
     monthOrders: orderStats[0]?.monthOrders ?? 0,
@@ -272,7 +268,7 @@ export const requestWithdrawal = asyncHandler(async (req, res) => {
     amount,
     method: { type: method.type, account: method.account, holderName: method.holderName, bankName: method.bankName, provider: method.provider },
   });
-  void notifyWithdrawalRequested({ user, request, settings });
+  void notifyWithdrawalRequested({ user, request });
   sendResponse(res, { statusCode: 201, message: 'Withdrawal requested', data: request });
 });
 

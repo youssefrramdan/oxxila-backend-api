@@ -34,8 +34,9 @@ const shiftDays = (date, days) => {
 const periodBounds = (days) => {
   const end = new Date();
   const currentStart = shiftDays(startOfUtcDay(end), -(days - 1));
-  const previousEnd = shiftDays(currentStart, -1);
-  const previousStart = shiftDays(startOfUtcDay(previousEnd), -(days - 1));
+  // The same number of days right before the current window (today → yesterday).
+  const previousEnd = new Date(currentStart.getTime() - 1);
+  const previousStart = shiftDays(currentStart, -days);
   return { currentStart, end, previousStart, previousEnd };
 };
 

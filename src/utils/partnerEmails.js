@@ -69,8 +69,8 @@ export const notifyPayoutMethodAdded = ({ user, method }) =>
     { label: 'لوحة الشريك', url: partnerUrl() }
   );
 
-export const notifyWithdrawalRequested = ({ user, request, settings }) => {
-  const to = (settings?.partnerNotifyEmail || process.env.ORDER_NOTIFY_EMAIL || 'order@oxxilapharma.com').trim();
+export const notifyWithdrawalRequested = ({ user, request }) => {
+  const to = (process.env.PARTNER_WITHDRAWAL_EMAIL || process.env.ORDER_NOTIFY_EMAIL || 'order@oxxilapharma.com').trim();
   return send(
     to,
     `طلب سحب جديد: ${money(request.amount)} — ${String(user.name || '').trim()}`,

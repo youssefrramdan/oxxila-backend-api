@@ -23,13 +23,9 @@ const loyaltySettingsSchema = new mongoose.Schema(
     // --- Certified partners ---
     /** Default commission (% of the order after discounts, shipping excluded). */
     partnerCommissionRate: { type: Number, min: 0, max: 100, default: 20 },
-    /** Days after delivery before a commission can be withdrawn (returns window). */
-    partnerHoldDays: { type: Number, min: 0, max: 90, default: 14 },
     partnerMinWithdrawal: { type: Number, min: 0, default: 500 },
     /** Pay commission when partners order with their own code. */
     partnerSelfCommission: { type: Boolean, default: false },
-    /** Where new withdrawal requests are announced (empty = no email). */
-    partnerNotifyEmail: { type: String, trim: true, lowercase: true, default: '' },
     updatedBy: { type: mongoose.Schema.Types.ObjectId, ref: 'User', default: null },
   },
   { timestamps: true }
