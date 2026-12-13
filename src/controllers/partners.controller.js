@@ -17,6 +17,7 @@ import { ensureReferralCoupon, inviteLink } from '../utils/loyalty.js';
 import {
   OPEN_WITHDRAWAL,
   activeBoost,
+  periodWindow,
   applyPartnerDiscount,
   baseRateFor,
   challengeBoard,
@@ -313,6 +314,8 @@ export const listPartners = asyncHandler(async (req, res) => {
     .sort({ 'partner.since': -1 })
     .lean();
   const ids = partners.map((p) => p._id);
+  const monthStart = periodWindow({ period: 'month' }).start;
+  const isMonthOrder = { $and: [{ $eq: ['$kind', 'order'] }, { $gte: ['$createdAt', monthStart] }] };
   const [stats, open] = await Promise.all([
     CommissionTransaction.aggregate([
       { $match: { partner: { $in: ids }, status: { $ne: 'reversed' } } },
@@ -322,6 +325,8 @@ export const listPartners = asyncHandler(async (req, res) => {
           orders: { $sum: { $cond: [{ $eq: ['$kind', 'order'] }, 1, 0] } },
           sales: { $sum: { $cond: [{ $eq: ['$kind', 'order'] }, '$base', 0] } },
           earned: { $sum: { $cond: [{ $gt: ['$amount', 0] }, '$amount', 0] } },
+          monthOrders: { $sum: { $cond: [isMonthOrder, 1, 0] } },
+          monthSales: { $sum: { $cond: [isMonthOrder, '$base', 0] } },
         },
       },
     ]),
@@ -330,7 +335,10 @@ export const listPartners = asyncHandler(async (req, res) => {
       { $group: { _id: '$partner', amount: { $sum: '$amount' } } },
     ]),
   ]);
-  const balances = await Promise.all(ids.map((id) => partnerBalance(id)));
+  const [balances, boosts] = await Promise.all([
+    Promise.all(ids.map((id) => partnerBalance(id))),
+    Promise.all(ids.map((id) => activeBoost(id))),
+  ]);
   sendResponse(res, {
     message: 'Partners',
     data: partners.map((p, i) => {
@@ -344,9 +352,14 @@ export const listPartners = asyncHandler(async (req, res) => {
         since: p.partner?.since,
         rate: p.partner?.commissionRate ?? settings.partnerCommissionRate,
         customRate: p.partner?.commissionRate != null,
+        boost: boosts[i].boost,
         orders: s?.orders ?? 0,
         sales: roundMoney(s?.sales ?? 0),
+        monthOrders: s?.monthOrders ?? 0,
+        monthSales: roundMoney(s?.monthSales ?? 0),
         earned: roundMoney(s?.earned ?? 0),
+        pending: balances[i].pending,
+        holding: balances[i].holding,
         available: balances[i].available,
         openWithdrawal: roundMoney(open.find((row) => String(row._id) === String(p._id))?.amount ?? 0),
       };
@@ -686,8 +699,51 @@ const buildReport = async (query) => {
     { orders: 0, sales: 0, commission: 0, challenges: 0, total: 0, paid: 0 }
   );
 
+  // Sales / commission over the period: one bucket per Cairo day, or per week past 62 days.
+  const cairoDay = (d) => new Date(d).toLocaleDateString('en-CA', { timeZone: 'Africa/Cairo' });
+  const weekly = periodDays > 62;
+  const bucketOf = (d) => {
+    const day = cairoDay(d);
+    if (!weekly) return day;
+    const t = new Date(`${day}T00:00:00Z`);
+    t.setUTCDate(t.getUTCDate() - ((t.getUTCDay() + 1) % 7)); // weeks start on Saturday
+    return t.toISOString().slice(0, 10);
+  };
+  const buckets = new Map();
+  for (let t = new Date(`${cairoDay(start)}T00:00:00Z`); t <= end; t.setUTCDate(t.getUTCDate() + 1)) {
+    const key = bucketOf(t);
+    if (!buckets.has(key)) buckets.set(key, { date: key, sales: 0, commission: 0, orders: 0 });
+  }
+  for (const r of rows) {
+    if (r.kind !== 'order' || r.status === 'reversed') continue;
+    const b = buckets.get(bucketOf(r.createdAt));
+    if (!b) continue;
+    b.sales += r.base || 0;
+    b.commission += r.amount || 0;
+    b.orders += 1;
+  }
+  const series = [...buckets.values()].map((b) => ({ ...b, sales: roundMoney(b.sales), commission: roundMoney(b.commission) }));
+
+  const challengeSummary = {
+    count: awards.length,
+    confirmed: awards.filter((a) => a.status === 'confirmed').length,
+    cash: roundMoney(awards.filter((a) => a.rewardType === 'cash').reduce((sum, a) => sum + a.value, 0)),
+    points: awards.filter((a) => a.rewardType === 'points').reduce((sum, a) => sum + a.value, 0),
+    boosts: awards.filter((a) => a.rewardType === 'boost').length,
+  };
+  const withdrawalSummary = Object.fromEntries(
+    ['pending', 'approved', 'paid', 'rejected'].map((st) => {
+      const list = withdrawals.filter((w) => w.status === st);
+      return [st, { count: list.length, amount: roundMoney(list.reduce((sum, w) => sum + w.amount, 0)) }];
+    })
+  );
+
   return {
     period: { ...formatReportPeriodIso(start, end), days: periodDays },
+    interval: weekly ? 'weekly' : 'daily',
+    series,
+    challengeSummary,
+    withdrawalSummary,
     store,
     totals: { ...totals, partners: ranking.length, share: store.sales ? roundMoney((totals.sales / store.sales) * 100) : 0 },
     ranking,
