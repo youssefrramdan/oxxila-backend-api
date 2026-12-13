@@ -113,9 +113,15 @@ export const ensureReferralCoupon = async (userOrId) => {
 };
 
 /** Keep every referral coupon in sync when the dashboard changes the invite discount. */
-export const syncReferralCouponTerms = async (settings) =>
-  Coupon.updateMany(
-    { source: 'referral' },
+export const syncReferralCouponTerms = async (settings) => {
+  // Partners with their own discount keep it (only the minimum order follows the settings).
+  const own = await User.find({ 'partner.isPartner': true, 'partner.discountValue': { $ne: null } })
+    .select('referralCoupon')
+    .lean();
+  const ownIds = own.map((u) => u.referralCoupon).filter(Boolean);
+  await Coupon.updateMany({ _id: { $in: ownIds } }, { $set: { minOrderAmount: settings.referralMinOrder } });
+  return Coupon.updateMany(
+    { source: 'referral', _id: { $nin: ownIds } },
     {
       $set: {
         discountType: settings.referralDiscountType,
@@ -124,6 +130,7 @@ export const syncReferralCouponTerms = async (settings) =>
       },
     }
   );
+};
 
 // ── Balance changes ──
 
@@ -229,6 +236,8 @@ export const couponSnapshot = (coupon) => ({
  * Owner: self / first-order / repeat rate; buyer: own-purchase rate (not when they ARE the owner).
  */
 export const recordOrderPoints = async (order) => {
+  // Certified-partner commission is independent of the points program being on.
+  void import('./partners.js').then((m) => m.recordOrderCommission(order));
   try {
     if (!order?.user) return;
     const settings = await getLoyaltySettings();
@@ -362,6 +371,7 @@ export const reconcileOrderPoints = async (orderOrId) => {
             .select('user orderStatus paymentStatus couponId couponUsageReleasedAt')
             .lean();
     if (!order) return;
+    void import('./partners.js').then((m) => m.reconcileOrderCommission(order._id));
 
     const reversed = REVERSE_STATUSES.has(order.orderStatus) || order.paymentStatus === 'refunded';
     const confirmed = !reversed && CONFIRM_STATUSES.has(order.orderStatus);
@@ -400,6 +410,10 @@ export const reconcilePendingPoints = async ({ userId = null } = {}) => {
 export const redeemReward = async (userId, rewardId) => {
   const reward = await Reward.findOne({ _id: rewardId, isActive: true });
   if (!reward) throw new ApiError('This reward is not available', 404);
+  if (reward.audience === 'partners') {
+    const buyer = await User.findById(userId).select('partner.isPartner').lean();
+    if (!buyer?.partner?.isPartner) throw new ApiError('This reward is for certified partners', 403);
+  }
   if (reward.type === 'freeProduct') {
     const product = await Product.findById(reward.product).select('isActive stock');
     if (!product?.isActive || product.stock <= 0) {
@@ -477,7 +491,7 @@ export const redeemReward = async (userId, rewardId) => {
 export const getPointsSummary = async (userId) => {
   await reconcilePendingPoints({ userId });
   const [user, pendingAgg, lifetimeAgg, welcomeRow] = await Promise.all([
-    User.findById(userId).select('pointsBalance referralCode referralCoupon onboarding'),
+    User.findById(userId).select('pointsBalance referralCode referralCoupon onboarding partner.isPartner'),
     PointsTransaction.aggregate([
       { $match: { user: new mongoose.Types.ObjectId(String(userId)), status: 'pending' } },
       { $group: { _id: null, points: { $sum: '$points' } } },
@@ -502,5 +516,6 @@ export const getPointsSummary = async (userId) => {
     lifetime: lifetimeAgg[0]?.points ?? 0,
     referralCode: user?.referralCode ?? null,
     rewardsTourSeenAt: user?.onboarding?.rewardsTourSeenAt ?? null,
+    isPartner: Boolean(user?.partner?.isPartner),
   };
 };

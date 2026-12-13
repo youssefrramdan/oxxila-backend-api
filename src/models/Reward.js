@@ -18,6 +18,8 @@ const rewardSchema = new mongoose.Schema(
     minOrderAmount: { type: Number, min: 0, default: 0 },
     /** How long the coupon from a redemption stays valid. */
     validityDays: { type: Number, min: 1, max: 365, default: 30 },
+    /** `partners`: only certified partners see and redeem it. */
+    audience: { type: String, enum: ['all', 'partners'], default: 'all' },
     isActive: { type: Boolean, default: true },
     sortOrder: { type: Number, default: 0 },
     createdBy: { type: mongoose.Schema.Types.ObjectId, ref: 'User', default: null },

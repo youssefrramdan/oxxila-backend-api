@@ -25,6 +25,7 @@ import bannerRouter from "./routes/banner.routes.js";
 import couponRouter from "./routes/coupon.routes.js";
 import promotionRouter from "./routes/promotion.routes.js";
 import loyaltyRouter from "./routes/loyalty.routes.js";
+import partnersRouter from "./routes/partners.routes.js";
 import shippingAdminRouter from "./routes/shipping.admin.routes.js";
 import shippingRouter from "./routes/shipping.routes.js";
 import cartRouter from "./routes/cart.routes.js";
@@ -48,10 +49,12 @@ import {
   bostaWebhook,
 } from "./controllers/payment.controller.js";
 import { startBostaCoverageSyncJob } from "./jobs/bostaCoverageSync.job.js";
+import { startPartnerMaintenanceJob } from "./jobs/partnerMaintenance.job.js";
 
 dotenv.config();
 
 startBostaCoverageSyncJob();
+startPartnerMaintenanceJob();
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const PUBLIC_DIR = path.join(__dirname, "..", "public");
@@ -74,6 +77,7 @@ app.use(
       return cb(null, false);
     },
     credentials: true,
+    exposedHeaders: ["Content-Disposition"],
   }),
 );
 
@@ -123,6 +127,7 @@ app.use("/api/v1/banners", bannerRouter);
 app.use("/api/v1/coupons", couponRouter);
 app.use("/api/v1/promotions", promotionRouter);
 app.use("/api/v1/loyalty", loyaltyRouter);
+app.use("/api/v1/partners", partnersRouter);
 app.use("/api/v1/admin", shippingAdminRouter);
 app.use("/api/v1/shipping", shippingRouter);
 app.use("/api/v1/cart", cartRouter);

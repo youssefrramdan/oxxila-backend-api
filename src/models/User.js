@@ -69,6 +69,40 @@ const userSchema = new Schema(
       rewardsTourSeenAt: { type: Date, default: null },
     },
 
+    // --- Certified partner (commission on orders placed with their code) ---
+    partner: {
+      type: new Schema(
+        {
+          isPartner: { type: Boolean, default: false, index: true },
+          since: { type: Date, default: null },
+          /** null = use the program default (LoyaltySettings.partnerCommissionRate). */
+          commissionRate: { type: Number, min: 0, max: 100, default: null },
+          /** null = the normal invite discount; a number = this partner's code gives this % off. */
+          discountValue: { type: Number, min: 0, max: 100, default: null },
+          notes: { type: String, trim: true, maxlength: 1000, default: '' },
+          /** Global challenges this partner should not see. */
+          hiddenChallenges: { type: [{ type: Schema.Types.ObjectId, ref: 'PartnerChallenge' }], default: [] },
+          /** Where the partner wants to be paid (added by the partner, viewed by the admin). */
+          payoutMethods: {
+            type: [
+              new Schema({
+                type: { type: String, enum: ['wallet', 'instapay', 'bank'], required: true },
+                /** wallet: phone; instapay: handle or phone; bank: account / IBAN. */
+                account: { type: String, trim: true, maxlength: 60, required: true },
+                holderName: { type: String, trim: true, maxlength: 100, default: '' },
+                bankName: { type: String, trim: true, maxlength: 100, default: '' },
+                provider: { type: String, trim: true, maxlength: 60, default: '' },
+                addedAt: { type: Date, default: Date.now },
+              }),
+            ],
+            default: [],
+          },
+        },
+        { _id: false }
+      ),
+      default: () => ({}),
+    },
+
     phone: { type: String, trim: true, maxlength: 30, default: '' },
 
     // Each item gets its own _id (default) for checkout address selection.

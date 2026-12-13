@@ -55,6 +55,7 @@ const rewardValidator = (optional) => {
     body('product').optional({ values: 'null' }).isMongoId(),
     body('isActive').optional().isBoolean().toBoolean(),
     body('sortOrder').optional().toInt().isInt(),
+    body('audience').optional().isIn(['all', 'partners']),
     validate,
   ];
 };

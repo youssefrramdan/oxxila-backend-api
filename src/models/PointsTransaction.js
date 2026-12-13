@@ -10,6 +10,7 @@ export const POINTS_KINDS = [
   'redeem', // spent on a reward (negative)
   'admin_adjust',
   'reversal', // claw-back of confirmed points (negative)
+  'partner_challenge', // certified partner won points in a challenge
 ];
 
 /**

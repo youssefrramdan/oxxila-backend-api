@@ -47,6 +47,7 @@ const REWARD_FIELDS = [
   'validityDays',
   'isActive',
   'sortOrder',
+  'audience',
 ];
 const pick = (body, keys) =>
   Object.fromEntries(keys.filter((key) => body?.[key] !== undefined).map((key) => [key, body[key]]));
@@ -136,10 +137,12 @@ export const getMySummary = asyncHandler(async (req, res) => {
 export const getMyLoyalty = asyncHandler(async (req, res) => {
   const userId = req.user._id;
   const coupon = await ensureReferralCoupon(userId);
+  const me = await User.findById(userId).select('partner.isPartner').lean();
+  const isPartner = Boolean(me?.partner?.isPartner);
   const [summary, settings, rewards, myRewards, history, stats] = await Promise.all([
     getPointsSummary(userId),
     LoyaltySettings.getSingleton(),
-    Reward.find({ isActive: true })
+    Reward.find({ isActive: true, ...(isPartner ? {} : { audience: { $ne: 'partners' } }) })
       .populate('product', 'name nameEn nameAr slug images price priceAfterDiscount stock isActive')
       .sort({ sortOrder: 1, pointsCost: 1 })
       .lean(),
@@ -156,6 +159,7 @@ export const getMyLoyalty = asyncHandler(async (req, res) => {
     message: 'Loyalty data',
     data: {
       ...summary,
+      isPartner,
       referral: coupon
         ? {
             code: coupon.code,
