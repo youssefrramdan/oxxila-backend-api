@@ -61,10 +61,17 @@ export function sanitizeContactPhone(value) {
     .replace(/[\s\-().]/g, '');
 }
 
-/** 8–15 digits, optional leading + / 00 (covers Egyptian 01xxxxxxxxx and international). */
+/**
+ * 8–15 digits, optional leading + / 00 (covers Egyptian 01xxxxxxxxx and international).
+ * An Egyptian mobile (01…) must be exactly 11 digits once normalised: a digit too many or
+ * too few can't be called, so it is refused at entry instead of being stored.
+ */
 export function isValidContactPhone(value) {
   const phone = sanitizeContactPhone(value);
-  return /^(\+|00)?\d{8,15}$/.test(phone);
+  if (!/^(\+|00)?\d{8,15}$/.test(phone)) return false;
+  const normalized = normalizePhone(phone);
+  if (/^01/.test(normalized) && normalized.length !== 11) return false;
+  return true;
 }
 
 /**
@@ -86,6 +93,8 @@ export function normalizePhone(value) {
     const local = digits.slice(2);
     return local.startsWith('0') ? local : `0${local}`;
   }
+  // Country code typed with a leading 0 (020 1xxxxxxxxx).
+  if (!international && /^0201[0125]\d{8}$/.test(digits)) return digits.slice(2);
   // 10-digit mobile without the leading 0 (1xxxxxxxxx).
   if (!international && /^1[0125]\d{8}$/.test(digits)) return `0${digits}`;
   if (international) return digits.length <= 15 ? `+${digits}` : '';

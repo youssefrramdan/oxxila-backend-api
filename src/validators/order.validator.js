@@ -30,7 +30,7 @@ const checkoutAddressExtras = [
   body('phone')
     .optional({ values: 'falsy' })
     .custom((value) => isValidContactPhone(value))
-    .withMessage('Enter a valid phone number (8–15 digits)'),
+    .withMessage('Enter a valid phone number (Egyptian mobiles: 11 digits starting with 01)'),
   body('addressId').optional().isMongoId().withMessage('Invalid address ID'),
   body('saveAddress').optional().isBoolean().withMessage('saveAddress must be a boolean'),
   body('label').optional().trim().isLength({ max: 50 }).withMessage('Label is too long'),
@@ -201,7 +201,7 @@ export const createOrderB2BValidator = [
   body('phone')
     .optional({ values: 'falsy' })
     .custom((value) => isValidContactPhone(value))
-    .withMessage('Enter a valid phone number (8–15 digits)'),
+    .withMessage('Enter a valid phone number (Egyptian mobiles: 11 digits starting with 01)'),
 
   body('freeShipping')
     .optional()

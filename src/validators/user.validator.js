@@ -103,7 +103,7 @@ const addressGeoFields = {
     chain
       .optional({ values: 'falsy' })
       .custom((value) => isValidContactPhone(value))
-      .withMessage('Enter a valid phone number (8–15 digits)'),
+      .withMessage('Enter a valid phone number (Egyptian mobiles: 11 digits starting with 01)'),
 };
 
 export const addMyAddressValidator = [
