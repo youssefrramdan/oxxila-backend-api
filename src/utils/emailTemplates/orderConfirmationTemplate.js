@@ -4,6 +4,8 @@
  * HTML for the "order confirmed" email (inline CSS + tables for email clients).
  * Matches the dark purple Oxxila brand used in other templates.
  */
+import { emailImageUrl } from './emailImage.js';
+
 const safe = (s) =>
   String(s ?? '')
     .replace(/&/g, '&amp;')
@@ -62,9 +64,10 @@ const orderConfirmationTemplate = ({
       const qty = Number(item.quantity) || 1;
       const unit = Number(item.price) || 0;
       const lineTotal = unit * qty;
-      const img = item.image
-        ? `<img src="${safe(item.image)}" alt="" width="56" height="56"
-              style="display:block;width:56px;height:56px;object-fit:cover;border-radius:10px;border:1px solid #2a2a42;" />`
+      const imgSrc = emailImageUrl(item.image, 112);
+      const img = imgSrc
+        ? `<img src="${safe(imgSrc)}" alt="${safe(item.nameAr || item.name || item.nameEn || '')}" width="56" height="56" border="0"
+              style="display:block;width:56px;height:56px;border-radius:10px;border:1px solid #2a2a42;" />`
         : `<div style="width:56px;height:56px;border-radius:10px;background:#1f1f36;border:1px solid #2a2a42;"></div>`;
 
       return `

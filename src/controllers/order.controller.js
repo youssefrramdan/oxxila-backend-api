@@ -16,7 +16,8 @@ import ReturnRequest from '../models/ReturnRequest.js';
 import StoreCreditTransaction from '../models/StoreCreditTransaction.js';
 import PaymentGateway from '../models/PaymentGateway.js';
 import ApiError from '../utils/apiError.js';
-import { sanitizeContactPhone } from '../utils/phoneNumber.js';
+import { normalizePhone, sanitizeContactPhone } from '../utils/phoneNumber.js';
+import { recordUserPhones } from '../utils/userPhones.js';
 import { RETURN_WINDOW_DAYS, getReturnWindowEnd, isWithinReturnWindow } from '../utils/returnWindow.js';
 import ApiFeatures from '../utils/apiFeatures.js';
 import sendResponse from '../utils/apiResponse.js';
@@ -729,7 +730,8 @@ export const buildShippingSnapshot = async ({ governorateId, districtId, address
       governorateName: governorate.name,
       districtName: isOther ? 'Other' : district.name,
       addressLine: line,
-      phone: sanitizeContactPhone(phone),
+      // One format for the team and the carrier: +20… / 0020… become 01xxxxxxxxx.
+      phone: normalizePhone(phone) || sanitizeContactPhone(phone),
       isOther,
       countryId: governorate.country._id,
       governorateId: governorate._id,
@@ -898,6 +900,8 @@ const notifyAdminNewOrder = async (order) => {
       subtotal: order.subtotal,
       shippingPrice: order.shippingPrice,
       discountAmount: order.discountAmount,
+      couponDiscountAmount: order.couponDiscountAmount,
+      promotionDiscountAmount: order.promotionDiscountAmount,
       storeCreditApplied: order.storeCreditApplied,
       totalPrice: order.totalPrice,
       couponCode: order.couponCode,
@@ -1015,6 +1019,8 @@ export const fulfillCheckout = async (snapshot, payment, options = {}) => {
     throw err;
   }
 
+  // Keep every delivery phone on the customer's account (the admin customer page lists them).
+  void recordUserPhones(userId, order.shippingAddress?.phone);
   // Pending loyalty points (owner of a referral code + the buyer); never blocks checkout.
   void recordOrderPoints(order);
   // After commit so a mail failure never rolls back the order; not awaited so the
@@ -1405,6 +1411,7 @@ export const createOrderB2B = asyncHandler(async (req, res, next) => {
     governorateId,
     districtId,
     addressLine,
+    phone,
     couponCode,
     freeShipping,
     paymentMethod = 'cod',
@@ -1419,6 +1426,7 @@ export const createOrderB2B = asyncHandler(async (req, res, next) => {
     governorateId,
     districtId,
     addressLine,
+    phone,
   });
 
   const checkout = await prepareB2BCheckout({

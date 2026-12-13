@@ -9,6 +9,8 @@ import ApiFeatures from '../utils/apiFeatures.js';
 import sendResponse from '../utils/apiResponse.js';
 import { recordAdminActivity } from '../utils/adminActivity.js';
 import { onUserCreated } from '../utils/loyalty.js';
+import { uniquePhones } from '../utils/phoneNumber.js';
+import { recordUserPhones } from '../utils/userPhones.js';
 
 /** Loyalty fields change only through the points ledger, never a raw profile update. */
 const LOYALTY_FIELDS = ['pointsBalance', 'referralCode', 'referralCoupon', 'referredBy', 'onboarding'];
@@ -184,7 +186,7 @@ export const getCustomerStats = asyncHandler(async (req, res) => {
 export const getAllUsers = asyncHandler(async (req, res) => {
   const features = new ApiFeatures(User.find(), req.query)
     .filter()
-    .search(['name', 'email'])
+    .search(['name', 'email', 'phone', 'phones'])
     .sort()
     .limitFields();
 
@@ -225,17 +227,30 @@ export const getSpecificUser = asyncHandler(async (req, res, next) => {
   const user = await User.findById(req.params.id).lean();
   if (!user) return next(new ApiError(`No user found with id: ${req.params.id}`, 404));
 
-  const statsByUser = await buildCustomerOrderStats([user._id]);
+  const [statsByUser, orderPhones] = await Promise.all([
+    buildCustomerOrderStats([user._id]),
+    Order.distinct('shippingAddress.phone', { user: user._id }),
+  ]);
   const stats = statsByUser.get(String(user._id)) ?? {
     orders: 0,
     totalPaid: 0,
     lastOrder: null,
   };
 
+  // Every number the customer has given: account, saved list, addresses and orders
+  // (orders are read live so numbers show even before the backfill has run).
+  const phones = uniquePhones([
+    user.phone,
+    ...(user.phones ?? []),
+    ...(user.addresses ?? []).map((address) => address.phone),
+    ...orderPhones,
+  ]);
+
   sendResponse(res, {
     message: 'User retrieved successfully',
     data: {
       ...user,
+      phones,
       orders: stats.orders,
       totalPaid: stats.totalPaid,
       totalSpend: stats.totalPaid,
@@ -251,6 +266,7 @@ export const getSpecificUser = asyncHandler(async (req, res, next) => {
  */
 export const createUser = asyncHandler(async (req, res) => {
   const user = await User.create(withoutLoyaltyFields(req.body));
+  await recordUserPhones(user._id, user.phone);
   await onUserCreated(user);
   recordAdminActivity(req, {
     tab: 'customers',
@@ -277,6 +293,7 @@ export const updateUser = asyncHandler(async (req, res, next) => {
     new: true,
     runValidators: true,
   });
+  if (rest.phone) await recordUserPhones(user._id, rest.phone);
 
   recordAdminActivity(req, {
     tab: 'customers',

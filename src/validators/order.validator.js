@@ -197,6 +197,12 @@ export const createOrderB2BValidator = [
     .isLength({ min: 3, max: 20 })
     .withMessage('couponCode must be 3-20 characters'),
 
+  // Optional on B2B orders (no account), but kept on the order so the team can call.
+  body('phone')
+    .optional({ values: 'falsy' })
+    .custom((value) => isValidContactPhone(value))
+    .withMessage('Enter a valid phone number (8–15 digits)'),
+
   body('freeShipping')
     .optional()
     .isBoolean()

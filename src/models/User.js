@@ -105,6 +105,10 @@ const userSchema = new Schema(
 
     phone: { type: String, trim: true, maxlength: 30, default: '' },
 
+    // Every phone the customer has used (orders, addresses, profile), normalised and de-duplicated
+    // (see utils/userPhones.js) so the team always has a number to call.
+    phones: { type: [{ type: String, trim: true, maxlength: 20 }], default: [] },
+
     // Each item gets its own _id (default) for checkout address selection.
     addresses: {
       type: [

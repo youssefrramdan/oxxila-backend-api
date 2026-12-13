@@ -5,6 +5,7 @@ import ApiError from '../utils/apiError.js';
 import sendResponse from '../utils/apiResponse.js';
 import { deleteAsset } from '../middlewares/cloudnairyMiddleware.js';
 import { sanitizeContactPhone } from '../utils/phoneNumber.js';
+import { recordUserPhones } from '../utils/userPhones.js';
 import { appendUserAddress, buildShippingSnapshot, healUserAddressEntry } from './order.controller.js';
 
 /** Build a stored user address subdoc from a shipping snapshot */
@@ -139,6 +140,7 @@ export const addMyAddress = asyncHandler(async (req, res, next) => {
     { governorateId, districtId, addressLine, phone: contactPhone },
     { label, isDefault }
   );
+  await recordUserPhones(user._id, contactPhone);
 
   sendResponse(res, {
     statusCode: 201,
@@ -170,6 +172,7 @@ export const updateMyAddress = asyncHandler(async (req, res, next) => {
     isDefault,
     phone: phone === undefined ? undefined : sanitizeContactPhone(phone),
   });
+  if (phone !== undefined) await recordUserPhones(user._id, phone);
 
   sendResponse(res, { message: 'Address updated successfully', data: { address: updated } });
 });
@@ -252,6 +255,7 @@ export const updateMe = asyncHandler(async (req, res, next) => {
     new: true,
     runValidators: true,
   });
+  if (phone !== undefined) await recordUserPhones(req.user._id, phone);
   sendResponse(res, { message: 'Profile updated successfully', data: user });
 });
 

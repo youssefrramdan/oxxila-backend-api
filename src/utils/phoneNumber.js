@@ -66,3 +66,38 @@ export function isValidContactPhone(value) {
   const phone = sanitizeContactPhone(value);
   return /^(\+|00)?\d{8,15}$/.test(phone);
 }
+
+/**
+ * One canonical form per number so the same phone typed differently is stored once.
+ * Egyptian numbers → local 11 digits (01xxxxxxxxx) whether typed as +20…, 0020…, 20… or 1xxxxxxxxx;
+ * landlines → 0 + area + number; anything else → digits with a leading + (international).
+ * Returns '' when the value isn't a phone number (fewer than 8 digits).
+ */
+export function normalizePhone(value) {
+  const raw = String(value ?? '').trim();
+  let digits = parsePhoneDigits(raw);
+  if (digits.length < 8) return '';
+
+  const international = raw.startsWith('+') || raw.startsWith('00');
+  if (raw.startsWith('00')) digits = digits.slice(2);
+
+  // Egypt (+20): strip the country code back to the local 0-prefixed form.
+  if (digits.startsWith('20') && (international || digits.length >= 11) && digits.length >= 10) {
+    const local = digits.slice(2);
+    return local.startsWith('0') ? local : `0${local}`;
+  }
+  // 10-digit mobile without the leading 0 (1xxxxxxxxx).
+  if (!international && /^1[0125]\d{8}$/.test(digits)) return `0${digits}`;
+  if (international) return digits.length <= 15 ? `+${digits}` : '';
+  return digits.length <= 15 ? digits : '';
+}
+
+/** Normalised, de-duplicated phones in first-seen order (empty/invalid values dropped). */
+export function uniquePhones(values) {
+  const seen = new Set();
+  for (const value of values ?? []) {
+    const phone = normalizePhone(value);
+    if (phone) seen.add(phone);
+  }
+  return [...seen];
+}

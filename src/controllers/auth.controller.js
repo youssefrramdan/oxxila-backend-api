@@ -10,6 +10,7 @@ import ApiError from '../utils/apiError.js';
 import sendResponse from '../utils/apiResponse.js';
 import sendEmail from '../utils/email.js';
 import resetPasswordTemplate from '../utils/emailTemplates/resetPasswordTemplate.js';
+import { uniquePhones } from '../utils/phoneNumber.js';
 import {
   REFRESH_TTL_MS,
   RESET_TOKEN_TTL_MIN,
@@ -36,7 +37,7 @@ export const register = asyncHandler(async (req, res, next) => {
   }
   // Whitelist: never let a public signup set role, points, referral fields, etc.
   const { name, email, password, phone, ref, locale } = req.body;
-  const user = await User.create({ name, email, password, phone });
+  const user = await User.create({ name, email, password, phone, phones: uniquePhones([phone]) });
   // Invite code + signup bonus + welcome email (never fails the signup).
   await onUserCreated(user, { referralCode: ref, locale: locale === 'en' ? 'en' : 'ar' });
   sendResponse(res, {
