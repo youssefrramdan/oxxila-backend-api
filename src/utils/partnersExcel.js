@@ -26,7 +26,7 @@ const STATUS = {
 const REWARD = { cash: 'فلوس', boost: 'زيادة عمولة %', points: 'نقاط' };
 const METHOD = { wallet: 'محفظة', instapay: 'إنستاباي', bank: 'بنك' };
 
-const addSheet = (wb, name, title, subtitle, columns, rows, { totals } = {}) => {
+export const addSheet = (wb, name, title, subtitle, columns, rows, { totals } = {}) => {
   const ws = wb.addWorksheet(name, { views: [{ rightToLeft: true, state: 'frozen', ySplit: 3 }] });
   ws.columns = columns.map((c) => ({ key: c.key, width: c.width ?? 16 }));
   const last = columns.length;

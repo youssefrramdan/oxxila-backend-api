@@ -11,6 +11,8 @@ import { recordAdminActivity } from '../utils/adminActivity.js';
 import { onUserCreated } from '../utils/loyalty.js';
 import { uniquePhones } from '../utils/phoneNumber.js';
 import { recordUserPhones } from '../utils/userPhones.js';
+import { buildCustomersWorkbook } from '../utils/customersExcel.js';
+import { buildCustomerStages, CUSTOMER_SEGMENTS } from '../utils/customerQuery.js';
 
 /** Loyalty fields change only through the points ledger, never a raw profile update. */
 const LOYALTY_FIELDS = ['pointsBalance', 'referralCode', 'referralCoupon', 'referredBy', 'onboarding'];
@@ -98,6 +100,16 @@ export const getCustomerStats = asyncHandler(async (req, res) => {
   const previousYearStart = startOfUtcYear(new Date(Date.UTC(now.getUTCFullYear() - 1, 0, 1)));
   const previousYearEnd = shiftDays(yearStart, -1);
 
+  // Count per quick tab on the customers page.
+  const segmentEntries = Object.keys(CUSTOMER_SEGMENTS);
+  const segmentCountsPromise = Promise.all(
+    segmentEntries.map(async (segment) => {
+      const { stages } = buildCustomerStages({ segment }, now);
+      const [row] = await User.aggregate([...stages, { $count: 'n' }]);
+      return [segment, row?.n ?? 0];
+    })
+  );
+
   const [
     totalCustomers,
     newThisMonth,
@@ -160,9 +172,12 @@ export const getCustomerStats = asyncHandler(async (req, res) => {
       : 0;
   const ltvTrend = calcTrend(averageLtv, previousAverageLtv);
 
+  const segments = Object.fromEntries(await segmentCountsPromise);
+
   sendResponse(res, {
     message: 'Customer stats retrieved successfully',
     data: {
+      segments,
       totalCustomers: {
         value: totalCustomers,
         newThisMonth,
@@ -184,6 +199,37 @@ export const getCustomerStats = asyncHandler(async (req, res) => {
  * @access  Admin
  */
 export const getAllUsers = asyncHandler(async (req, res) => {
+  // Customers page: filters / sorts on order stats and activity (see utils/customerQuery.js).
+  if (req.query.role === 'user') {
+    const page = Math.max(Number(req.query.page) || 1, 1);
+    const limit = Math.min(Math.max(Number(req.query.limit) || 10, 1), 100);
+    const { stages, sort } = buildCustomerStages(req.query);
+    const [result] = await User.aggregate([
+      ...stages,
+      { $sort: sort },
+      { $facet: { data: [{ $skip: (page - 1) * limit }, { $limit: limit }], total: [{ $count: 'n' }] } },
+    ]);
+    const totalDocuments = result?.total?.[0]?.n ?? 0;
+    const data = (result?.data ?? []).map((user) => ({
+      ...user,
+      phones: uniquePhones([user.phone, ...(user.phones ?? [])]),
+      totalSpend: user.totalPaid,
+    }));
+    return sendResponse(res, {
+      message: 'Users retrieved successfully',
+      data,
+      pagination: {
+        currentPage: page,
+        limit,
+        numberOfPages: Math.ceil(totalDocuments / limit),
+        totalDocuments,
+        nextPage: page * limit < totalDocuments ? page + 1 : null,
+        prevPage: page > 1 ? page - 1 : null,
+        results: data.length,
+      },
+    });
+  }
+
   const features = new ApiFeatures(User.find(), req.query)
     .filter()
     .search(['name', 'email', 'phone', 'phones'])
@@ -372,4 +418,121 @@ export const changeUserPassword = asyncHandler(async (req, res, next) => {
   });
 
   sendResponse(res, { message: "User's password updated successfully", data: user });
+});
+
+/** Arabic description of the active filters, printed under the sheet titles. */
+const EXPORT_LABELS = {
+  segment: {
+    all: 'كل العملاء',
+    activeToday: 'نشطين النهارده',
+    orderedToday: 'طلبوا النهارده',
+    new: 'عملاء جدد (آخر 7 أيام)',
+    noOrders: 'ماطلبوش لسه',
+    repeat: 'طلبوا أكتر من مرة',
+    partners: 'الشركاء المعتمدين',
+    noPhone: 'من غير رقم موبايل',
+    inactive: 'الحسابات الموقوفة',
+  },
+  orders: { none: 'من غير طلبات', any: 'طلبوا مرة على الأقل', repeat: 'طلبوا أكتر من مرة' },
+  lastOrder: {
+    today: 'آخر طلب النهارده',
+    '7d': 'آخر طلب خلال 7 أيام',
+    '30d': 'آخر طلب خلال 30 يوم',
+    '90d': 'آخر طلب خلال 90 يوم',
+    over90d: 'آخر طلب من أكتر من 90 يوم',
+  },
+  activity: { today: 'نشطين النهارده', '7d': 'نشطين آخر 7 أيام', '30d': 'نشطين آخر 30 يوم', never: 'مادخلوش من ساعة التتبع' },
+  registered: { today: 'سجّلوا النهارده', '7d': 'سجّلوا آخر 7 أيام', '30d': 'سجّلوا آخر 30 يوم', '90d': 'سجّلوا آخر 90 يوم' },
+  phone: { with: 'ليهم رقم', without: 'من غير رقم' },
+};
+
+/**
+ * @desc    Export customers to a styled .xlsx (same filters as the list: keyword, active)
+ * @route   GET /api/v1/users/export
+ * @access  Admin
+ */
+export const exportCustomers = asyncHandler(async (req, res) => {
+  // Same filters and order as the list on screen.
+  const { stages, sort } = buildCustomerStages(req.query);
+  const matched = await User.aggregate([...stages, { $sort: sort }, { $project: { _id: 1 } }]);
+  const ids = matched.map((row) => row._id);
+  const position = new Map(ids.map((id, i) => [String(id), i]));
+  const users = (
+    await User.find({ _id: { $in: ids } })
+      .select('name email phone phones addresses active authProvider partner.isPartner pointsBalance storeCreditBalance referralCode createdAt lastActiveAt')
+      .lean()
+  ).sort((a, b) => position.get(String(a._id)) - position.get(String(b._id)));
+
+  // Per customer: counted orders, their value, paid amount, last order (with its address) and order phones.
+  const stats = await Order.aggregate([
+    { $match: { user: { $in: ids } } },
+    { $sort: { createdAt: 1 } },
+    {
+      $group: {
+        _id: '$user',
+        orders: { $sum: { $cond: [{ $eq: ['$orderStatus', 'cancelled'] }, 0, 1] } },
+        ordersValue: { $sum: { $cond: [{ $eq: ['$orderStatus', 'cancelled'] }, 0, '$totalPrice'] } },
+        totalPaid: {
+          $sum: {
+            $cond: [
+              { $and: [{ $eq: ['$paymentStatus', 'paid'] }, { $ne: ['$orderStatus', 'cancelled'] }] },
+              '$totalPrice',
+              0,
+            ],
+          },
+        },
+        lastOrder: { $last: '$createdAt' },
+        lastAddress: { $last: '$shippingAddress' },
+        phones: { $push: '$shippingAddress.phone' },
+      },
+    },
+  ]);
+  const byUser = new Map(stats.map((row) => [String(row._id), row]));
+
+  const customers = users.map((user) => {
+    const s = byUser.get(String(user._id));
+    const addresses = user.addresses ?? [];
+    const last = s?.lastAddress;
+    return {
+      ...user,
+      isPartner: Boolean(user.partner?.isPartner),
+      phones: uniquePhones([
+        user.phone,
+        ...(user.phones ?? []),
+        ...addresses.map((address) => address.phone),
+        ...(s?.phones ?? []),
+      ]),
+      defaultAddress: addresses.find((address) => address.isDefault) ?? addresses[0] ?? null,
+      lastOrderGovernorate: last?.governorateName ?? '',
+      lastOrderAddress: last
+        ? [last.addressLine, last.isOther ? '' : last.districtName, last.governorateName].filter(Boolean).join('، ')
+        : '',
+      orders: s?.orders ?? 0,
+      ordersValue: roundMoney(s?.ordersValue ?? 0),
+      totalPaid: roundMoney(s?.totalPaid ?? 0),
+      lastOrder: s?.lastOrder ?? null,
+    };
+  });
+
+  const q = req.query;
+  const keyword = String(q.keyword ?? '').trim();
+  const pick = (map, key) => (key && map[key] ? map[key] : '');
+  const filterLabel = [
+    pick(EXPORT_LABELS.segment, q.segment) || 'كل العملاء',
+    pick(EXPORT_LABELS.orders, q.orders),
+    pick(EXPORT_LABELS.lastOrder, q.lastOrder),
+    pick(EXPORT_LABELS.activity, q.activity),
+    pick(EXPORT_LABELS.registered, q.registered),
+    pick(EXPORT_LABELS.phone, q.phone),
+    keyword ? `بحث: ${keyword}` : '',
+    `(${customers.length})`,
+  ]
+    .filter(Boolean)
+    .join(' · ');
+  const workbook = await buildCustomersWorkbook(customers, { filterLabel });
+  const day = new Date().toISOString().slice(0, 10);
+  res.setHeader('Content-Type', 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet');
+  res.setHeader('Content-Disposition', `attachment; filename="oxxila-customers-${day}.xlsx"`);
+  await workbook.xlsx.write(res);
+  res.end();
 });

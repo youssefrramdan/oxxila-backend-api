@@ -109,6 +109,9 @@ const userSchema = new Schema(
     // (see utils/userPhones.js) so the team always has a number to call.
     phones: { type: [{ type: String, trim: true, maxlength: 20 }], default: [] },
 
+    // Last time a logged-in customer used the site (auth middleware, at most every 5 minutes).
+    lastActiveAt: { type: Date, default: null },
+
     // Each item gets its own _id (default) for checkout address selection.
     addresses: {
       type: [

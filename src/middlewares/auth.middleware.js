@@ -3,6 +3,19 @@ import jwt from 'jsonwebtoken';
 import asyncHandler from 'express-async-handler';
 import ApiError from '../utils/apiError.js';
 import User from '../models/User.js';
+import logger from '../config/logger.js';
+
+const ACTIVITY_WRITE_EVERY_MS = 5 * 60 * 1000;
+
+/** Customers' "last active" for the admin filters; written at most every 5 minutes, never awaited. */
+const touchActivity = (user) => {
+  if (user?.role !== 'user') return;
+  const last = user.lastActiveAt ? new Date(user.lastActiveAt).getTime() : 0;
+  if (Date.now() - last < ACTIVITY_WRITE_EVERY_MS) return;
+  User.updateOne({ _id: user._id }, { $set: { lastActiveAt: new Date() } }).catch((err) =>
+    logger.error(`lastActiveAt update failed for ${user._id}: ${err.message}`)
+  );
+};
 
 /**
  * @desc    Protect routes — verify the Bearer token and attach the user to req.
@@ -29,6 +42,7 @@ export const protectedRoutes = asyncHandler(async (req, res, next) => {
   }
 
   req.user = user;
+  touchActivity(user);
   next();
 });
 
@@ -48,6 +62,7 @@ export const optionalAuth = asyncHandler(async (req, res, next) => {
     const user = await User.findById(decoded.userId);
     if (user?.active && !user.changedPasswordAfter?.(decoded.iat)) {
       req.user = user;
+      touchActivity(user);
     }
   } catch {
     // Anonymous access

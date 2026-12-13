@@ -3,6 +3,7 @@ import { Router } from 'express';
 import {
   getAllUsers,
   getCustomerStats,
+  exportCustomers,
   getSpecificUser,
   createUser,
   updateUser,
@@ -86,6 +87,7 @@ router.get('/recommendations', getRecommendations);
 router.use(allowTo('admin'));
 
 router.get('/stats', requirePermission('customers', 'read'), getCustomerStats);
+router.get('/export', requirePermission('customers', 'read'), exportCustomers);
 
 router.route('/')
   .get(requirePermission('customers', 'read'), getAllUsers)
