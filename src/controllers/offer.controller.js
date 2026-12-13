@@ -1,6 +1,7 @@
 // src/controllers/offer.controller.js
 import asyncHandler from "express-async-handler";
 import Offer from "../models/Offer.js";
+import TopBarSlide from "../models/TopBarSlide.js";
 import Product from "../models/Product.js";
 import ApiError from "../utils/apiError.js";
 import ApiFeatures from "../utils/apiFeatures.js";
@@ -225,6 +226,7 @@ export const deleteOffer = asyncHandler(async (req, res, next) => {
     resourceLabel: offerLabel,
   });
   await removed.deleteOne();
+  await TopBarSlide.deleteMany({ source: "offer", ref: removed._id });
 
   await syncProductOffer(removed.product, null);
   sendResponse(res, { message: "Offer deleted successfully" });
@@ -238,6 +240,7 @@ export const deleteOffer = asyncHandler(async (req, res, next) => {
 export const deleteAllOffers = asyncHandler(async (req, res) => {
   const productIds = await Offer.distinct("product");
   const { deletedCount } = await Offer.deleteMany({});
+  await TopBarSlide.deleteMany({ source: "offer" });
 
   await Promise.all(productIds.map((id) => syncProductOffer(id, null)));
 

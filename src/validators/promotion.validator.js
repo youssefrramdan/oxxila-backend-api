@@ -1,7 +1,7 @@
 // src/validators/promotion.validator.js
 import { body, param } from 'express-validator';
 import validate from '../middlewares/validate.middleware.js';
-import { PROMOTION_TYPES } from '../models/Promotion.js';
+import { PROMOTION_TYPES, PROMOTION_SCOPES } from '../models/Promotion.js';
 
 const ruleFields = (optional) => {
   const maybe = (chain) => (optional ? chain.optional({ values: 'null' }) : chain);
@@ -16,6 +16,12 @@ const ruleFields = (optional) => {
     maybe(body('endDate')).isISO8601().withMessage('End date must be a valid date').toDate(),
     body('isActive').optional().isBoolean().withMessage('isActive must be true or false').toBoolean(),
     body('showBanner').optional().isBoolean().withMessage('showBanner must be true or false').toBoolean(),
+    body('discountPercent').optional({ values: 'null' }).toFloat().isFloat({ min: 1, max: 100 }).withMessage('Discount must be 1-100%'),
+    body('scope').optional().isIn(PROMOTION_SCOPES).withMessage(`Scope must be one of: ${PROMOTION_SCOPES.join(', ')}`),
+    body('products').optional().isArray({ max: 200 }).withMessage('Products must be a list'),
+    body('products.*').optional().isMongoId().withMessage('Invalid product id'),
+    body('categories').optional().isArray({ max: 100 }).withMessage('Categories must be a list'),
+    body('categories.*').optional().isMongoId().withMessage('Invalid category id'),
   ];
 };
 

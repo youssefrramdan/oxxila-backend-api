@@ -7,7 +7,7 @@ import ApiError from '../utils/apiError.js';
 import sendResponse from '../utils/apiResponse.js';
 import { getCartSubtotal, getStoreCreditBalance, computeStoreCreditApplied } from './order.controller.js';
 import { refreshProductOffers, resolveProductPrice } from '../utils/productOffer.js';
-import { evaluatePromotions, getActivePromotions } from '../utils/promotions.js';
+import { applyPromotions } from '../utils/promotions.js';
 import Reward from '../models/Reward.js';
 
 const PRODUCT_CART_SELECT = 'name nameEn nameAr slug images price priceAfterDiscount offerEndsAt stock isActive';
@@ -227,8 +227,8 @@ const getUpdatedCart = async (userId) => {
 
   const finalSubtotal = getCartSubtotal(cart);
   const couponDiscount = cart.discountAmount || 0;
-  const promotions = evaluatePromotions(await getActivePromotions(), {
-    lines: cart.items.map((item) => ({ price: item.price, quantity: item.quantity })),
+  const promotions = await applyPromotions({
+    lines: cart.items.map((item) => ({ product: item.product, price: item.price, quantity: item.quantity })),
     subtotal: finalSubtotal,
     otherDiscount: couponDiscount,
   });
@@ -322,7 +322,7 @@ const priceGuestLines = async (rawItems) => {
 
 export const previewGuestCart = asyncHandler(async (req, res) => {
   const { lines, subtotal, notices } = await priceGuestLines(req.body?.items);
-  const promotions = evaluatePromotions(await getActivePromotions(), { lines, subtotal });
+  const promotions = await applyPromotions({ lines, subtotal });
 
   sendResponse(res, {
     message: 'Guest cart priced successfully',

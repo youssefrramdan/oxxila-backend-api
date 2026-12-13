@@ -1,6 +1,7 @@
 // src/controllers/promotion.controller.js
 import asyncHandler from 'express-async-handler';
 import Promotion from '../models/Promotion.js';
+import TopBarSlide from '../models/TopBarSlide.js';
 import ApiError from '../utils/apiError.js';
 import sendResponse from '../utils/apiResponse.js';
 import ApiFeatures from '../utils/apiFeatures.js';
@@ -13,6 +14,10 @@ const EDITABLE_FIELDS = [
   'buyQuantity',
   'freeQuantity',
   'minSubtotal',
+  'discountPercent',
+  'scope',
+  'products',
+  'categories',
   'startDate',
   'endDate',
   'isActive',
@@ -31,20 +36,20 @@ export const getActivePromotionsHandler = asyncHandler(async (req, res) => {
   const active = await getActivePromotions();
   sendResponse(res, {
     message: 'Active promotions retrieved successfully',
-    data: [active.buyXGetY, active.freeShipping]
-      .filter(Boolean)
-      .map(({ _id, type, nameEn, nameAr, buyQuantity, freeQuantity, minSubtotal, startDate, endDate, showBanner }) => ({
-        _id,
-        type,
-        nameEn,
-        nameAr,
-        buyQuantity,
-        freeQuantity,
-        minSubtotal,
-        startDate,
-        endDate,
-        showBanner: showBanner !== false,
-      })),
+    data: active.all.map((p) => ({
+      _id: p._id,
+      type: p.type,
+      nameEn: p.nameEn,
+      nameAr: p.nameAr,
+      buyQuantity: p.buyQuantity,
+      freeQuantity: p.freeQuantity,
+      minSubtotal: p.minSubtotal,
+      discountPercent: p.discountPercent ?? null,
+      scope: p.scope ?? 'all',
+      startDate: p.startDate,
+      endDate: p.endDate,
+      showBanner: p.showBanner !== false,
+    })),
   });
 });
 
@@ -86,5 +91,6 @@ export const updatePromotion = asyncHandler(async (req, res, next) => {
 export const deletePromotion = asyncHandler(async (req, res, next) => {
   const promotion = await Promotion.findByIdAndDelete(req.params.id);
   if (!promotion) return next(new ApiError(`No promotion found with id: ${req.params.id}`, 404));
+  await TopBarSlide.deleteMany({ source: 'promotion', ref: promotion._id });
   sendResponse(res, { message: 'Promotion deleted successfully', data: null });
 });

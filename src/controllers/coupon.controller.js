@@ -1,6 +1,7 @@
 // src/controllers/coupon.controller.js
 import asyncHandler from 'express-async-handler';
 import Coupon from '../models/Coupon.js';
+import TopBarSlide from '../models/TopBarSlide.js';
 import ApiError from '../utils/apiError.js';
 import sendResponse from '../utils/apiResponse.js';
 import ApiFeatures from '../utils/apiFeatures.js';
@@ -112,6 +113,7 @@ export const deleteCoupon = asyncHandler(async (req, res, next) => {
 
   logAdminDelete(req, { tab: 'settings', resourceType: 'coupon', doc: coupon, labelKey: 'code' });
   await coupon.deleteOne();
+  await TopBarSlide.deleteMany({ source: 'coupon', ref: coupon._id });
 
   sendResponse(res, { message: 'Coupon deleted successfully' });
 });

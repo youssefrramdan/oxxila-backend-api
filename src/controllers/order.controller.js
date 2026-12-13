@@ -25,7 +25,7 @@ import orderConfirmationTemplate from '../utils/emailTemplates/orderConfirmation
 import adminNewOrderTemplate from '../utils/emailTemplates/adminNewOrderTemplate.js';
 import logger from '../config/logger.js';
 import { refreshProductOffers, resolveProductPrice } from '../utils/productOffer.js';
-import { evaluatePromotions, getActivePromotions } from '../utils/promotions.js';
+import { applyPromotions } from '../utils/promotions.js';
 import { couponSnapshot, recordOrderPoints, reconcileOrderPoints } from '../utils/loyalty.js';
 import { mapBostaStateToPhase, normalizeBostaState, loadShipmentsForOrders } from './orderShipping.controller.js';
 import {
@@ -776,8 +776,8 @@ export const prepareCheckoutFromCart = async (userId, addressInput) => {
   }
 
   // Automatic store promotions stack on top of the coupon (combined cap = subtotal).
-  const promotions = evaluatePromotions(await getActivePromotions(), {
-    lines: orderItems.map((item) => ({ price: item.price, quantity: item.quantity })),
+  const promotions = await applyPromotions({
+    lines: orderItems.map((item) => ({ product: item.product, price: item.price, quantity: item.quantity })),
     subtotal,
     otherDiscount: discountAmount,
   });
