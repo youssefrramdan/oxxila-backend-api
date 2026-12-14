@@ -41,6 +41,7 @@ export const CUSTOMER_SEGMENTS = {
   activeToday: { activity: 'today' },
   orderedToday: { lastOrder: 'today' },
   new: { registered: '7d' },
+  ordered: { orders: 'any' },
   noOrders: { orders: 'none' },
   repeat: { orders: 'repeat' },
   partners: { partner: 'true' },

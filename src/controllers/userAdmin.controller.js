@@ -427,6 +427,7 @@ const EXPORT_LABELS = {
     activeToday: 'نشطين النهارده',
     orderedToday: 'طلبوا النهارده',
     new: 'عملاء جدد (آخر 7 أيام)',
+    ordered: 'طلبوا (مرة على الأقل)',
     noOrders: 'ماطلبوش لسه',
     repeat: 'طلبوا أكتر من مرة',
     partners: 'الشركاء المعتمدين',
