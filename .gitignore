@@ -13,3 +13,5 @@ logs/
 client/
 docs/
 scripts/
+# Data backups taken by scripts (contain customer data)
+backups/

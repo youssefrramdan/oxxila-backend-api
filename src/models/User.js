@@ -1,6 +1,7 @@
 // src/models/User.js
 import { Schema, model } from 'mongoose';
 import bcrypt from 'bcryptjs';
+import { normalizePhone } from '../utils/phoneNumber.js';
 
 const userSchema = new Schema(
   {
@@ -103,7 +104,15 @@ const userSchema = new Schema(
       default: () => ({}),
     },
 
-    phone: { type: String, trim: true, maxlength: 30, default: '' },
+    // Saved in one canonical form (+20 15… / 0020… / 15… → 015…) so the same number is never
+    // listed twice next to the normalised `phones` list.
+    phone: {
+      type: String,
+      trim: true,
+      maxlength: 30,
+      default: '',
+      set: (value) => normalizePhone(value) || String(value ?? '').trim(),
+    },
 
     // Every phone the customer has used (orders, addresses, profile), normalised and de-duplicated
     // (see utils/userPhones.js) so the team always has a number to call.

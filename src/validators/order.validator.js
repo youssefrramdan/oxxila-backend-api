@@ -140,6 +140,12 @@ export const cancelOrderValidator = [
 ];
 
 export const createOrderB2BValidator = [
+  // Optional: link the order to a customer registered on the website.
+  body('userId')
+    .optional({ values: 'falsy' })
+    .isMongoId()
+    .withMessage('Invalid customer ID'),
+
   body('customerName')
     .trim()
     .notEmpty()

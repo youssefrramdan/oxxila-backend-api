@@ -1091,8 +1091,8 @@ export const resolveCheckoutAddressInput = async (
   // Customer checkouts must have a phone: the one typed here, else the account phone.
   let contactPhone = sanitizeContactPhone(phone);
   if (!contactPhone && userId) {
-    const user = await User.findById(userId).select('phone');
-    contactPhone = sanitizeContactPhone(user?.phone);
+    const user = await User.findById(userId).select('phone phones');
+    contactPhone = sanitizeContactPhone(user?.phone) || sanitizeContactPhone(user?.phones?.[0]);
     if (!contactPhone) throw new ApiError('A phone number is required for delivery', 400);
   }
 
@@ -1342,6 +1342,7 @@ const mapB2BItemsToOrderItems = async (items) => {
 /** Build checkout snapshot for admin-created B2B orders (no cart / no registered user). */
 const prepareB2BCheckout = async ({
   customerName,
+  userId = null,
   items,
   addressInput,
   couponCode,
@@ -1363,8 +1364,8 @@ const prepareB2BCheckout = async ({
     const { assertCouponApplicable, calculateCouponDiscount, isFreeShippingCoupon } = await import(
       './cart.controller.js'
     );
-    // No registered user — skip per-user coupon reuse tracking
-    if (!coupon || assertCouponApplicable(coupon, null, subtotal)) {
+    // Per-user coupon rules apply only when the order is for a registered customer.
+    if (!coupon || assertCouponApplicable(coupon, userId, subtotal)) {
       throw new ApiError('Invalid or inapplicable coupon', 400);
     }
     freeShipping = freeShipping || isFreeShippingCoupon(coupon);
@@ -1383,7 +1384,7 @@ const prepareB2BCheckout = async ({
   const totalPrice = Math.max(0, roundMoney(subtotal - discountAmount + shippingPrice));
 
   return {
-    userId: null,
+    userId,
     customerName,
     orderItems,
     subtotal,
@@ -1400,13 +1401,14 @@ const prepareB2BCheckout = async ({
 };
 
 /**
- * @desc    Create B2B order from admin dashboard (no cart; free-text customer name)
+ * @desc    Create B2B order from admin dashboard (no cart; free-text name or an existing customer via userId)
  * @route   POST /api/v1/orders/b2b
  * @access  Admin
  */
 export const createOrderB2B = asyncHandler(async (req, res, next) => {
   const {
     customerName,
+    userId,
     items,
     governorateId,
     districtId,
@@ -1422,7 +1424,15 @@ export const createOrderB2B = asyncHandler(async (req, res, next) => {
     return next(new ApiError('B2B orders currently support paymentMethod: cod only', 400));
   }
 
-  const addressInput = await resolveCheckoutAddressInput(null, {
+  // Optional: the order is for a customer already registered on the website. It is then linked
+  // to their account (shows in their orders, phone falls back to theirs, confirmation email).
+  let customer = null;
+  if (userId) {
+    customer = await User.findById(userId).select('name active').lean();
+    if (!customer) return next(new ApiError(`No customer found with id: ${userId}`, 404));
+  }
+
+  const addressInput = await resolveCheckoutAddressInput(customer?._id ?? null, {
     governorateId,
     districtId,
     addressLine,
@@ -1430,7 +1440,8 @@ export const createOrderB2B = asyncHandler(async (req, res, next) => {
   });
 
   const checkout = await prepareB2BCheckout({
-    customerName: String(customerName).trim(),
+    customerName: String(customerName ?? '').trim() || customer?.name || '',
+    userId: customer?._id ?? null,
     items,
     addressInput,
     couponCode,
