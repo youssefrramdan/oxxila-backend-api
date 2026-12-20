@@ -51,6 +51,8 @@ import {
 } from "./controllers/payment.controller.js";
 import { startBostaCoverageSyncJob } from "./jobs/bostaCoverageSync.job.js";
 import { startPartnerMaintenanceJob } from "./jobs/partnerMaintenance.job.js";
+import { startPartnerContentJob } from "./jobs/partnerContent.job.js";
+import { metaHandshake, metaWebhook } from "./controllers/metaWebhook.controller.js";
 import { isSafeLocal } from "./config/safeLocal.js";
 
 dotenv.config();
@@ -58,6 +60,9 @@ dotenv.config();
 if (!isSafeLocal()) {
   startBostaCoverageSyncJob();
   startPartnerMaintenanceJob();
+  startPartnerContentJob();
+} else if (process.env.SAFE_LOCAL_META === "1") {
+  startPartnerContentJob({ metaOnly: true });
 }
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
@@ -97,6 +102,9 @@ app.post(
 app.get("/api/v1/webhooks/paymob", paymobRedirect);
 app.post("/api/v1/webhooks/paymob", express.json(), paymobWebhook);
 app.post("/api/v1/webhooks/bosta", express.json(), bostaWebhook);
+// Meta (story mentions): the signature needs the raw body.
+app.get("/api/v1/meta/webhook", metaHandshake);
+app.post("/api/v1/meta/webhook", express.raw({ type: "*/*", limit: "1mb" }), metaWebhook);
 
 app.use(express.json());
 app.use(requestTiming);

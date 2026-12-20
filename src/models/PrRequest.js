@@ -2,6 +2,7 @@
 //
 // One partner's request inside one PR batch (with the idea), or an invitation to it.
 import mongoose from 'mongoose';
+import deliverySchema from './deliverySchema.js';
 
 export const REQUEST_STATUSES = ['invited', 'applied', 'accepted', 'next', 'declined', 'withdrawn', 'invite_declined', 'expired', 'done'];
 
@@ -53,6 +54,8 @@ const requestSchema = new Schema(
     needsAddress: { type: Boolean, default: false },
     receivedAt: { type: Date, default: null },
     deliverBy: { type: Date, default: null },
+    /** Phase 5: what this task owes and where it stands (set once accepted). */
+    delivery: { type: deliverySchema, default: null },
   },
   { timestamps: true }
 );

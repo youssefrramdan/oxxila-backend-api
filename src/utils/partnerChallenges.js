@@ -23,6 +23,12 @@ export const CLOSE_SHARE = 0.7;
 export const measureMany = async (ids, metric, start, end, settings) => {
   const out = new Map(ids.map((id) => [String(id), { live: 0, delivered: 0, lastAt: null }]));
   if (!ids.length) return out;
+  if (metric === 'content') {
+    const { freeApprovedCount } = await import('../services/partnerContent/challengeMetric.js');
+    const counts = await freeApprovedCount(ids, start, end);
+    for (const [id, n] of counts) out.set(id, { live: n, delivered: n, lastAt: null });
+    return out;
+  }
   let orders = await Order.find({ pr: null, couponOwner: { $in: ids.map(oid) }, createdAt: { $gte: start, $lt: end }, ...LIVE_ORDER })
     .select('user couponOwner orderStatus subtotal discountAmount createdAt')
     .lean();

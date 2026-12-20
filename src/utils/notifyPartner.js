@@ -13,6 +13,9 @@ import {
   batchOpenEmail,
   campaignNewEmail,
   challengeWonEmail,
+  contentChangesEmail,
+  contentFoundEmail,
+  deliveryReminderEmail,
   giftSentEmail,
   inviteEmail,
   levelUpEmail,
@@ -20,6 +23,7 @@ import {
   partnerAcceptedEmail,
   partnerReactivatedEmail,
   partnerSuspendedEmail,
+  problemAnsweredEmail,
   productShippedEmail,
   resultEmail,
   teamMessageEmail,
@@ -55,6 +59,17 @@ const EVENTS = {
   productShipped: { bell: true, email: productShippedEmail },
   /** Money row only in the bell (the money email rule is the same as for challenges). */
   campaignPaid: { bell: true },
+  // Phase 5: deliveries and content. Bell lines are written by the dashboard from the params.
+  contentFound: { bell: true, email: contentFoundEmail },
+  contentApproved: { bell: true },
+  contentChanges: { bell: true, email: contentChangesEmail },
+  contentRejected: { bell: true },
+  deliveryReminder: { bell: true, email: deliveryReminderEmail },
+  deliveryLate: { bell: true },
+  extensionAdded: { bell: true },
+  problemAnswered: { bell: true, email: problemAnsweredEmail },
+  /** Meta is down: «ابعت اللينك لحد ما يرجع». */
+  metaDown: { bell: true },
   /** A message from the team. The email only goes out when `mail` is passed. */
   message: { bell: true, email: teamMessageEmail, emailOnRequest: true },
 };

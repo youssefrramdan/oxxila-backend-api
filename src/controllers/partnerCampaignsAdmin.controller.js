@@ -12,6 +12,7 @@ import { recordAdminActivity } from '../utils/adminActivity.js';
 import { userHasPermission } from '../utils/adminRole.js';
 import ApiError from '../utils/apiError.js';
 import sendResponse from '../utils/apiResponse.js';
+import { forceDone, loadTask } from '../services/partnerContent/delivery.js';
 import {
   assertBundleStock,
   assertReadyToOpen,
@@ -469,6 +470,9 @@ export const completeEntry = asyncHandler(async (req, res) => {
   if (entry.status !== 'accepted') throw new ApiError('Only an accepted entry can be completed', 409, { code: 'NOT_ACCEPTED', details: { status: entry.status } });
   if ((c.reward?.cash ?? 0) > 0 && !canSetMoney(req)) throw new ApiError('You cannot pay money rewards', 403, { code: 'NO_PAYOUT_RIGHT' });
   const row = await payEntry(entry, c.toObject());
+  // The delivery shows done too (kept done even without approved content).
+  const task = await loadTask('campaign', entry._id).catch(() => null);
+  if (task) await forceDone(task).catch(() => null);
   log(req, 'update', c, `Completed an entry of "${c.titleEn}"`);
   sendResponse(res, { message: 'Done', data: { _id: entry._id, status: entry.status, doneAt: entry.doneAt, award: row ? { ...(money ? { amount: row.amount } : {}), status: row.status } : null } });
 });

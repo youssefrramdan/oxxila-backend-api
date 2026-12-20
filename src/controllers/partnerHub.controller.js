@@ -26,7 +26,7 @@ import { normalizePhone } from '../utils/phoneNumber.js';
 import { savePartnerTerms } from './partners.controller.js';
 
 const DAY = 24 * 60 * 60 * 1000;
-const APPLICATION_FIELDS = ['name', 'email', 'emailKey', 'whatsapp', 'governorate', 'instagram', 'facebook', 'bestContent', 'locale'];
+const APPLICATION_FIELDS = ['name', 'email', 'emailKey', 'whatsapp', 'governorate', 'instagram', 'facebook', 'bestContent', 'interests', 'area', 'tiktok', 'followers', 'contentType', 'ideas', 'locale'];
 const TERMS = ['tier', 'commissionRate', 'discountValue', 'view', 'notes'];
 
 const pick = (body, keys) => Object.fromEntries(keys.filter((k) => body[k] !== undefined).map((k) => [k, body[k]]));
@@ -169,15 +169,16 @@ export const getShell = asyncHandler(async (req, res) => {
   const { user } = req;
   const active = isPartner(user);
   if (!active && user.partner?.status !== 'suspended') throw new ApiError('This account is not a partner', 403, { code: 'NOT_PARTNER' });
-  const [settings, coupon, unread] = await Promise.all([
-    getPartnerSettings(),
+  const { shellCounts } = await import('../utils/partnerCampaigns.js');
+  const reading = getPartnerSettings();
+  const [settings, coupon, unread, application, counts] = await Promise.all([
+    reading,
     ensureReferralCoupon(user),
     PartnerNotification.countDocuments({ partner: user._id, readAt: null }),
+    PartnerApplication.findOne({ user: user._id, status: 'approved' }).sort({ createdAt: -1 }).select('instagram facebook').lean(),
+    reading.then((s) => shellCounts(user, s)),
   ]);
   const tier = settings.partnersHub?.tiersEnabled ? settings.partnerTiers.find((t) => t.key === (user.partner?.tier || 'basic')) : null;
-  const application = await PartnerApplication.findOne({ user: user._id, status: 'approved' }).sort({ createdAt: -1 }).select('instagram facebook').lean();
-  const { shellCounts } = await import('../utils/partnerCampaigns.js');
-  const counts = await shellCounts(user, settings);
   sendResponse(res, {
     message: 'Partner',
     data: {
@@ -194,6 +195,7 @@ export const getShell = asyncHandler(async (req, res) => {
       tabs: effectiveTabs(user, settings),
       suspension: active ? null : { reason: user.partner?.suspendReason ?? '', at: user.partner?.suspendedAt ?? null },
       minWithdrawal: settings.partnerMinWithdrawal,
+      payoutDays: settings.partnerPayoutDays ?? 3,
       social: { instagram: application?.instagram || '', facebook: application?.facebook || '' },
       unread,
       counts,

@@ -2,7 +2,7 @@
 import mongoose from 'mongoose';
 
 export const CHALLENGE_PERIODS = ['day', 'week', 'month', 'range'];
-export const CHALLENGE_METRICS = ['orders', 'newCustomers', 'sales'];
+export const CHALLENGE_METRICS = ['orders', 'newCustomers', 'sales', 'content'];
 export const CHALLENGE_REWARDS = ['cash', 'boost', 'points'];
 
 /**

@@ -35,6 +35,7 @@ import { effectiveTabs } from '../utils/partnerView.js';
 import { getPartnerSettings, isPartner } from '../utils/partners.js';
 import { normalizePhone } from '../utils/phoneNumber.js';
 import { SHIPPED_STATUSES, createPrOrder } from '../utils/prOrders.js';
+import { onReceived } from '../services/partnerContent/delivery.js';
 
 const same = (a, b) => String(a) === String(b);
 const pickLang = (lang, ar, en) => (lang === 'en' ? en || ar : ar || en);
@@ -545,7 +546,7 @@ const buildRows = async (user, lang, onlyOrderId = null) => {
     return {
       row: {
         _id: o._id,
-        source: { kind: o.pr.kind, ref: o.pr.ref, title: src ? pickLang(lang, src.titleAr, src.titleEn) : lang === 'en' ? 'A gift from Oxxila' : 'هدية من أوكسيلا' },
+        source: { kind: o.pr.kind, ref: o.pr.ref, item: entry?._id ?? request?._id ?? null, title: src ? pickLang(lang, src.titleAr, src.titleEn) : lang === 'en' ? 'A gift from Oxxila' : 'هدية من أوكسيلا' },
         items: itemsView(o.items, lang),
         status: delivered ? 'delivered' : shipped ? 'shipped' : 'preparing',
         shipAt: shipment?.assignedAt ?? src?.shipAt ?? null,
@@ -553,7 +554,7 @@ const buildRows = async (user, lang, onlyOrderId = null) => {
         expectedAt: null,
         receivedAt: doc?.receivedAt ?? null,
         deliverBy: doc?.deliverBy ?? null,
-        contentState: null,
+        contentState: doc?.delivery?.state ?? null,
       },
       order: o,
       received: delivered,
@@ -608,20 +609,13 @@ export const markReceived = asyncHandler(async (req, res) => {
   if (!order) throw notFound();
   const now = new Date();
   const [entry, request, gift] = await Promise.all([
-    CampaignEntry.findOne({ order: order._id }).populate('campaign', 'content'),
-    PrRequest.findOne({ order: order._id }).populate('batch', 'content'),
+    CampaignEntry.findOne({ order: order._id }).populate('campaign'),
+    PrRequest.findOne({ order: order._id }).populate('batch'),
     PartnerGift.findOne({ order: order._id }),
   ]);
-  if (entry && !entry.receivedAt) {
-    entry.receivedAt = now;
-    entry.deliverBy = new Date(+now + (entry.campaign?.content?.deliverDays ?? 14) * DAY);
-    await entry.save();
-  }
-  if (request && !request.receivedAt) {
-    request.receivedAt = now;
-    request.deliverBy = new Date(+now + (request.batch?.content?.deliverDays ?? 14) * DAY);
-    await request.save();
-  }
+  // Phase 5: the receipt starts the delivery clock (also after a problem was answered with a resend).
+  if (entry && !entry.receivedAt) await onReceived({ kind: 'campaign', doc: entry, parent: entry.campaign.toObject?.() ?? entry.campaign }, now);
+  if (request && !request.receivedAt) await onReceived({ kind: 'batch', doc: request, parent: request.batch.toObject?.() ?? request.batch }, now);
   if (gift && !gift.receivedAt) {
     gift.receivedAt = now;
     await gift.save();

@@ -273,6 +273,11 @@ export const challengesFor = async (partner, { includeHidden = false } = {}) => 
  * Returns { live, delivered } — live counts every order not cancelled/returned.
  */
 export const measure = async (partnerId, metric, start, end, settings) => {
+  if (metric === 'content') {
+    const { freeApprovedCount } = await import('../services/partnerContent/challengeMetric.js');
+    const n = (await freeApprovedCount([partnerId], start, end)).get(String(partnerId)) ?? 0;
+    return { live: n, delivered: n };
+  }
   const match = {
     pr: null,
     couponOwner: oid(partnerId),
@@ -344,25 +349,37 @@ const settleAward = async (award, { live, delivered }, settings) => {
 /**
  * Recount every challenge of one partner (current periods + earlier periods that still have
  * pending awards). Creates, pays or cancels awards. Never throws.
+ * Returns whether an award may have changed (true also when the recount failed half way).
  */
 export const evaluatePartner = async (partnerId) => {
+  let changed = false;
   try {
     const [partner, settings] = await Promise.all([
       User.findById(partnerId).select('partner').lean(),
       getPartnerSettings(),
     ]);
-    if (!partner) return;
+    if (!partner) return false;
     const now = new Date();
 
     if (isPartner(partner)) {
-      const challenges = await challengesFor(partner);
-      for (const challenge of challenges) {
-        const win = periodWindow(challenge, now);
-        if (!win || win.start > now) continue;
-        if (challenge.period === 'range' && win.end <= now) continue; // finished: only pending awards below
-        const progress = await measure(partner._id, challenge.metric, win.start, win.end, settings);
+      const running = (await challengesFor(partner))
+        .map((challenge) => ({ challenge, win: periodWindow(challenge, now) }))
+        // A dated challenge that finished: only its pending awards count, below.
+        .filter(({ challenge, win }) => win && win.start <= now && !(challenge.period === 'range' && win.end <= now));
+      const [progresses, known] = await Promise.all([
+        Promise.all(running.map(({ challenge, win }) => measure(partner._id, challenge.metric, win.start, win.end, settings))),
+        running.length
+          ? ChallengeAward.find({ partner: partner._id, challenge: { $in: running.map((r) => r.challenge._id) }, status: { $ne: 'cancelled' } })
+              .select('challenge periodKey level')
+              .lean()
+          : [],
+      ]);
+      const have = new Set(known.map((a) => `${a.challenge}|${a.periodKey}|${a.level}`));
+      for (const [i, { challenge, win }] of running.entries()) {
+        const progress = progresses[i];
         for (const [level, lv] of challenge.levels.entries()) {
-          if (progress.live < lv.target) continue;
+          if (progress.live < lv.target || have.has(`${challenge._id}|${win.key}|${level}`)) continue;
+          changed = true;
           try {
             await ChallengeAward.create({
               partner: partner._id,
@@ -391,36 +408,48 @@ export const evaluatePartner = async (partnerId) => {
 
     // Settle every pending award (current and past periods).
     const pending = await ChallengeAward.find({ partner: partnerId, status: 'pending' });
-    const cache = new Map();
-    for (const award of pending) {
-      const challenge = await PartnerChallenge.findById(award.challenge).select('metric').lean();
-      if (!challenge) continue;
-      const key = `${challenge.metric}|${+award.periodStart}|${+award.periodEnd}`;
-      if (!cache.has(key)) cache.set(key, await measure(partnerId, challenge.metric, award.periodStart, award.periodEnd, settings));
-      await settleAward(award, cache.get(key), settings);
+    if (!pending.length) return changed;
+    const metrics = new Map(
+      (await PartnerChallenge.find({ _id: { $in: pending.map((a) => a.challenge) } }).select('metric').lean()).map((c) => [String(c._id), c.metric])
+    );
+    const cache = new Map(); // one count per metric and period
+    const counts = await Promise.all(
+      pending.map((award) => {
+        const metric = metrics.get(String(award.challenge));
+        if (!metric) return null;
+        const key = `${metric}|${+award.periodStart}|${+award.periodEnd}`;
+        if (!cache.has(key)) cache.set(key, measure(partnerId, metric, award.periodStart, award.periodEnd, settings));
+        return cache.get(key);
+      })
+    );
+    for (const [i, award] of pending.entries()) {
+      const count = counts[i];
+      if (!count) continue;
+      if (count.delivered >= award.target || count.live < award.target) changed = true;
+      await settleAward(award, count, settings);
     }
+    return changed;
   } catch (error) {
     logger.error(`Partner challenge evaluation failed for ${partnerId}: ${error.message}`);
+    return true;
   }
 };
 
 /** Every challenge of a partner with its live progress, for the partner tab / admin page. */
 export const challengeBoard = async (partner, { includeHidden = false } = {}) => {
-  const settings = await getPartnerSettings();
   const now = new Date();
-  const challenges = await challengesFor(partner, { includeHidden });
-  const out = [];
-  for (const c of challenges) {
+  const [settings, challenges] = await Promise.all([getPartnerSettings(), challengesFor(partner, { includeHidden })]);
+  const rows = await Promise.all(challenges.map(async (c) => {
     const win = periodWindow(c, now);
-    if (!win) continue;
+    if (!win) return null;
     const upcoming = win.start > now;
     const ended = win.end <= now;
-    if (c.period === 'range' && ended && !includeHidden) continue;
-    const progress = upcoming ? { live: 0, delivered: 0 } : await measure(partner._id, c.metric, win.start, win.end, settings);
-    const awards = await ChallengeAward.find({ partner: partner._id, challenge: c._id, periodKey: win.key })
-      .select('level status rewardType value')
-      .lean();
-    out.push({
+    if (c.period === 'range' && ended && !includeHidden) return null;
+    const [progress, awards] = await Promise.all([
+      upcoming ? { live: 0, delivered: 0 } : measure(partner._id, c.metric, win.start, win.end, settings),
+      ChallengeAward.find({ partner: partner._id, challenge: c._id, periodKey: win.key }).select('level status rewardType value').lean(),
+    ]);
+    return {
       _id: c._id,
       nameAr: c.nameAr,
       nameEn: c.nameEn,
@@ -436,9 +465,9 @@ export const challengeBoard = async (partner, { includeHidden = false } = {}) =>
       endsAt: win.end,
       upcoming,
       ended,
-    });
-  }
-  return out;
+    };
+  }));
+  return rows.filter(Boolean);
 };
 
 // ── Balance ──
@@ -509,4 +538,6 @@ export const runPartnerMaintenance = async () => {
   await finalizeEndedRounds();
   const { runCampaignMaintenance } = await import('./partnerCampaigns.js');
   await runCampaignMaintenance();
+  const { runContentMaintenance } = await import('../services/partnerContent/maintenance.js');
+  await runContentMaintenance();
 };

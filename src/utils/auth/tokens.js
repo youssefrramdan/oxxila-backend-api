@@ -9,8 +9,9 @@ export const RESET_TOKEN_TTL_MIN = 60;
 export const generateAccessToken = (userId) =>
   jwt.sign({ userId }, process.env.JWT_ACCESS_SECRET, { expiresIn: '15m' });
 
+// jwtid: two logins in the same second would otherwise sign the same token and hit the unique index.
 export const generateRefreshToken = (userId) =>
-  jwt.sign({ userId }, process.env.JWT_REFRESH_SECRET, { expiresIn: '7d' });
+  jwt.sign({ userId }, process.env.JWT_REFRESH_SECRET, { expiresIn: '7d', jwtid: crypto.randomUUID() });
 
 export const cookieOptions = {
   httpOnly: true,

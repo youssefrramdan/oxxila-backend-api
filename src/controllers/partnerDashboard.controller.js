@@ -123,13 +123,22 @@ const levelUpNotice = (user, settings) => {
 export const buildHome = async (user) => {
   const settings = await getPartnerSettings();
   const suspended = !isPartner(user);
-  if (!suspended) await evaluatePartner(user._id);
   const month = monthOf();
   const lastMonth = previousMonthOf();
-  const coupon = await ensureReferralCoupon(user);
-  const [balance, rate, level, months, placed, ordersEver, orders, lastSales, tabsBoard] = await Promise.all([
+  const tabsBoard = effectiveTabs(user, settings);
+  // What a new or paid prize changes: the balance, the boost in the rate, and the challenge cards.
+  const withPrizes = () => Promise.all([
     partnerBalance(user._id),
     rateView(user, settings),
+    tabsBoard.challenges ? challengeBoard(user) : [],
+  ]);
+  const { homeExtras } = await import('../utils/partnerCampaigns.js');
+  // Everything is read at once; the prizes part is read again only when the recount changed something.
+  const [changed, prizes, coupon, extras, level, months, placed, ordersEver, orders, lastSales] = await Promise.all([
+    suspended ? false : evaluatePartner(user._id),
+    withPrizes(),
+    ensureReferralCoupon(user),
+    homeExtras(user, user.partner?.locale === 'en' ? 'en' : 'ar'),
     levelStatus(user, settings),
     monthlyDelivered(user._id),
     CommissionTransaction.aggregate([
@@ -139,14 +148,12 @@ export const buildHome = async (user) => {
     CommissionTransaction.countDocuments({ partner: user._id, kind: 'order' }),
     recentOrders(user._id, 8),
     deliveredSalesByPartner(lastMonth.start, lastMonth.end, [user._id]),
-    Promise.resolve(effectiveTabs(user, settings)),
   ]);
+  const [balance, rate, board] = changed ? await withPrizes() : prizes;
   const delivered = level.monthSales;
   const previous = lastSales.get(String(user._id)) ?? 0;
-  const challenges = tabsBoard.challenges ? (await challengeBoard(user)).slice(0, 3) : [];
+  const challenges = board.slice(0, 3);
   const levelUp = levelUpNotice(user, settings);
-  const { homeExtras } = await import('../utils/partnerCampaigns.js');
-  const extras = await homeExtras(user, user.partner?.locale === 'en' ? 'en' : 'ar');
   return {
     state: suspended ? 'suspended' : 'active',
     flags: {

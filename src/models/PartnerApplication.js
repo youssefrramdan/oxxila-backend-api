@@ -5,6 +5,8 @@
 import mongoose from 'mongoose';
 
 export const APPLICATION_STATUSES = ['pending', 'approved', 'rejected'];
+export const APPLICATION_INTERESTS = ['ugc', 'affiliate', 'sales', 'design', 'medical', 'events', 'expansion'];
+export const APPLICATION_FOLLOWERS = ['under5k', '5to20k', '20to100k', 'over100k'];
 
 const text = (maxlength, extra = {}) => ({ type: String, trim: true, maxlength, default: '', ...extra });
 
@@ -22,6 +24,13 @@ const partnerApplicationSchema = new mongoose.Schema(
     instagram: text(200),
     facebook: text(300),
     bestContent: text(500),
+    /** Optional extras: how they want to work with us, and more about their audience. */
+    interests: { type: [{ type: String, enum: APPLICATION_INTERESTS }], default: [] },
+    area: text(80),
+    tiktok: text(200),
+    followers: { type: String, enum: ['', ...APPLICATION_FOLLOWERS], default: '' },
+    contentType: text(200),
+    ideas: text(1000),
     locale: { type: String, enum: ['ar', 'en'], default: 'ar' },
     status: { type: String, enum: APPLICATION_STATUSES, default: 'pending', index: true },
     rejectReason: text(400),

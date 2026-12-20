@@ -2,6 +2,7 @@
 //
 // One partner inside one campaign: an application, an invitation or both. Unique per partner and campaign.
 import mongoose from 'mongoose';
+import deliverySchema from './deliverySchema.js';
 
 export const ENTRY_STATUSES = ['invited', 'applied', 'accepted', 'declined', 'withdrawn', 'invite_declined', 'expired', 'cancelled', 'done'];
 
@@ -47,6 +48,8 @@ const entrySchema = new Schema(
     },
     award: { type: Schema.Types.ObjectId, ref: 'CommissionTransaction', default: null },
     doneAt: { type: Date, default: null },
+    /** Phase 5: what this task owes and where it stands (set once accepted). */
+    delivery: { type: deliverySchema, default: null },
   },
   { timestamps: true }
 );

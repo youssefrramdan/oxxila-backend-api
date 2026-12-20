@@ -18,6 +18,8 @@ import ApiError from '../utils/apiError.js';
 import sendResponse from '../utils/apiResponse.js';
 import { recordAdminActivity } from '../utils/adminActivity.js';
 import { contactEmail } from '../utils/partnerAccess.js';
+import { overviewContent } from '../services/partnerContent/counts.js';
+import { commitment, commitmentMany, recentTasks } from '../services/partnerContent/delivery.js';
 import {
   deliveredSalesByPartner,
   endOfNextMonth,
@@ -30,7 +32,7 @@ import {
   tierIndex,
 } from '../utils/partnerLevels.js';
 import { notifyPartner } from '../utils/notifyPartner.js';
-import { canSeePartnerMoney } from '../utils/partnerPermissions.js';
+import { canSeePartnerContent, canSeePartnerMoney } from '../utils/partnerPermissions.js';
 import { effectiveTabs, ownTabChoices } from '../utils/partnerView.js';
 import {
   OPEN_WITHDRAWAL,
@@ -152,13 +154,14 @@ export const getOverview = asyncHandler(async (req, res) => {
     },
     topPartners: top.map((t) => {
       const user = topUsers.find((u) => String(u._id) === String(t._id));
-      return { _id: t._id, name: user?.name ?? '—', code: user?.referralCode ?? '', tier: user?.partner?.tier ?? 'basic', sales: roundMoney(t.sales), orders: t.orders };
+      return { _id: t._id, name: user?.name ?? '—', code: user?.referralCode ?? '', tier: tierView(tiers.find((x) => x.key === (user?.partner?.tier || 'basic'))) ?? 'basic', sales: roundMoney(t.sales), orders: t.orders };
     }),
     levels: {
       enabled: Boolean(settings.partnersHub?.tiersEnabled),
       distribution: tiers.map((t) => ({ ...tierView(t), count: byTier.find((b) => b._id === t.key)?.count ?? 0 })),
     },
     money,
+    content: await overviewContent().catch(() => null),
   };
 
   if (money) {
@@ -233,7 +236,7 @@ export const listDirectory = asyncHandler(async (req, res) => {
       since: u.partner?.since ?? null,
       tier: tierView(tier) ?? { key: u.partner?.tier || 'basic', nameAr: '', nameEn: '' },
       rate: baseRateFor(u, settings),
-      customRate: u.partner?.commissionRate != null,
+      customRate: u.partner?.commissionRate ?? null,
       /** Placed with the code this month, not cancelled. */
       monthSales: roundMoney(p?.sales ?? 0),
       monthOrders: p?.orders ?? 0,
@@ -254,10 +257,13 @@ export const listDirectory = asyncHandler(async (req, res) => {
   };
   rows = rows.sort(order);
   const total = rows.length;
+  rows = rows.slice((page - 1) * limit, page * limit);
+  const kept = await commitmentMany(rows.map((r) => r._id));
+  rows = rows.map((r) => ({ ...r, commitment: kept.get(String(r._id)) ?? null }));
   sendResponse(res, {
     message: 'Partners',
     data: {
-      rows: rows.slice((page - 1) * limit, page * limit),
+      rows,
       counts: { active: counts.find((c) => c._id === true)?.count ?? 0, suspended: counts.find((c) => c._id === false)?.count ?? 0 },
       total,
       page,
@@ -295,7 +301,7 @@ export const getPartnerPage = asyncHandler(async (req, res) => {
     ]),
     CommissionTransaction.find({ partner: id, kind: 'order' }).sort({ createdAt: -1 }).limit(30).populate('buyer', 'name phone').populate('order', 'orderStatus deliveredAt').lean(),
     monthlyDelivered(user._id),
-    PartnerApplication.findOne({ user: user._id, status: 'approved' }).sort({ createdAt: -1 }).select('instagram facebook whatsapp bestContent governorate reviewedAt').populate('reviewedBy', 'name').lean(),
+    PartnerApplication.findOne({ user: user._id, status: 'approved' }).sort({ createdAt: -1 }).select('instagram facebook whatsapp bestContent governorate reviewedAt interests area tiktok followers contentType ideas').populate('reviewedBy', 'name').lean(),
     money ? WithdrawalRequest.find({ partner: id }).sort({ createdAt: -1 }).limit(20).lean() : [],
     ChallengeAward.countDocuments({ partner: id, status: { $in: ['pending', 'confirmed'] } }),
   ]);
@@ -315,6 +321,12 @@ export const getPartnerPage = asyncHandler(async (req, res) => {
       instagram: user.partner.instagram || application?.instagram || '',
       facebook: user.partner.facebook || application?.facebook || '',
       governorate: application?.governorate ?? '',
+      area: application?.area ?? '',
+      tiktok: application?.tiktok ?? '',
+      followers: application?.followers ?? '',
+      interests: application?.interests ?? [],
+      contentType: application?.contentType ?? '',
+      ideas: application?.ideas ?? '',
       bestContent: application?.bestContent ?? '',
       approvedBy: application?.reviewedBy?.name ?? null,
       approvedAt: application?.reviewedAt ?? null,
@@ -322,6 +334,8 @@ export const getPartnerPage = asyncHandler(async (req, res) => {
       locale: user.partner.locale || 'ar',
     },
     suspension: isPartner(user) ? null : { reason: user.partner.suspendReason || '', at: user.partner.suspendedAt ?? null },
+    commitment: await commitment(user._id),
+    tasks: canSeePartnerContent(req) ? await recentTasks(user._id) : null,
     terms: {
       tier: user.partner.tier || 'basic',
       commissionRate: user.partner.commissionRate ?? null,

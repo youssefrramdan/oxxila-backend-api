@@ -33,6 +33,12 @@ const pick = (body, keys) => Object.fromEntries(keys.filter((k) => body[k] !== u
 const PERIOD_ORDER = { day: 0, week: 1, month: 2, range: 3 };
 const oid = (id) => new mongoose.Types.ObjectId(String(id));
 
+/** The level's names instead of its key, for the ranking tables. */
+const withTierNames = (rows, settings) => {
+  const names = new Map((settings.partnerTiers ?? []).map((t) => [t.key, { key: t.key, nameAr: t.nameAr, nameEn: t.nameEn }]));
+  return rows.map((r) => ({ ...r, tier: names.get(r.tier || 'basic') ?? r.tier ?? null }));
+};
+
 const statusOf = (c, now) => {
   if (!c.isActive) return 'paused';
   if (c.period === 'range') {
@@ -180,7 +186,9 @@ export const hubRanking = asyncHandler(async (req, res) => {
 
   const win = periodWindow(selected, now);
   const upcoming = Boolean(win && win.start > now);
-  const { rows, stats } = win ? await rankRound(selected, win, { upcoming }) : { rows: [], stats: { eligible: 0, joined: 0, reached: 0, close: 0, notStarted: 0 } };
+  const settings = await getPartnerSettings();
+  const { rows: ranked, stats } = win ? await rankRound(selected, win, { settings, upcoming }) : { rows: [], stats: { eligible: 0, joined: 0, reached: 0, close: 0, notStarted: 0 } };
+  const rows = withTierNames(ranked, settings);
   const rewards = win ? (await roundRewards([selected._id], [win.key], { money })).get(selected._id, win.key) : null;
   sendResponse(res, {
     message: 'Ranking',
@@ -249,7 +257,7 @@ export const hubRoundDetail = asyncHandler(async (req, res) => {
   const rewards = await roundRewards([round.challenge], [round.periodKey], { money });
   sendResponse(res, {
     message: 'Round',
-    data: { money, ...roundSummary(round, rewards), levels: round.levels, ranking: round.ranking.map((r) => ({ ...r, percent: Math.min(100, Math.round((r.value / r.goal) * 100)) })) },
+    data: { money, ...roundSummary(round, rewards), levels: round.levels, ranking: withTierNames(round.ranking, await getPartnerSettings()).map((r) => ({ ...r, percent: Math.min(100, Math.round((r.value / r.goal) * 100)) })) },
   });
 });
 
@@ -266,7 +274,7 @@ export const hubRoundExport = asyncHandler(async (req, res) => {
   wb.created = new Date();
   const span = `${ROUND_DATE.format(round.periodStart)} → ${ROUND_DATE.format(new Date(+round.periodEnd - 1))}`;
   const title = `${round.name?.ar || round.name?.en} · ${span}`;
-  const unit = { orders: 'طلب', sales: 'ج.م', newCustomers: 'عميل جديد' }[round.metric] ?? '';
+  const unit = { orders: 'طلب', sales: 'ج.م', newCustomers: 'عميل جديد', content: 'محتوى' }[round.metric] ?? '';
   addSheet(
     wb,
     'الترتيب النهائي',

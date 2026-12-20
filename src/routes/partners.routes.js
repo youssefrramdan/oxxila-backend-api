@@ -151,12 +151,63 @@ import {
   withdrawBatch,
   withdrawCampaign,
 } from '../controllers/partnerWork.controller.js';
+import {
+  addContent,
+  confirmContent,
+  extendDelivery,
+  myDeliveries,
+  myDelivery,
+  myFile,
+  partnerUpload,
+  quitDelivery,
+  reportDeliveryProblem,
+  requireDeliveriesTab,
+  resubmitContent,
+} from '../controllers/partnerDeliveries.controller.js';
+import {
+  adminUpload,
+  answerTaskProblem,
+  approve as approveContentItem,
+  badges as contentBadgesList,
+  searchPartners as contentPartnerSearch,
+  changes as changesContentItem,
+  createContent,
+  deliveries as deliveriesList,
+  deliveryTasks,
+  extendTask,
+  getContent,
+  getContentSettings,
+  gone as goneContentItem,
+  library as libraryList,
+  libraryFolder,
+  libraryZip,
+  aiRead,
+  metaSync,
+  metaTest,
+  missedTask,
+
+  noFileNeeded,
+  notAPartner,
+  problems as problemsList,
+  reject as rejectContentItem,
+  remindTask,
+  removeContent,
+  reopen as reopenContentItem,
+  reviewList,
+  saveContentSettings,
+  serveFile,
+  setOwner,
+  updateContent,
+  uploadFile,
+  uploads as uploadsList,
+} from '../controllers/partnerContentAdmin.controller.js';
 import { protectedRoutes, optionalAuth, allowTo } from '../middlewares/auth.middleware.js';
 import { requirePermission } from '../middlewares/permission.middleware.js';
 import { rateLimit } from '../middlewares/rateLimit.middleware.js';
 import validate from '../middlewares/validate.middleware.js';
 import { normalizePhone } from '../utils/phoneNumber.js';
 import { HUB_FEATURE_STATES } from '../models/LoyaltySettings.js';
+import { APPLICATION_FOLLOWERS, APPLICATION_INTERESTS } from '../models/PartnerApplication.js';
 import { CHALLENGE_METRICS, CHALLENGE_PERIODS, CHALLENGE_REWARDS } from '../models/PartnerChallenge.js';
 
 const router = Router();
@@ -228,6 +279,13 @@ const applicationValidator = [
     return true;
   }),
   body('bestContent').isString().trim().isLength({ min: 4, max: 500 }).withMessage('Add a link to your best content'),
+  body('interests').optional().isArray({ max: APPLICATION_INTERESTS.length }),
+  body('interests.*').isIn(APPLICATION_INTERESTS),
+  optionalText('area', 80),
+  optionalText('tiktok', 200),
+  body('followers').optional().isIn(['', ...APPLICATION_FOLLOWERS]),
+  optionalText('contentType', 200),
+  optionalText('ideas', 1000),
   body('locale').optional().isIn(['ar', 'en']),
   body('acceptTerms').custom((v) => v === true).withMessage('Accept the program terms'),
   validate,
@@ -494,6 +552,19 @@ router.post('/me/products/:orderId/received', doWork, mongoId('orderId'), valida
 router.get('/me/gifts/:id', work, idParam, myGift);
 router.post('/me/gifts/:id/confirm', doWork, idParam, confirmGift);
 router.post('/me/gifts/:id/decline', doWork, idParam, declineGift);
+// Phase 5: deliveries, content, files
+const deliv = [requirePartnerOrSuspended, requireDeliveriesTab];
+const doDeliv = [requirePartnerOrSuspended, requireActivePartner, requireDeliveriesTab];
+const taskParams = [param('kind').isIn(['campaign', 'batch']), mongoId('item')];
+router.get('/me/deliveries', deliv, myDeliveries);
+router.get('/me/deliveries/:kind/:item', deliv, taskParams, validate, myDelivery);
+router.post('/me/content', doDeliv, partnerUpload(['screenshot', 'story']), addContent);
+router.post('/me/content/:id/confirm', doDeliv, mongoId('id'), body('answer').isIn(['yes', 'other', 'no']), validate, confirmContent);
+router.post('/me/content/:id/resubmit', doDeliv, mongoId('id'), partnerUpload(['screenshot']), validate, resubmitContent);
+router.post('/me/deliveries/:kind/:item/extend', doDeliv, taskParams, optionalText('reason', 300), validate, extendDelivery);
+router.post('/me/deliveries/:kind/:item/problem', doDeliv, taskParams, partnerUpload(['photo']), reportDeliveryProblem);
+router.post('/me/deliveries/:kind/:item/quit', doDeliv, taskParams, body('reason').isString().trim().isLength({ min: 3, max: 300 }).withMessage('Tell us why'), validate, quitDelivery);
+router.get('/me/files/:id', work, mongoId('id'), validate, myFile);
 router.get('/me/pr-address', work, getPrAddress);
 router.put(
   '/me/pr-address',
@@ -737,6 +808,47 @@ router.post(
   createGift
 );
 router.post('/pr/gifts/:id/cancel', update, idParam, cancelGift);
+
+// Content and deliveries (phase 5, permission partnerContent)
+const cRead = requirePermission('partnerContent', 'read');
+const cUpdate = requirePermission('partnerContent', 'update');
+const cDelete = requirePermission('partnerContent', 'delete');
+/** Settings can be saved by whoever may update partners or content. */
+const eitherUpdate = (req, res, next) => update(req, res, (error) => (error ? cUpdate(req, res, next) : next()));
+router.get('/content/review', cRead, query('status').optional().isIn(['in_review', 'owner_unknown', 'changes', 'approved', 'rejected', 'all']), query('partner').optional().isMongoId(), query('page').optional().toInt().isInt({ min: 1 }), query('limit').optional().toInt().isInt({ min: 1, max: 100 }), validate, reviewList);
+router.get('/content/badges', cRead, contentBadgesList);
+router.get('/content/partners', cRead, contentPartnerSearch);
+router.get('/content/settings', cRead, getContentSettings);
+router.put('/content/settings', eitherUpdate, saveContentSettings);
+router.post('/content/meta/test', cUpdate, metaTest);
+router.post('/content/meta/sync', cUpdate, metaSync);
+router.get('/content/deliveries/tasks', cRead, deliveryTasks);
+router.get('/content/deliveries', cRead, query('kind').isIn(['campaign', 'batch']), query('ref').isMongoId(), validate, deliveriesList);
+router.post('/content/tasks/:kind/:item/extend', cUpdate, taskParams, body('days').toInt().isInt({ min: 1, max: 30 }), optionalText('note', 300), validate, extendTask);
+router.post('/content/tasks/:kind/:item/remind', cUpdate, taskParams, validate, remindTask);
+router.post('/content/tasks/:kind/:item/missed', cUpdate, taskParams, validate, missedTask);
+router.post('/content/tasks/:kind/:item/problem', cUpdate, taskParams, body('action').isIn(['resend', 'cancel']), optionalText('note', 500), validate, answerTaskProblem);
+router.get('/content/problems', cRead, query('state').optional().isIn(['open', 'all']), validate, problemsList);
+router.get('/content/uploads', cRead, uploadsList);
+router.get('/content/library', cRead, query('by').optional().isIn(['task', 'partner', 'day']), validate, libraryList);
+router.get('/content/library/folder', cRead, query('by').optional().isIn(['task', 'partner', 'day']), query('key').isString().notEmpty(), validate, libraryFolder);
+router.get('/content/library/folder/zip', cRead, query('by').optional().isIn(['task', 'partner', 'day']), query('key').isString().notEmpty(), validate, libraryZip);
+router.post('/content/library/upload', cUpdate, adminUpload(['file']), body('content').isMongoId(), validate, uploadFile);
+router.get('/content/files/:id', cRead, mongoId('id'), validate, serveFile);
+router.post('/content', cUpdate, adminUpload(['screenshot', 'file']), body('partner').isMongoId(), optionalText('url', 500), body('format').optional().isIn(['reel', 'post', 'story']), validate, createContent);
+router.get('/content/:id', cRead, idParam, getContent);
+router.put('/content/:id', cUpdate, mongoId('id'), body('stats').optional().isObject(), body('format').optional().isIn(['reel', 'post']), validate, updateContent);
+router.post('/content/:id/approve', cUpdate, mongoId('id'), body('saveFile').optional().isBoolean().toBoolean(), validate, approveContentItem);
+router.post('/content/:id/changes', cUpdate, mongoId('id'), body('note').isString().trim().isLength({ min: 2, max: 500 }).withMessage('Write what to change'), validate, changesContentItem);
+router.post('/content/:id/reject', cUpdate, mongoId('id'), optionalText('note', 500), validate, rejectContentItem);
+router.post('/content/:id/reopen', cUpdate, idParam, reopenContentItem);
+router.post('/content/:id/gone', cUpdate, idParam, goneContentItem);
+router.post('/content/:id/owner', cUpdate, mongoId('id'), body('partner').isMongoId(), body('remember').optional().isBoolean().toBoolean(), validate, setOwner);
+router.post('/content/:id/not-partner', cUpdate, idParam, notAPartner);
+router.post('/content/:id/ai-read', cUpdate, idParam, aiRead);
+router.post('/content/:id/file/not-needed', cUpdate, idParam, noFileNeeded);
+router.post('/content/:id/file', cUpdate, mongoId('id'), adminUpload(['file']), uploadFile);
+router.delete('/content/:id', cDelete, idParam, removeContent);
 
 router.get('/withdrawals', payouts, listWithdrawals);
 router.post('/withdrawals/:id/approve', pay, idParam, approveWithdrawal);

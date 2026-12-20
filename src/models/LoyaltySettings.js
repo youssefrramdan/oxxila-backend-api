@@ -93,6 +93,38 @@ const loyaltySettingsSchema = new mongoose.Schema(
       },
       /** The template a new partner starts with. */
       defaultView: { type: String, enum: ['full', 'sales'], default: 'full' },
+      /** Phase 5: deliveries, content review, Meta and AI (docs/partners-hub/plans/phase5-api.md §1.5). */
+      content: {
+        meta: {
+          enabled: { type: Boolean, default: false },
+          igTags: { type: Boolean, default: false },
+          fbMentions: { type: Boolean, default: false },
+          stories: { type: Boolean, default: false },
+          health: {
+            ok: { type: Boolean, default: true },
+            lastOkAt: { type: Date, default: null },
+            lastError: { type: String, default: '' },
+            lastErrorAt: { type: Date, default: null },
+            lastSyncAt: { type: Date, default: null },
+          },
+        },
+        ai: {
+          enabled: { type: Boolean, default: false },
+          provider: { type: String, default: 'gemini' },
+          model: { type: String, trim: true, default: 'gemini-2.5-flash-lite' },
+        },
+        autoConfirmHours: { type: Number, min: 1, max: 240, default: 24 },
+        reminderDays: { type: Number, min: 0, max: 30, default: 3 },
+        extendDays: { type: Number, min: 1, max: 30, default: 7 },
+        uploadReminderHour: { type: Number, min: 0, max: 23, default: 10 },
+        storyReminderHours: { type: Number, min: 1, max: 23, default: 3 },
+        limits: {
+          videoMb: { type: Number, min: 1, max: 2000, default: 200 },
+          imageMb: { type: Number, min: 1, max: 100, default: 15 },
+          screenshotMb: { type: Number, min: 1, max: 100, default: 10 },
+          minFreeGb: { type: Number, min: 0, max: 1000, default: 5 },
+        },
+      },
     },
     updatedBy: { type: mongoose.Schema.Types.ObjectId, ref: 'User', default: null },
   },

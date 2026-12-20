@@ -336,3 +336,64 @@ export const productShippedEmail = ({ locale = 'ar', name, items = [], trackingN
     body: `${h1(en ? `${who}, it is on its way` : `يا ${who}، المنتج في الطريق`)}${p(`<b>${names(items)}</b>`)}${trackingNo ? rows([[en ? 'Shipment number' : 'رقم الشحنة', esc(trackingNo), true]], en) : ''}${p(en ? 'When it arrives, tap "Received" in your dashboard. Your delivery time starts then.' : 'أول ما يوصلك دوس «وصلني» في لوحتك. ومن وقتها بيبدأ ميعاد التسليم.')}${button(en ? 'Follow the shipment' : 'تابع الشحنة', dashUrl('/products'))}`,
   });
 };
+
+// ── Phase 5: deliveries and content ──
+
+const FORMAT_NAMES = { reel: ['ريل', 'reel'], post: ['بوست', 'post'], story: ['ستوري', 'story'] };
+const formatName = (format, en) => FORMAT_NAMES[format]?.[en ? 1 : 0] ?? '';
+
+/** Meta found a post that may be the partner's task: «هو ده؟». */
+export const contentFoundEmail = ({ locale = 'ar', name, title, format }) => {
+  const en = locale === 'en';
+  const who = esc(firstName(name));
+  return mail(en ? 'Is this your post?' : 'هو ده البوست بتاعك؟', {
+    locale,
+    foot: FOOT.ask[locale],
+    body: `${h1(en ? `${who}, we found your ${formatName(format, true)}` : `يا ${who}، لقينا ${formatName(format, false)} ليك`)}${p(en ? `It looks like the content for <b>${esc(title)}</b>. Tell us if it is.` : `شكله المحتوى بتاع <b>${esc(title)}</b>. قولنا لو هو ده.`)}${button(en ? 'Confirm' : 'أكّد', dashUrl('/deliveries'))}${small(en ? 'If you do not answer in a day and you have one open task, we link it for you.' : 'لو ماردّيتش خلال يوم وعندك مهمة واحدة مفتوحة، هنربطه إحنا.')}`,
+  });
+};
+
+/** The team asked for a change in a content. */
+export const contentChangesEmail = ({ locale = 'ar', name, title, note, format }) => {
+  const en = locale === 'en';
+  const who = esc(firstName(name));
+  return mail(en ? 'A small change is needed' : 'محتاجين تعديل بسيط', {
+    locale,
+    foot: FOOT.ask[locale],
+    body: `${h1(en ? `${who}, one change please` : `يا ${who}، تعديل واحد لو سمحت`)}${p(`<b>${esc(title)}</b>${format ? ` · ${formatName(format, en)}` : ''}`)}${noteBox(en ? 'What to change' : 'المطلوب', note)}${button(en ? 'Fix and send again' : 'عدّل وسلّم تاني', dashUrl('/deliveries'))}`,
+  });
+};
+
+/** "N days left" for a delivery. */
+export const deliveryReminderEmail = ({ locale = 'ar', name, title, deliverBy, daysLeft = 3 }) => {
+  const en = locale === 'en';
+  const who = esc(firstName(name));
+  return mail(en ? `${daysLeft} days left to deliver` : `فاضل ${daysLeft} أيام على التسليم`, {
+    locale,
+    foot: FOOT.ask[locale],
+    body: `${h1(en ? `${who}, your delivery date is close` : `يا ${who}، ميعاد التسليم قرّب`)}${p(`<b>${esc(title)}</b>`)}${deliverBy ? rows([[en ? 'Deliver by' : 'آخر ميعاد', esc(partnerDate(new Date(deliverBy), locale)), true]], en) : ''}${button(en ? 'Send my content' : 'ابعت المحتوى', dashUrl('/deliveries'))}${small(en ? 'Need more time? You can ask once for extra days from the same page.' : 'محتاج وقت زيادة؟ تقدر تطلب أيام زيادة مرة واحدة من نفس الصفحة.')}`,
+  });
+};
+
+/** The team answered a product problem. `action`: resend | cancel. */
+export const problemAnsweredEmail = ({ locale = 'ar', name, title, action, note = '' }) => {
+  const en = locale === 'en';
+  const who = esc(firstName(name));
+  const text =
+    action === 'resend'
+      ? en ? 'We are sending you a new product. Your delivery time starts again when it arrives.' : 'هنبعتلك منتج جديد. وميعاد التسليم هيبدأ من أول وقت يوصلك فيه.'
+      : en ? 'We cancelled this task. It does not count against you.' : 'لغينا المهمة دي. ومش هتتحسب عليك.';
+  return mail(en ? 'About your product problem' : 'بخصوص مشكلة المنتج', {
+    locale,
+    foot: FOOT.ask[locale],
+    body: `${h1(en ? `${who}, we answered you` : `يا ${who}، رددنا عليك`)}${p(`<b>${esc(title)}</b>`)}${p(text)}${note ? noteBox(en ? 'A note from the team' : 'ملاحظة الفريق', note) : ''}${button(en ? 'Open my deliveries' : 'افتح تسليماتي', dashUrl('/deliveries'))}`,
+  });
+};
+
+/** A short note to the team (daily upload reminder, new problem, a story about to vanish). */
+export const teamNoteEmail = ({ name, subject, lines = [], path = '/partners/content' }) =>
+  mail(subject, {
+    locale: 'ar',
+    foot: 'رسالة تلقائية لفريق أوكسيلا.',
+    body: `${h1(esc(subject))}${p(`أهلاً ${esc(firstName(name))}،`)}${lines.map((l) => p(esc(l))).join('')}${button('افتح اللوحة', `${clientUrl()}/admin${path}`)}`,
+  });

@@ -6,3 +6,4 @@
 import { userHasPermission } from './adminRole.js';
 
 export const canSeePartnerMoney = (req) => userHasPermission(req.user, 'partnerPayouts', 'read');
+export const canSeePartnerContent = (req) => userHasPermission(req.user, 'partnerContent', 'read');

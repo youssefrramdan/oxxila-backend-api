@@ -41,9 +41,27 @@ const AR_TO_LATIN = {
   ئ: 'e', ؤ: 'o', ء: '',
 };
 
-/** "أحمد محمد" → "AHMD", "Sara Ali" → "SARA" (first name, Latin letters, max 8). */
+/** Common first names: letter by letter they lose their vowels (ندى would be NDA). */
+const AR_NAMES = {
+  ندى: 'NADA', هدير: 'HADEER', سارة: 'SARA', ساره: 'SARA', منة: 'MENNA', منه: 'MENNA',
+  مريم: 'MARIAM', نور: 'NOUR', نورهان: 'NOURHAN', ياسمين: 'YASMIN', آية: 'AYA', اية: 'AYA',
+  ايه: 'AYA', أية: 'AYA', إسراء: 'ESRAA', اسراء: 'ESRAA', أسماء: 'ASMAA', اسماء: 'ASMAA',
+  فاطمة: 'FATMA', فاطمه: 'FATMA', حبيبة: 'HABIBA', حبيبه: 'HABIBA', سلمى: 'SALMA', رنا: 'RANA',
+  رانيا: 'RANIA', دينا: 'DINA', دعاء: 'DOAA', هبة: 'HEBA', هبه: 'HEBA', هند: 'HEND',
+  هاجر: 'HAGAR', إيمان: 'EMAN', ايمان: 'EMAN', أمل: 'AMAL', امل: 'AMAL', أميرة: 'AMIRA',
+  اميرة: 'AMIRA', شيماء: 'SHAIMAA', ريهام: 'REHAM', ريم: 'REEM', روان: 'RAWAN', رحمة: 'RAHMA',
+  رحمه: 'RAHMA', ملك: 'MALAK', جنى: 'JANA', جنا: 'JANA', فرح: 'FARAH', لينا: 'LINA', مي: 'MAI',
+  منى: 'MONA', نهى: 'NOHA', نادين: 'NADEEN', شهد: 'SHAHD', بسنت: 'BASSANT', بسمة: 'BASMA',
+  بسمه: 'BASMA', محمد: 'MOHAMED', أحمد: 'AHMED', احمد: 'AHMED', محمود: 'MAHMOUD',
+  مصطفى: 'MOSTAFA', يوسف: 'YOUSSEF', عمر: 'OMAR', علي: 'ALI', على: 'ALI', حسن: 'HASSAN',
+  حسين: 'HUSSEIN', خالد: 'KHALED', كريم: 'KARIM', إبراهيم: 'IBRAHIM', ابراهيم: 'IBRAHIM',
+  عبدالله: 'ABDULLAH', زياد: 'ZIAD', مروان: 'MARWAN', طارق: 'TAREK',
+};
+
+/** "أحمد محمد" → "AHMED", "Sara Ali" → "SARA" (first name, Latin letters, max 8). */
 export const referralCodeBase = (name) => {
   const first = String(name || '').trim().split(/\s+/)[0] || '';
+  if (AR_NAMES[first]) return AR_NAMES[first];
   const latin = [...first]
     .map((ch) => (AR_TO_LATIN[ch] !== undefined ? AR_TO_LATIN[ch] : ch))
     .join('')
@@ -70,7 +88,8 @@ const findFreeCode = async (name) => {
 /** Create (once) the customer's personal referral coupon. Returns the coupon. */
 export const ensureReferralCoupon = async (userOrId) => {
   const user =
-    typeof userOrId === 'object' && userOrId?._id
+    // An ObjectId has an `_id` getter too, so it must not be taken for a loaded user.
+    typeof userOrId === 'object' && userOrId?._id && !(userOrId instanceof mongoose.Types.ObjectId)
       ? userOrId
       : await User.findById(userOrId).select('name role referralCode referralCoupon');
   if (!user) return null;

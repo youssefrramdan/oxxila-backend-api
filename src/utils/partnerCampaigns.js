@@ -523,6 +523,16 @@ const campaignParams = (c) => ({ campaignId: String(c._id), kind: c.kind, titleA
 const batchParams = (b) => ({ batchId: String(b._id), number: b.number, titleAr: b.titleAr, titleEn: b.titleEn });
 export { campaignParams, batchParams };
 
+/** Phase 5: accepted tasks get their `delivery` right away (never blocks the results). */
+const giveDeliveries = async (partnerIds) => {
+  try {
+    const { backfillDeliveries } = await import('../services/partnerContent/delivery.js');
+    for (const id of partnerIds) await backfillDeliveries({ partnerId: id });
+  } catch (error) {
+    logger.error(`Giving deliveries failed: ${error.message}`);
+  }
+};
+
 /** Send every decision of a campaign at once. dryRun only counts. Throws 409 UNDECIDED. */
 export const sendCampaignResults = async (campaign, { dryRun = false, by = null } = {}) => {
   const applied = await CampaignEntry.find({ campaign: campaign._id, status: 'applied' });
@@ -563,6 +573,7 @@ export const sendCampaignResults = async (campaign, { dryRun = false, by = null 
     });
   }
   await PartnerCampaign.updateOne({ _id: campaign._id }, { $set: { status: 'running', resultSentAt: now } });
+  await giveDeliveries(accepted.map((e) => e.partner));
   return summary;
 };
 
@@ -645,6 +656,7 @@ export const sendBatchResults = async (batch, { dryRun = false, by = null } = {}
     });
   }
   await PrBatch.updateOne({ _id: batch._id }, { $set: { status: 'sent', sentAt: now } });
+  await giveDeliveries(accepted.map((r) => r.partner));
   const { movedTo } = await moveNextRequests();
   summary.movedTo = next.length ? movedTo : null;
   return summary;
@@ -726,22 +738,36 @@ export const homeExtras = async (user, lang = 'ar') => {
   const now = new Date();
   const todo = [];
   let banner = null;
-  const gifts = await PartnerGift.find({ partner: user._id, status: 'waiting_address' }).sort({ createdAt: -1 }).lean();
-  for (const g of gifts) {
-    const list = await names(g.items, lang);
-    todo.push({ kind: 'gift', title: list.join(' + '), ref: g._id });
-    if (!banner) banner = { kind: 'gift', product: list[0] ?? '' };
-  }
-  const [entries, requests, waitingEntries, waitingRequests] = await Promise.all([
+  const giftList = async () => {
+    const gifts = await PartnerGift.find({ partner: user._id, status: 'waiting_address' }).sort({ createdAt: -1 }).lean();
+    return Promise.all(gifts.map(async (g) => ({ ref: g._id, list: await names(g.items, lang) })));
+  };
+  const deliveries = async () => {
+    try {
+      const { deliveryTodo } = await import('../services/partnerContent/todo.js');
+      return await deliveryTodo(user, lang);
+    } catch (error) {
+      logger.error(`Delivery todo failed: ${error.message}`);
+      return [];
+    }
+  };
+  const [gifts, deliverTodo, entries, requests, waitingEntries, waitingRequests] = await Promise.all([
+    giftList(),
+    deliveries(),
     CampaignEntry.find({ partner: user._id, status: 'invited', 'invite.reservedUntil': { $not: { $lte: now } } }).populate('campaign', 'titleAr titleEn').lean(),
     PrRequest.find({ partner: user._id, status: 'invited', 'invite.reservedUntil': { $not: { $lte: now } } }).populate('batch', 'titleAr titleEn').lean(),
     CampaignEntry.find({ partner: user._id, status: 'accepted', needsAddress: true }).populate('campaign', 'titleAr titleEn').lean(),
     PrRequest.find({ partner: user._id, status: 'accepted', needsAddress: true }).populate('batch', 'titleAr titleEn').lean(),
   ]);
+  for (const { ref, list } of gifts) {
+    todo.push({ kind: 'gift', title: list.join(' + '), ref });
+    if (!banner) banner = { kind: 'gift', product: list[0] ?? '' };
+  }
   for (const e of entries) todo.push({ kind: 'invite', title: pickLang(lang, e.campaign?.titleAr, e.campaign?.titleEn), ref: e.campaign?._id, type: 'campaign', entry: e._id, until: e.invite?.reservedUntil ?? null });
   for (const r of requests) todo.push({ kind: 'invite', title: pickLang(lang, r.batch?.titleAr, r.batch?.titleEn), ref: r.batch?._id, type: 'batch', entry: r._id, until: r.invite?.reservedUntil ?? null });
   for (const e of waitingEntries) todo.push({ kind: 'address', title: pickLang(lang, e.campaign?.titleAr, e.campaign?.titleEn), ref: e.campaign?._id, type: 'campaign', entry: e._id });
   for (const r of waitingRequests) todo.push({ kind: 'address', title: pickLang(lang, r.batch?.titleAr, r.batch?.titleEn), ref: r.batch?._id, type: 'batch', entry: r._id });
+  todo.push(...deliverTodo);
   return { todo, banner };
 };
 
@@ -750,7 +776,17 @@ export const shellCounts = async (user, settings) => {
   const now = new Date();
   const tabs = effectiveTabs(user, settings);
   const live = { $not: { $lte: now } };
-  const [invEntries, invRequests, gifts, wEntries, wRequests, entered, openCampaigns, openBatch] = await Promise.all([
+  const deliveryBadge = async () => {
+    try {
+      const { deliveryCount } = await import('../services/partnerContent/todo.js');
+      return await deliveryCount(user);
+    } catch (error) {
+      logger.error(`Delivery count failed: ${error.message}`);
+      return 0;
+    }
+  };
+  const [deliveries, invEntries, invRequests, gifts, wEntries, wRequests, entered, openCampaigns, openBatch] = await Promise.all([
+    deliveryBadge(),
     CampaignEntry.countDocuments({ partner: user._id, status: 'invited', 'invite.reservedUntil': live }),
     PrRequest.countDocuments({ partner: user._id, status: 'invited', 'invite.reservedUntil': live }),
     PartnerGift.countDocuments({ partner: user._id, status: 'waiting_address' }),
@@ -763,7 +799,7 @@ export const shellCounts = async (user, settings) => {
   const enteredSet = new Set(entered.map(String));
   const canApply = openCampaigns.filter((c) => !enteredSet.has(String(c._id)) && inAudience(c, user, settings)).length;
   const batchOpen = openBatch && !(await PrRequest.exists({ batch: openBatch._id, partner: user._id })) ? 1 : 0;
-  return { campaigns: invEntries + invRequests + canApply + batchOpen, products: gifts + wEntries + wRequests };
+  return { campaigns: invEntries + invRequests + canApply + batchOpen, products: gifts + wEntries + wRequests, deliveries };
 };
 
 export const orderRef = (id) => (id ? `OX-${String(id).slice(-5).toUpperCase()}` : null);
@@ -774,10 +810,12 @@ export const partnerRefs = async (ids) => {
   if (!unique.length) return new Map();
   const settings = await getPartnerSettings();
   const month = monthOf();
-  const [users, apps, sales] = await Promise.all([
+  const { commitmentMany } = await import('../services/partnerContent/delivery.js');
+  const [users, apps, sales, commitments] = await Promise.all([
     User.find({ _id: { $in: unique } }).select('name referralCode partner.tier partner.instagram').lean(),
     PartnerApplication.find({ user: { $in: unique }, status: 'approved' }).sort({ createdAt: -1 }).select('user instagram').lean(),
     deliveredSalesByPartner(month.start, month.end, unique),
+    commitmentMany(unique),
   ]);
   return new Map(
     users.map((u) => {
@@ -793,7 +831,7 @@ export const partnerRefs = async (ids) => {
           monthSales: sales.get(String(u._id)) ?? 0,
           instagram: u.partner?.instagram || app?.instagram || '',
           followers: null,
-          commitment: null,
+          commitment: commitments.get(String(u._id)) ?? null,
         },
       ];
     })

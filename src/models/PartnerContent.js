@@ -1,0 +1,103 @@
+// src/models/PartnerContent.js
+//
+// One post / reel / story from any source (partner link, team, Meta). Phase 5, plans/phase5-api.md §1.1.
+import mongoose from 'mongoose';
+
+const { Schema } = mongoose;
+
+export const STAT_KEYS = ['views', 'reach', 'likes', 'comments', 'shares', 'saves', 'replies', 'linkClicks'];
+export const CONTENT_STATUSES = ['owner_unknown', 'awaiting_partner', 'in_review', 'changes', 'approved', 'rejected', 'gone'];
+export const CONTENT_SOURCES = ['partner_link', 'admin', 'meta_ig_tag', 'meta_fb_mention', 'meta_story'];
+
+const statsShape = (type, def) => Object.fromEntries(STAT_KEYS.map((k) => [k, { type, default: def }]));
+
+const contentSchema = new Schema(
+  {
+    partner: { type: Schema.Types.ObjectId, ref: 'User', default: null, index: true },
+    platform: { type: String, enum: ['instagram', 'facebook', 'tiktok', 'other'], required: true },
+    format: { type: String, enum: ['reel', 'post', 'story'], required: true },
+    url: { type: String, default: null },
+    externalId: { type: String, default: null },
+    /** The id Meta uses for this media (not the shortcode in the link). */
+    metaId: { type: String, default: null },
+    source: { type: String, enum: CONTENT_SOURCES, required: true },
+    authorHandle: { type: String, default: null },
+    postedAt: { type: Date, default: null },
+    expiresAt: { type: Date, default: null },
+    caption: { type: String, maxlength: 2200, default: '' },
+    screenshot: { type: Schema.Types.ObjectId, ref: 'MediaFile', default: null },
+    storyFile: { type: Schema.Types.ObjectId, ref: 'MediaFile', default: null },
+    stats: { type: new Schema(statsShape(Number, null), { _id: false }), default: () => ({}) },
+    statsSource: { type: new Schema(statsShape(String, null), { _id: false }), default: () => ({}) },
+    statsAt: { type: Date, default: null },
+    ai: {
+      type: new Schema(
+        {
+          status: { type: String, enum: ['off', 'queued', 'done', 'failed'], default: 'off' },
+          readAt: { type: Date, default: null },
+          unclear: { type: [String], default: [] },
+          error: { type: String, default: '' },
+          tries: { type: Number, default: 0 },
+          queuedAt: { type: Date, default: null },
+        },
+        { _id: false }
+      ),
+      default: () => ({}),
+    },
+    task: {
+      type: new Schema(
+        {
+          kind: { type: String, enum: ['campaign', 'batch', 'none'], default: 'none' },
+          ref: { type: Schema.Types.ObjectId, default: null },
+          item: { type: Schema.Types.ObjectId, default: null },
+        },
+        { _id: false }
+      ),
+      default: () => ({ kind: 'none' }),
+    },
+    match: { type: String, enum: ['none', 'suggested', 'confirmed', 'auto'], default: 'none' },
+    status: { type: String, enum: CONTENT_STATUSES, required: true, index: true },
+    review: {
+      type: new Schema({ by: { type: Schema.Types.ObjectId, ref: 'User', default: null }, at: { type: Date, default: null }, note: { type: String, default: '' } }, { _id: false }),
+      default: () => ({}),
+    },
+    history: {
+      type: [new Schema({ status: String, at: Date, by: { type: Schema.Types.ObjectId, ref: 'User', default: null }, note: { type: String, default: '' } }, { _id: false })],
+      default: [],
+    },
+    adsConsent: { type: Boolean, default: false },
+    file: {
+      type: new Schema(
+        {
+          state: { type: String, enum: ['none', 'task', 'saved', 'not_needed'], default: 'none' },
+          mediaFile: { type: Schema.Types.ObjectId, ref: 'MediaFile', default: null },
+          taskAt: { type: Date, default: null },
+          notNeededBy: { type: Schema.Types.ObjectId, ref: 'User', default: null },
+        },
+        { _id: false }
+      ),
+      default: () => ({}),
+    },
+    gone: {
+      type: new Schema({ at: Date, lastStats: Schema.Types.Mixed, prev: String }, { _id: false }),
+      default: null,
+    },
+    late: { type: Boolean, default: false },
+    /** Owner not known: the partner whose referral code appears in the message (Facebook), shown as a hint. */
+    suggestion: { type: Schema.Types.ObjectId, ref: 'User', default: null },
+    mediaUrl: { type: String, default: null },
+    metaCheckedAt: { type: Date, default: null },
+    /** The team was told this approved story is about to vanish and has no file yet. */
+    vanishRemindedAt: { type: Date, default: null },
+  },
+  { timestamps: true }
+);
+
+contentSchema.index({ url: 1 }, { unique: true, partialFilterExpression: { url: { $type: 'string' } } });
+contentSchema.index({ platform: 1, externalId: 1 }, { unique: true, partialFilterExpression: { externalId: { $type: 'string' } } });
+contentSchema.index({ status: 1, createdAt: 1 });
+contentSchema.index({ 'task.item': 1 });
+contentSchema.index({ 'file.state': 1 });
+
+const PartnerContent = mongoose.model('PartnerContent', contentSchema);
+export default PartnerContent;
