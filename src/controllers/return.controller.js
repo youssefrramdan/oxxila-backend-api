@@ -738,7 +738,8 @@ const finalizeReturnRefund = async (returnRequest, order) => {
       issued = !creditResult.alreadyIssued;
     }
 
-    await restoreStockForOrderItems(returnRequest.items, session);
+    // A cancelled/returned order already gave all its stock back (see utils/orderStock.js).
+    if (!order.stockReturnedAt) await restoreStockForOrderItems(returnRequest.items, session);
 
     const next = await ReturnRequest.findByIdAndUpdate(
       returnRequest._id,

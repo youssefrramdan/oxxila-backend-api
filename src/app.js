@@ -51,16 +51,22 @@ import {
 } from "./controllers/payment.controller.js";
 import { startBostaCoverageSyncJob } from "./jobs/bostaCoverageSync.job.js";
 import { startPartnerMaintenanceJob } from "./jobs/partnerMaintenance.job.js";
+import { isSafeLocal } from "./config/safeLocal.js";
 
 dotenv.config();
 
-startBostaCoverageSyncJob();
-startPartnerMaintenanceJob();
+if (!isSafeLocal()) {
+  startBostaCoverageSyncJob();
+  startPartnerMaintenanceJob();
+}
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const PUBLIC_DIR = path.join(__dirname, "..", "public");
 
 const app = express();
+
+// Nginx on the same machine passes the visitor's address; without this every req.ip is 127.0.0.1.
+app.set("trust proxy", "loopback");
 
 // Comma-separated allowlist; default is local Angular (`ng serve` → :4200).
 // On Heroku set CORS_ORIGIN to include this plus any deployed frontend URLs.

@@ -76,6 +76,45 @@ const userSchema = new Schema(
         {
           isPartner: { type: Boolean, default: false, index: true },
           since: { type: Date, default: null },
+          /** Partners Hub. null = never a partner. Kept in step with isPartner (active ↔ true). */
+          status: { type: String, enum: ['pending', 'active', 'suspended', null], default: null },
+          type: { type: String, enum: ['individual', 'business'], default: 'individual' },
+          /** Key of a row in LoyaltySettings.partnerTiers. Only counts when tiers are switched on. */
+          tier: { type: String, trim: true, maxlength: 30, default: 'basic' },
+          /** legacy = was a partner before the hub; application = applied; admin = added by hand. */
+          source: { type: String, enum: ['legacy', 'application', 'admin', null], default: null },
+          /** First time the partner opened the new portal. */
+          portalActivatedAt: { type: Date, default: null },
+          /** Last time the dashboard link was emailed. */
+          portalInvitedAt: { type: Date, default: null },
+          /** What the dashboard shows: everything, or only code, challenges and money. */
+          view: { type: String, enum: ['full', 'sales'], default: 'full' },
+          /** Language of their emails. */
+          locale: { type: String, enum: ['ar', 'en'], default: 'ar' },
+          /** Levels: the level before the last change, when it changed, and when it is next reviewed. */
+          tierFrom: { type: String, trim: true, maxlength: 30, default: null },
+          tierSince: { type: Date, default: null },
+          /** The level is kept until this moment; then the previous month decides if it stays. */
+          tierKeptUntil: { type: Date, default: null },
+          /** The `tierKeptUntil` the one-week warning was already sent for. */
+          tierWarnedFor: { type: Date, default: null },
+          /** The partner closed the "you moved up" dialog at this time. */
+          tierSeenAt: { type: Date, default: null },
+          /** The partner closed the "you won" dialog of challenges at this time. */
+          challengeSeenAt: { type: Date, default: null },
+          /** Stopped by the team: the code gives no commission, the money stays withdrawable. */
+          suspendedAt: { type: Date, default: null },
+          suspendReason: { type: String, trim: true, maxlength: 300, default: '' },
+          /** Per-tab choice that beats the template: { campaigns: true, levels: false, … }. */
+          tabs: { type: Schema.Types.Mixed, default: () => ({}) },
+          /** Their own links, edited from "حسابي" (the application's links are the fallback). */
+          instagram: { type: String, trim: true, maxlength: 200, default: '' },
+          facebook: { type: String, trim: true, maxlength: 300, default: '' },
+          /** Optional emails the partner can switch off. Money, deadlines and a stopped code always email. */
+          emailPrefs: {
+            type: new Schema({ campaigns: { type: Boolean, default: true }, challenges: { type: Boolean, default: true } }, { _id: false }),
+            default: () => ({}),
+          },
           /** null = use the program default (LoyaltySettings.partnerCommissionRate). */
           commissionRate: { type: Number, min: 0, max: 100, default: null },
           /** null = the normal invite discount; a number = this partner's code gives this % off. */
@@ -167,6 +206,9 @@ const userSchema = new Schema(
     passwordChangedAt: Date,
     passwordResetToken: { type: String, select: false },
     passwordResetExpires: { type: Date, select: false },
+    /** Account opened for an accepted partner: the emailed password works until this date, then must be replaced. */
+    mustChangePassword: { type: Boolean, default: false },
+    tempPasswordExpires: { type: Date, default: null },
 
     browsingHistory: {
       type: [
@@ -187,10 +229,25 @@ const userSchema = new Schema(
 userSchema.pre('save', async function () {
   if (!this.isModified('password') || !this.password) return;
   this.password = await bcrypt.hash(this.password, 12);
+  // Any password the owner or the team sets replaces the temporary one.
+  if (!this.$locals.temporaryPassword) {
+    this.mustChangePassword = false;
+    this.tempPasswordExpires = null;
+  }
   if (!this.isNew) this.passwordChangedAt = Date.now() - 1000;
 });
 
-userSchema.methods.comparePassword = function (candidate) {
+/** Give the account a password that only works for the first login. */
+userSchema.methods.setTemporaryPassword = function (password, expiresAt) {
+  this.$locals.temporaryPassword = true;
+  this.password = password;
+  this.mustChangePassword = true;
+  this.tempPasswordExpires = expiresAt;
+};
+
+userSchema.methods.comparePassword = async function (candidate) {
+  // Google / Facebook accounts have no password.
+  if (!this.password) return false;
   return bcrypt.compare(candidate, this.password);
 };
 

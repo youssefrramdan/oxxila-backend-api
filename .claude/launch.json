@@ -5,6 +5,7 @@
       "name": "oxxila-backend",
       "runtimeExecutable": "node",
       "runtimeArgs": [
+        "--env-file=.env.safelocal",
         "src/server.js"
       ],
       "port": 1897
@@ -17,6 +18,24 @@
         "set BASE_URL=http://localhost:1897/api/v1&& npm --prefix Oxxila run dev -- --port 5173"
       ],
       "port": 5173
+    },
+    {
+      "name": "oxxila-backend-watch",
+      "runtimeExecutable": "cmd",
+      "runtimeArgs": [
+        "/c",
+        "set PORT=1898&& node --watch-path=src --env-file=.env.safelocal src/server.js"
+      ],
+      "port": 1898
+    },
+    {
+      "name": "oxxila-frontend-watch",
+      "runtimeExecutable": "cmd",
+      "runtimeArgs": [
+        "/c",
+        "set BASE_URL=http://localhost:1898/api/v1&& npm --prefix Oxxila run dev -- --port 5174 --strictPort"
+      ],
+      "port": 5174
     }
   ]
 }

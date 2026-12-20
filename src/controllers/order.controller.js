@@ -13,6 +13,7 @@ import Shipment from '../models/Shipment.js';
 import Carrier from '../models/Carrier.js';
 import User from '../models/User.js';
 import ReturnRequest from '../models/ReturnRequest.js';
+import { returnOrderStock } from '../utils/orderStock.js';
 import StoreCreditTransaction from '../models/StoreCreditTransaction.js';
 import PaymentGateway from '../models/PaymentGateway.js';
 import ApiError from '../utils/apiError.js';
@@ -1598,6 +1599,8 @@ export const updateOrderStatus = asyncHandler(async (req, res, next) => {
     .populate('user', 'name email phone avatar');
   // Delivered → confirm pending points; cancelled/returned → reverse them.
   void reconcileOrderPoints(order._id);
+  // Cancelled/returned by hand → the goods are back: give the stock back once.
+  await returnOrderStock(order._id, existing.orderStatus);
 
   const orderLabel = buildOrderActivityLabel(order);
 
@@ -1646,6 +1649,7 @@ export const cancelOrder = asyncHandler(async (req, res, next) => {
         cancelledAt: new Date(),
         cancellationReason: req.body.reason?.trim() || null,
         cancelledBy: isAdmin ? 'admin' : 'user',
+        stockReturnedAt: new Date(),
         ...(isAdmin ? { statusUpdatedBy: req.user._id } : {}),
       },
       { new: true, runValidators: true, ...writeOpts }

@@ -24,6 +24,16 @@ const partnerChallengeSchema = new mongoose.Schema(
   {
     nameAr: { type: String, trim: true, required: true, maxlength: 80 },
     nameEn: { type: String, trim: true, required: true, maxlength: 80 },
+    /** Phase 3: a line or two that encourage the partner, and the rules shown on the challenge page. */
+    descAr: { type: String, trim: true, maxlength: 300, default: '' },
+    descEn: { type: String, trim: true, maxlength: 300, default: '' },
+    rules: {
+      type: [new mongoose.Schema({ ar: { type: String, trim: true, maxlength: 200, default: '' }, en: { type: String, trim: true, maxlength: 200, default: '' } }, { _id: false })],
+      default: [],
+      validate: [(v) => v.length <= 8, 'Add up to 8 rules'],
+    },
+    /** Set when the team removes a challenge that already paid someone: hidden from lists, history stays. */
+    archivedAt: { type: Date, default: null },
     period: { type: String, enum: CHALLENGE_PERIODS, required: true },
     metric: { type: String, enum: CHALLENGE_METRICS, default: 'orders' },
     levels: {

@@ -104,6 +104,8 @@ const orderSchema = new mongoose.Schema(
     },
     deliveredAt: { type: Date, default: null, index: true },
     cancelledAt: { type: Date, default: null },
+    /** When this order's stock was given back (cancel / return). Set once; guards double restock. */
+    stockReturnedAt: { type: Date, default: null },
     cancellationReason: { type: String, default: null },
     cancelledBy: { type: String, enum: ['user', 'admin'], default: null },
     createdBy: { type: mongoose.Schema.Types.ObjectId, ref: 'User', default: null },

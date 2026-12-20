@@ -2,6 +2,31 @@
 import mongoose from 'mongoose';
 
 /** Singleton: referral discount + how many points each event is worth (set in the dashboard). */
+const partnerTierSchema = new mongoose.Schema(
+  {
+    key: { type: String, required: true, trim: true, maxlength: 30 },
+    nameAr: { type: String, required: true, trim: true, maxlength: 40 },
+    nameEn: { type: String, required: true, trim: true, maxlength: 40 },
+    /** Monthly delivered sales (EGP) needed to reach this tier. */
+    minMonthlySales: { type: Number, required: true, min: 0 },
+    commissionRate: { type: Number, required: true, min: 0, max: 100 },
+    /** % off that friends get with this partner's code. */
+    customerDiscount: { type: Number, required: true, min: 0, max: 100 },
+  },
+  { _id: false }
+);
+
+export const HUB_FEATURES = ['campaigns', 'challenges', 'pr', 'deliveries', 'levels'];
+export const HUB_FEATURE_STATES = ['closed', 'pilot', 'all'];
+
+/** Starting values until the owner changes them. `basic` equals the old flat 20%. */
+export const DEFAULT_PARTNER_TIERS = [
+  { key: 'basic', nameAr: 'أساسي', nameEn: 'Basic', minMonthlySales: 0, commissionRate: 20, customerDiscount: 10 },
+  { key: 'silver', nameAr: 'فضي', nameEn: 'Silver', minMonthlySales: 5000, commissionRate: 22, customerDiscount: 10 },
+  { key: 'gold', nameAr: 'دهبي', nameEn: 'Gold', minMonthlySales: 15000, commissionRate: 25, customerDiscount: 10 },
+  { key: 'diamond', nameAr: 'ماسي', nameEn: 'Diamond', minMonthlySales: 40000, commissionRate: 30, customerDiscount: 15 },
+];
+
 const loyaltySettingsSchema = new mongoose.Schema(
   {
     singletonKey: { type: String, default: 'main', unique: true, immutable: true },
@@ -26,6 +51,49 @@ const loyaltySettingsSchema = new mongoose.Schema(
     partnerMinWithdrawal: { type: Number, min: 0, default: 500 },
     /** Pay commission when partners order with their own code. */
     partnerSelfCommission: { type: Boolean, default: false },
+    partnerTiers: { type: [partnerTierSchema], default: () => DEFAULT_PARTNER_TIERS },
+    /** Days the team promises to transfer a withdrawal in. */
+    partnerPayoutDays: { type: Number, min: 1, max: 30, default: 3 },
+    /** Partners Hub switches. Everything ships off; the old program keeps working as it is. */
+    partnersHub: {
+      applicationsOpen: { type: Boolean, default: false },
+      /** Days we promise an answer in, and days before a rejected person can apply again. */
+      reviewDays: { type: Number, min: 1, max: 30, default: 3 },
+      reapplyDays: { type: Number, min: 0, max: 365, default: 30 },
+      portalEnabled: { type: Boolean, default: false },
+      tiersEnabled: { type: Boolean, default: false },
+      contentEnabled: { type: Boolean, default: false },
+      prEnabled: { type: Boolean, default: false },
+      /** See the new features before everyone else. */
+      pilotPartners: { type: [{ type: mongoose.Schema.Types.ObjectId, ref: 'User' }], default: [] },
+      /** Programme-wide state of each dashboard tab: closed, pilot (pilotPartners only) or all. */
+      features: {
+        campaigns: { type: String, enum: HUB_FEATURE_STATES, default: 'closed' },
+        challenges: { type: String, enum: HUB_FEATURE_STATES, default: 'all' },
+        pr: { type: String, enum: HUB_FEATURE_STATES, default: 'closed' },
+        deliveries: { type: String, enum: HUB_FEATURE_STATES, default: 'closed' },
+        levels: { type: String, enum: HUB_FEATURE_STATES, default: 'all' },
+      },
+      /** What each kind of partner sees: `full` = content and sales, `sales` = sales only. */
+      templates: {
+        full: {
+          campaigns: { type: Boolean, default: true },
+          challenges: { type: Boolean, default: true },
+          pr: { type: Boolean, default: true },
+          deliveries: { type: Boolean, default: true },
+          levels: { type: Boolean, default: true },
+        },
+        sales: {
+          campaigns: { type: Boolean, default: false },
+          challenges: { type: Boolean, default: false },
+          pr: { type: Boolean, default: false },
+          deliveries: { type: Boolean, default: false },
+          levels: { type: Boolean, default: false },
+        },
+      },
+      /** The template a new partner starts with. */
+      defaultView: { type: String, enum: ['full', 'sales'], default: 'full' },
+    },
     updatedBy: { type: mongoose.Schema.Types.ObjectId, ref: 'User', default: null },
   },
   { timestamps: true }

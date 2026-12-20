@@ -20,6 +20,7 @@ import {
 } from '../utils/adminActivity.js';
 import { buildOrderActivityLabel } from '../utils/adminActivityLabels.js';
 import { reconcileOrderPoints } from '../utils/loyalty.js';
+import { returnOrderStock } from '../utils/orderStock.js';
 
 /** Convert a Mongoose doc to a plain object when needed. */
 const toPlainDoc = (doc) => (typeof doc?.toObject === 'function' ? doc.toObject() : doc);
@@ -891,6 +892,8 @@ export const syncOrderFromShipment = async (shipment, { webhook = null, source =
   const synced = await Order.findByIdAndUpdate(order._id, { $set: orderUpdates }, { new: true, runValidators: true });
   // Bosta delivered/cancelled/returned → settle loyalty points.
   if (synced) void reconcileOrderPoints(synced._id);
+  // Returned to sender / cancelled at the carrier → the goods are back: give the stock back once.
+  if (synced) await returnOrderStock(synced._id, order.orderStatus);
   return synced;
 };
 
@@ -1361,6 +1364,7 @@ export const updateManualOrderShippingStatus = asyncHandler(async (req, res, nex
   await shipment.save();
   await order.save();
   void reconcileOrderPoints(order._id);
+  await returnOrderStock(order._id, previousStatus);
 
   recordAdminActivity(req, {
     tab: 'shipping',

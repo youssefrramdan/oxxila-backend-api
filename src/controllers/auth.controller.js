@@ -10,6 +10,7 @@ import ApiError from '../utils/apiError.js';
 import sendResponse from '../utils/apiResponse.js';
 import sendEmail from '../utils/email.js';
 import resetPasswordTemplate from '../utils/emailTemplates/resetPasswordTemplate.js';
+import { partnerResetEmail } from '../utils/emailTemplates/partnerTemplates.js';
 import { uniquePhones } from '../utils/phoneNumber.js';
 import {
   REFRESH_TTL_MS,
@@ -47,6 +48,14 @@ export const register = asyncHandler(async (req, res, next) => {
   });
 });
 
+/** Start a session: refresh cookie + access token. */
+const startSession = async (res, user) => {
+  const refreshToken = generateRefreshToken(user._id);
+  await RefreshToken.create({ token: refreshToken, userId: user._id, expiresAt: new Date(Date.now() + REFRESH_TTL_MS) });
+  res.cookie('refreshToken', refreshToken, cookieOptions);
+  return { accessToken: generateAccessToken(user._id), user: publicUser(user) };
+};
+
 /**
  * @desc    Log in with email and password
  * @route   POST /api/v1/auth/login
@@ -62,21 +71,51 @@ export const login = asyncHandler(async (req, res, next) => {
   if (!user.active) {
     return next(new ApiError('Your account has been deactivated', 403));
   }
+  // Accepted partners get a first password by email that stops working after a few days.
+  if (user.mustChangePassword && user.tempPasswordExpires && user.tempPasswordExpires < new Date()) {
+    return next(new ApiError('The temporary password has expired', 403, { code: 'TEMP_PASSWORD_EXPIRED' }));
+  }
 
-  const accessToken = generateAccessToken(user._id);
-  const refreshToken = generateRefreshToken(user._id);
+  sendResponse(res, { message: 'Logged in successfully', data: await startSession(res, user) });
+});
 
-  await RefreshToken.create({
-    token: refreshToken,
-    userId: user._id,
-    expiresAt: new Date(Date.now() + REFRESH_TTL_MS),
-  });
+/**
+ * @desc    Replace a temporary password with the owner's own (first login of an accepted partner)
+ * @route   POST /api/v1/auth/first-password
+ * @access  Private
+ */
+export const setFirstPassword = asyncHandler(async (req, res, next) => {
+  const user = await User.findById(req.user._id).select('+password');
+  if (!user.mustChangePassword) return next(new ApiError('This account already has its own password', 409));
+  if (await user.comparePassword(req.body.newPassword)) {
+    return next(new ApiError('Choose a password other than the temporary one', 400, { code: 'SAME_PASSWORD' }));
+  }
+  user.password = req.body.newPassword;
+  await user.save();
+  // Tokens from before the change stop working, so a new session starts here.
+  await RefreshToken.deleteMany({ userId: user._id });
+  sendResponse(res, { message: 'Password saved', data: await startSession(res, user) });
+});
 
-  res.cookie('refreshToken', refreshToken, cookieOptions);
-  sendResponse(res, {
-    message: 'Logged in successfully',
-    data: { accessToken, user: publicUser(user) },
-  });
+/**
+ * @desc    Change the password of the signed-in account (needs the current one)
+ * @route   POST /api/v1/auth/change-password
+ * @access  Private
+ */
+export const changePassword = asyncHandler(async (req, res, next) => {
+  const user = await User.findById(req.user._id).select('+password');
+  if (!user.password) return next(new ApiError('This account signs in with Google or Facebook', 400, { code: 'NO_PASSWORD' }));
+  if (!(await user.comparePassword(req.body.currentPassword))) {
+    return next(new ApiError('The current password is wrong', 400, { code: 'WRONG_PASSWORD' }));
+  }
+  if (await user.comparePassword(req.body.newPassword)) {
+    return next(new ApiError('Choose a password other than the current one', 400, { code: 'SAME_PASSWORD' }));
+  }
+  user.password = req.body.newPassword;
+  await user.save();
+  // Older sessions stop working; this one continues with a fresh token.
+  await RefreshToken.deleteMany({ userId: user._id });
+  sendResponse(res, { message: 'Password changed', data: await startSession(res, user) });
 });
 
 /**
@@ -155,17 +194,17 @@ export const forgetPassword = asyncHandler(async (req, res) => {
   await user.save({ validateBeforeSave: false });
 
   const base = (process.env.CLIENT_URL || 'http://localhost:3000').replace(/\/$/, '');
-  const resetUrl = `${base}/reset-password/${plainToken}`;
+  // Asked from the partner login: the link opens the page in the partner dashboard's look.
+  const resetUrl = `${base}${req.body.portal === 'partners' ? '/partners' : ''}/reset-password/${plainToken}`;
 
   try {
-    await sendEmail({
-      email: user.email,
-      subject: 'Reset your Oxxila password',
-      html: resetPasswordTemplate(resetUrl, {
-        name: user.name,
-        expiresInMinutes: RESET_TOKEN_TTL_MIN,
-      }),
-    });
+    const mail = req.body.portal === 'partners'
+      ? partnerResetEmail({ locale: user.partner?.locale || 'ar', name: user.name, url: resetUrl, minutes: RESET_TOKEN_TTL_MIN })
+      : {
+          subject: 'Reset your Oxxila password',
+          html: resetPasswordTemplate(resetUrl, { name: user.name, expiresInMinutes: RESET_TOKEN_TTL_MIN }),
+        };
+    await sendEmail({ email: user.email, ...mail });
   } catch {
     user.passwordResetToken = undefined;
     user.passwordResetExpires = undefined;

@@ -16,6 +16,9 @@ const ADMIN_ACTIONS = [
   'deactivate',
   'flag',
   'unflag',
+  'approve',
+  'reject',
+  'schedule',
 ];
 
 const adminActivityLogSchema = new mongoose.Schema(

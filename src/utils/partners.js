@@ -24,8 +24,8 @@ import logger from '../config/logger.js';
 const oid = (id) => new mongoose.Types.ObjectId(String(id));
 export const roundMoney = (value) => Math.round((Number(value) || 0) * 100) / 100;
 
-const LIVE_ORDER = { orderStatus: { $nin: ['cancelled', 'returned'] }, paymentStatus: { $ne: 'refunded' } };
-const DELIVERED = ['delivered', 'partially_returned'];
+export const LIVE_ORDER = { orderStatus: { $nin: ['cancelled', 'returned'] }, paymentStatus: { $ne: 'refunded' } };
+export const DELIVERED = ['delivered', 'partially_returned'];
 export const OPEN_WITHDRAWAL = ['pending', 'approved'];
 
 // ── Cairo calendar ──
@@ -40,12 +40,12 @@ const cairoFmt = new Intl.DateTimeFormat('en-US', {
   second: '2-digit',
   hourCycle: 'h23',
 });
-const cairoParts = (date) => {
+export const cairoParts = (date) => {
   const parts = Object.fromEntries(cairoFmt.formatToParts(date).map((p) => [p.type, p.value]));
   return { y: +parts.year, m: +parts.month, d: +parts.day, h: +parts.hour, mi: +parts.minute, s: +parts.second };
 };
 /** UTC instant of Cairo midnight for a Cairo calendar date. */
-const cairoMidnight = (y, m, d) => {
+export const cairoMidnight = (y, m, d) => {
   const guess = new Date(Date.UTC(y, m - 1, d));
   const p = cairoParts(guess);
   const offset = Date.UTC(p.y, p.m - 1, p.d, p.h, p.mi, p.s) - guess.getTime();
@@ -94,8 +94,19 @@ export const getPartnerSettings = () => LoyaltySettings.getSingleton();
 
 export const isPartner = (user) => Boolean(user?.partner?.isPartner);
 
-export const baseRateFor = (user, settings) =>
-  user?.partner?.commissionRate ?? settings.partnerCommissionRate ?? 20;
+export const tierFor = (user, settings) =>
+  settings.partnerTiers?.find((t) => t.key === (user?.partner?.tier || 'basic')) ?? null;
+
+/**
+ * With tiers on: the higher of the tier rate and the partner's own rate, so moving up never pays
+ * less. With tiers off: the partner's own rate, else the program default.
+ */
+export const baseRateFor = (user, settings) => {
+  const own = user?.partner?.commissionRate;
+  const tier = settings.partnersHub?.tiersEnabled ? tierFor(user, settings) : null;
+  if (tier) return Math.max(tier.commissionRate, own ?? 0);
+  return own ?? settings.partnerCommissionRate ?? 20;
+};
 
 /** Extra % won from challenge boosts that is active at `at`. */
 export const activeBoost = async (partnerId, at = new Date()) => {
@@ -204,6 +215,9 @@ export const reconcileOrderCommission = async (orderId) => {
       if (row.isModified()) await row.save();
     }
     await evaluatePartner(row.partner);
+    // A delivered order can lift the partner to the next level right away.
+    const { evaluateTier } = await import('./partnerLevels.js');
+    await evaluateTier(row.partner);
   } catch (error) {
     logger.error(`Partner commission reconcile failed for order ${orderId}: ${error.message}`);
   }
@@ -338,6 +352,8 @@ export const evaluatePartner = async (partnerId) => {
               rewardType: lv.rewardType,
               value: lv.value,
             });
+            const { announceWin } = await import('./partnerChallenges.js');
+            await announceWin(partner._id, challenge, win, level);
           } catch (error) {
             if (error?.code !== 11000) throw error;
             // Reached again after a cancellation dropped it in the same period → back to pending.
@@ -442,18 +458,19 @@ export const maskName = (name) => {
   return `${head}***${last ? ` ${[...last][0]}.` : ''}`;
 };
 
-/** Keep a partner's referral coupon discount in line with their own override. */
+/**
+ * Keep a partner's referral coupon discount in line with their terms: their own override first,
+ * then the level's customer discount (when levels are on), then the shared invite discount.
+ */
 export const applyPartnerDiscount = async (user, settings) => {
   if (!user?.referralCoupon) return;
   const own = user.partner?.isPartner && user.partner?.discountValue != null;
-  await Coupon.updateOne(
-    { _id: user.referralCoupon },
-    {
-      $set: own
-        ? { discountType: 'percentage', discountValue: user.partner.discountValue }
-        : { discountType: settings.referralDiscountType, discountValue: settings.referralDiscountValue },
-    }
-  );
+  const tier = user.partner?.isPartner && settings.partnersHub?.tiersEnabled ? tierFor(user, settings) : null;
+  let next;
+  if (own) next = { discountType: 'percentage', discountValue: user.partner.discountValue };
+  else if (tier) next = { discountType: 'percentage', discountValue: tier.customerDiscount };
+  else next = { discountType: settings.referralDiscountType, discountValue: settings.referralDiscountValue };
+  await Coupon.updateOne({ _id: user.referralCoupon }, { $set: next });
 };
 
 /** Run the safety net for everyone: release due money and recount challenges. */
@@ -463,4 +480,8 @@ export const runPartnerMaintenance = async () => {
   const withPending = await ChallengeAward.distinct('partner', { status: 'pending' });
   const ids = new Set([...partners.map((p) => String(p._id)), ...withPending.map(String)]);
   for (const id of ids) await evaluatePartner(id);
+  const { reviewLevels } = await import('./partnerLevels.js');
+  await reviewLevels();
+  const { finalizeEndedRounds } = await import('./partnerChallenges.js');
+  await finalizeEndedRounds();
 };

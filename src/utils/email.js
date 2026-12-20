@@ -1,6 +1,8 @@
 // src/utils/email.js
+import fs from 'fs';
 import nodemailer from 'nodemailer';
 import logger from '../config/logger.js';
+import { isSafeLocal, mayEmailInSafeLocal } from '../config/safeLocal.js';
 
 let transporter;
 
@@ -39,6 +41,14 @@ function getTransporter() {
  * @param  {string} [options.replyTo]  - optional Reply-To address
  */
 const sendEmail = async (options) => {
+  if (isSafeLocal() && !mayEmailInSafeLocal(options.email)) {
+    // Kept on disk instead, so the email can still be looked at.
+    const file = `logs/mail/${Date.now()}.html`;
+    fs.mkdirSync('logs/mail', { recursive: true });
+    fs.writeFileSync(file, options.html || options.text || '');
+    logger.info(`SAFE_LOCAL: email to ${options.email} not sent, saved in ${file} (${options.subject})`);
+    return { messageId: 'safe-local' };
+  }
   try {
     const fromName = process.env.EMAIL_FROM_NAME || 'Oxxila';
     const info = await getTransporter().sendMail({

@@ -9,14 +9,17 @@ import ContentPage from './models/ContentPage.js';
 import AdminRole from './models/AdminRole.js';
 import { startStockHoldSweeper } from './utils/stockHolds.js';
 import dotenv from 'dotenv';
+import { isSafeLocal } from './config/safeLocal.js';
 
 await databaseConnection();
-await PaymentGateway.ensureDefaults();
-await ShippingMethodSetting.ensureDefaults();
-await SiteSettings.getSingleton();
-await ContentPage.ensureDefaults();
-await AdminRole.ensureSuperAdmin();
-await AdminRole.backfillAdminUsers();
+if (!isSafeLocal()) {
+  await PaymentGateway.ensureDefaults();
+  await ShippingMethodSetting.ensureDefaults();
+  await SiteSettings.getSingleton();
+  await ContentPage.ensureDefaults();
+  await AdminRole.ensureSuperAdmin();
+  await AdminRole.backfillAdminUsers();
+}
 dotenv.config();
 
 const PORT = process.env.PORT || 3000;
@@ -26,7 +29,8 @@ const server = app.listen(PORT, () => {
 });
 
 // Gives back stock held for card checkouts that were never paid.
-startStockHoldSweeper();
+if (isSafeLocal()) logger.warn('SAFE_LOCAL: jobs, startup writes and email are off. Clicks still change the connected database.');
+else startStockHoldSweeper();
 
 const gracefulShutdown = (signal) => {
   logger.info(`${signal} received. Shutting down gracefully...`);

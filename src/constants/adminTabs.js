@@ -15,6 +15,9 @@ export const ADMIN_TAB_KEYS = Object.freeze([
   'returns',
   'promotions',
   'loyalty',
+  'partners',
+  'partnerContent',
+  'partnerPayouts',
   'faqs',
   'settings',
   'roles',
@@ -35,11 +38,20 @@ export const ADMIN_TAB_META = Object.freeze([
   { key: 'returns', label: 'Returns' },
   { key: 'promotions', label: 'Promotions' },
   { key: 'loyalty', label: 'Loyalty & Points' },
+  { key: 'partners', label: 'Partners' },
+  { key: 'partnerContent', label: 'Partner Content & Campaigns' },
+  { key: 'partnerPayouts', label: 'Partner Payouts' },
   { key: 'faqs', label: 'FAQs' },
   { key: 'settings', label: 'Settings' },
   { key: 'roles', label: 'Admin Roles' },
   { key: 'websiteContent', label: 'Website Content' },
 ]);
+
+/**
+ * Tabs split out of another one. A role saved before the split has no value for them, so it keeps
+ * what it had on the parent tab until someone edits the role.
+ */
+export const TAB_PARENT = Object.freeze({ partners: 'loyalty', partnerContent: 'loyalty', partnerPayouts: 'loyalty' });
 
 export const CRUD_ACTIONS = Object.freeze(['create', 'read', 'update', 'delete']);
 
@@ -73,7 +85,8 @@ export const normalizePermissions = (input = {}) => {
 
   const out = {};
   for (const key of ADMIN_TAB_KEYS) {
-    const row = src[key] && typeof src[key] === 'object' ? src[key] : {};
+    const own = src[key] ?? src[TAB_PARENT[key]];
+    const row = own && typeof own === 'object' ? own : {};
     out[key] = {
       create: Boolean(row.create),
       read: Boolean(row.read),

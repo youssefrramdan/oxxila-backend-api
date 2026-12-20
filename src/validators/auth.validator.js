@@ -27,6 +27,18 @@ export const loginValidator = [
 
 export const forgetPasswordValidator = [
   body('email').trim().isEmail().withMessage('Valid email is required').normalizeEmail(),
+  body('portal').optional().isIn(['partners']),
+  validate,
+];
+
+export const firstPasswordValidator = [
+  passwordRule('newPassword').matches(/\d/).withMessage('Password must contain a number'),
+  validate,
+];
+
+export const changePasswordValidator = [
+  body('currentPassword').isString().notEmpty().withMessage('Enter your current password'),
+  passwordRule('newPassword').matches(/\d/).withMessage('Password must contain a number'),
   validate,
 ];
 

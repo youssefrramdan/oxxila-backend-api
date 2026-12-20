@@ -26,6 +26,7 @@ export const publicUser = (u) => {
     name: u.name,
     email: u.email,
     role: u.role,
+    ...(u.mustChangePassword ? { mustChangePassword: true } : {}),
   };
   if (u.role !== 'admin') return base;
 

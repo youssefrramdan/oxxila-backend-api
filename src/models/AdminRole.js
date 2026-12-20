@@ -5,6 +5,7 @@ import {
   ADMIN_TAB_KEYS,
   SUPER_ADMIN_NAME,
   SUPER_ADMIN_SLUG,
+  TAB_PARENT,
   buildFullPermissions,
   normalizePermissions,
 } from '../constants/adminTabs.js';
@@ -20,7 +21,8 @@ const crudSchema = new mongoose.Schema(
 );
 
 const permissionsShape = Object.fromEntries(
-  ADMIN_TAB_KEYS.map((key) => [key, { type: crudSchema, default: () => ({}) }])
+  // No default for split tabs: "missing" must stay readable as "same as the parent tab".
+  ADMIN_TAB_KEYS.map((key) => [key, TAB_PARENT[key] ? { type: crudSchema } : { type: crudSchema, default: () => ({}) }])
 );
 
 const adminRoleSchema = new mongoose.Schema(
