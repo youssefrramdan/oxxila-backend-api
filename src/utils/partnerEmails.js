@@ -43,20 +43,8 @@ const send = async (to, title, lines, cta) => {
   }
 };
 
-const partnerUrl = () => `${clientBaseUrl()}/account/partner`;
+const partnerUrl = () => `${clientBaseUrl()}/partners/app`;
 const firstName = (name) => safe(String(name || '').trim().split(/\s+/)[0] || '');
-
-export const notifyPartnerWelcome = ({ user }) =>
-  send(
-    user.email,
-    'بقيت شريك معتمد في أوكسيلا',
-    [
-      `أهلًا ${firstName(user.name)}،`,
-      'من النهارده كل طلب بكودك بيكسّبك عمولة، وكمان في تحديات بتكسّبك فلوس زيادة كل يوم وكل أسبوع.',
-      'افتح تاب "لوحة الشريك" في حسابك عشان تشوف كودك وتحدياتك.',
-    ],
-    { label: 'افتح لوحة الشريك', url: partnerUrl() }
-  );
 
 export const notifyPayoutMethodAdded = ({ user, method }) =>
   send(
@@ -64,7 +52,7 @@ export const notifyPayoutMethodAdded = ({ user, method }) =>
     'اتضافت طريقة صرف جديدة لحسابك',
     [
       `اتضافت ${safe(METHOD[method.type] ?? method.type)} (${safe(maskAccount(method.account))}) كطريقة صرف في حسابك.`,
-      'تقدر تسحب عليها بعد 24 ساعة. لو مش انت اللي ضفتها، امسحها من لوحة الشريك وكلّمنا فورًا.',
+      'تقدر تسحب عليها من دلوقتي. لو مش انت اللي ضفتها، امسحها من لوحة الشريك وكلّمنا فورًا.',
     ],
     { label: 'لوحة الشريك', url: partnerUrl() }
   );

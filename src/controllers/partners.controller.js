@@ -1,36 +1,29 @@
 // src/controllers/partners.controller.js
 //
-// Certified partners: the partner's own tab (/me), and the dashboard (partners, challenges,
-// withdrawals, reports + Excel export).
+// Payout methods, program settings, a partner's terms and adjustments, withdrawals, and the report.
 import asyncHandler from 'express-async-handler';
 import mongoose from 'mongoose';
 import ChallengeAward from '../models/ChallengeAward.js';
 import Coupon from '../models/Coupon.js';
 import CommissionTransaction from '../models/CommissionTransaction.js';
 import Order from '../models/Order.js';
-import PartnerChallenge from '../models/PartnerChallenge.js';
 import User from '../models/User.js';
 import WithdrawalRequest from '../models/WithdrawalRequest.js';
 import ApiError from '../utils/apiError.js';
 import sendResponse from '../utils/apiResponse.js';
 import { recordAdminActivity } from '../utils/adminActivity.js';
-import { ensureReferralCoupon, inviteLink } from '../utils/loyalty.js';
+import { ensureReferralCoupon } from '../utils/loyalty.js';
 import {
   OPEN_WITHDRAWAL,
-  activeBoost,
-  periodWindow,
   applyPartnerDiscount,
   baseRateFor,
-  challengeBoard,
-  evaluatePartner,
   getPartnerSettings,
   isPartner,
-  maskName,
   partnerBalance,
   roundMoney,
 } from '../utils/partners.js';
 import { formatReportPeriodIso, resolveReportDateRange } from '../utils/reportDateRange.js';
-import { notifyWithdrawalRequested, notifyWithdrawalUpdated, notifyPayoutMethodAdded } from '../utils/partnerEmails.js';
+import { notifyWithdrawalUpdated, notifyPayoutMethodAdded } from '../utils/partnerEmails.js';
 import { buildPartnersWorkbook } from '../utils/partnersExcel.js';
 import { canSeePartnerMoney } from '../utils/partnerPermissions.js';
 import { notifyPartner } from '../utils/notifyPartner.js';
@@ -68,106 +61,6 @@ export const methodView = (m) => ({
   usableAt: new Date(+new Date(m.addedAt) + NEW_METHOD_WAIT_MS),
 });
 
-/** Orders placed with the partner's code (most recent first) with their commission row. */
-const codeOrders = async (partnerId, { limit = 50, mask = true } = {}) => {
-  const rows = await CommissionTransaction.find({ partner: partnerId, kind: 'order' })
-    .sort({ createdAt: -1 })
-    .limit(limit)
-    .populate('buyer', 'name')
-    .populate('order', 'orderStatus createdAt')
-    .lean();
-  return rows.map((row) => ({
-    _id: row._id,
-    orderId: row.order?._id ?? null,
-    orderStatus: row.order?.orderStatus ?? null,
-    customer: mask ? maskName(row.buyer?.name) : row.buyer?.name ?? '—',
-    customerId: mask ? undefined : row.buyer?._id,
-    base: row.base,
-    rate: row.rate,
-    boost: row.boost,
-    amount: row.amount,
-    status: row.status,
-    availableAt: row.availableAt,
-    createdAt: row.createdAt,
-  }));
-};
-
-const ledger = (partnerId, limit = 60) =>
-  CommissionTransaction.find({ partner: partnerId })
-    .sort({ createdAt: -1 })
-    .limit(limit)
-    .populate({ path: 'award', select: 'challenge level', populate: { path: 'challenge', select: 'nameAr nameEn' } })
-    .populate('createdBy', 'name')
-    .lean();
-
-/** Totals for the partner page / admin page. */
-const partnerOverview = async (user) => {
-  const id = oid(user._id);
-  const monthStart = new Date();
-  monthStart.setUTCDate(1);
-  monthStart.setUTCHours(0, 0, 0, 0);
-  const [balance, settings, boost, orderStats, customers, challengeCash] = await Promise.all([
-    partnerBalance(user._id),
-    getPartnerSettings(),
-    activeBoost(user._id),
-    CommissionTransaction.aggregate([
-      { $match: { partner: id, kind: 'order', status: { $ne: 'reversed' } } },
-      {
-        $group: {
-          _id: null,
-          orders: { $sum: 1 },
-          sales: { $sum: '$base' },
-          monthOrders: { $sum: { $cond: [{ $gte: ['$createdAt', monthStart] }, 1, 0] } },
-          monthAmount: { $sum: { $cond: [{ $gte: ['$createdAt', monthStart] }, '$amount', 0] } },
-        },
-      },
-    ]),
-    CommissionTransaction.distinct('buyer', { partner: id, kind: 'order', status: { $ne: 'reversed' } }),
-    CommissionTransaction.aggregate([
-      { $match: { partner: id, kind: 'challenge', status: { $ne: 'reversed' } } },
-      { $group: { _id: null, amount: { $sum: '$amount' } } },
-    ]),
-  ]);
-  const baseRate = baseRateFor(user, settings);
-  return {
-    balance,
-    rate: { base: baseRate, boost: boost.boost, total: baseRate + boost.boost, boostUntil: boost.until, custom: user.partner?.commissionRate != null },
-    minWithdrawal: settings.partnerMinWithdrawal,
-      orderCount: orderStats[0]?.orders ?? 0,
-    sales: roundMoney(orderStats[0]?.sales ?? 0),
-    monthOrders: orderStats[0]?.monthOrders ?? 0,
-    monthCommission: roundMoney(orderStats[0]?.monthAmount ?? 0),
-    customers: customers.filter(Boolean).length,
-    challengeEarnings: roundMoney(challengeCash[0]?.amount ?? 0),
-  };
-};
-
-/** Last 6 months of commission for the small chart. */
-const monthlySeries = async (partnerId) => {
-  const since = new Date();
-  since.setUTCMonth(since.getUTCMonth() - 5, 1);
-  since.setUTCHours(0, 0, 0, 0);
-  const rows = await CommissionTransaction.aggregate([
-    { $match: { partner: oid(partnerId), status: { $ne: 'reversed' }, amount: { $gt: 0 }, createdAt: { $gte: since } } },
-    {
-      $group: {
-        _id: { $dateToString: { format: '%Y-%m', date: '$createdAt', timezone: 'Africa/Cairo' } },
-        amount: { $sum: '$amount' },
-        orders: { $sum: { $cond: [{ $eq: ['$kind', 'order'] }, 1, 0] } },
-      },
-    },
-  ]);
-  const out = [];
-  for (let i = 0; i < 6; i += 1) {
-    const d = new Date(since);
-    d.setUTCMonth(since.getUTCMonth() + i);
-    const key = d.toISOString().slice(0, 7);
-    const row = rows.find((r) => r._id === key);
-    out.push({ month: key, amount: roundMoney(row?.amount ?? 0), orders: row?.orders ?? 0 });
-  }
-  return out;
-};
-
 const requirePartner = async (req) => {
   const user = await User.findById(req.user._id).select('name email partner referralCode referralCoupon');
   if (!isPartner(user)) throw new ApiError('This account is not a certified partner', 403);
@@ -175,58 +68,6 @@ const requirePartner = async (req) => {
 };
 
 // ── Partner (/me) ──
-
-/** @route GET /api/v1/partners/me */
-export const getMyPartner = asyncHandler(async (req, res) => {
-  const user = await User.findById(req.user._id).select('name partner referralCode referralCoupon');
-  if (!isPartner(user)) {
-    return sendResponse(res, { message: 'Partner', data: { isPartner: false } });
-  }
-  await evaluatePartner(user._id);
-  const coupon = await ensureReferralCoupon(user);
-  const [overview, challenges, orders, history, withdrawals, series, awards] = await Promise.all([
-    partnerOverview(user),
-    challengeBoard(user),
-    codeOrders(user._id, { limit: 30 }),
-    ledger(user._id, 40),
-    WithdrawalRequest.find({ partner: user._id }).sort({ createdAt: -1 }).limit(20).lean(),
-    monthlySeries(user._id),
-    ChallengeAward.countDocuments({
-      partner: user._id,
-      status: { $in: ['pending', 'confirmed'] },
-      createdAt: { $gte: new Date(Date.now() - 31 * DAY) },
-    }),
-  ]);
-  sendResponse(res, {
-    message: 'Partner',
-    data: {
-      isPartner: true,
-      since: user.partner.since,
-      code: coupon?.code ?? null,
-      link: coupon ? inviteLink(coupon.code) : null,
-      discountType: coupon?.discountType,
-      discountValue: coupon?.discountValue,
-      ...overview,
-      challengesWonThisMonth: awards,
-      challenges,
-      orders,
-      history: history.map((row) => ({
-        _id: row._id,
-        kind: row.kind,
-        amount: row.amount,
-        status: row.status,
-        rate: row.rate,
-        availableAt: row.availableAt,
-        note: row.note,
-        challenge: row.award?.challenge ? { nameAr: row.award.challenge.nameAr, nameEn: row.award.challenge.nameEn } : null,
-        createdAt: row.createdAt,
-      })),
-      withdrawals,
-      payoutMethods: (user.partner.payoutMethods ?? []).map(methodView),
-      series,
-    },
-  });
-});
 
 /** @route POST /api/v1/partners/me/payout-methods */
 export const addPayoutMethod = asyncHandler(async (req, res) => {
@@ -248,33 +89,6 @@ export const removePayoutMethod = asyncHandler(async (req, res) => {
   if (user.partner.payoutMethods.length === before) throw new ApiError('Payout method not found', 404);
   await user.save();
   sendResponse(res, { message: 'Payout method removed', data: null });
-});
-
-/** @route POST /api/v1/partners/me/withdrawals { amount, methodId } */
-export const requestWithdrawal = asyncHandler(async (req, res) => {
-  const user = await requirePartner(req);
-  const settings = await getPartnerSettings();
-  const amount = roundMoney(req.body.amount);
-  const method = user.partner.payoutMethods.find((m) => String(m._id) === String(req.body.methodId));
-  if (!method) throw new ApiError('Choose one of your payout methods', 400);
-  if (Date.now() - +new Date(method.addedAt) < NEW_METHOD_WAIT_MS) {
-    throw new ApiError('A new payout method can be used 24 hours after it was added', 400);
-  }
-  if (amount < settings.partnerMinWithdrawal) {
-    throw new ApiError(`The minimum withdrawal is ${settings.partnerMinWithdrawal} EGP`, 400);
-  }
-  const open = await WithdrawalRequest.exists({ partner: user._id, status: { $in: OPEN_WITHDRAWAL } });
-  if (open) throw new ApiError('You already have a withdrawal request in progress', 409);
-  const balance = await partnerBalance(user._id);
-  if (amount > balance.available) throw new ApiError('The amount is more than your available balance', 400);
-
-  const request = await WithdrawalRequest.create({
-    partner: user._id,
-    amount,
-    method: { type: method.type, account: method.account, holderName: method.holderName, bankName: method.bankName, provider: method.provider },
-  });
-  void notifyWithdrawalRequested({ user, request });
-  sendResponse(res, { statusCode: 201, message: 'Withdrawal requested', data: request });
 });
 
 /** @route DELETE /api/v1/partners/me/withdrawals/:id — cancel while still pending. */
@@ -310,121 +124,33 @@ export const updateSettings = asyncHandler(async (req, res) => {
 
 // ── Admin: partners ──
 
-/** @route GET /api/v1/partners — every partner with totals. */
-export const listPartners = asyncHandler(async (req, res) => {
-  const settings = await getPartnerSettings();
-  const partners = await User.find({ 'partner.isPartner': true })
-    .select('name email phone referralCode partner.since partner.commissionRate partner.discountValue')
-    .sort({ 'partner.since': -1 })
-    .lean();
-  const ids = partners.map((p) => p._id);
-  const monthStart = periodWindow({ period: 'month' }).start;
-  const isMonthOrder = { $and: [{ $eq: ['$kind', 'order'] }, { $gte: ['$createdAt', monthStart] }] };
-  const [stats, open] = await Promise.all([
-    CommissionTransaction.aggregate([
-      { $match: { partner: { $in: ids }, status: { $ne: 'reversed' } } },
-      {
-        $group: {
-          _id: '$partner',
-          orders: { $sum: { $cond: [{ $eq: ['$kind', 'order'] }, 1, 0] } },
-          sales: { $sum: { $cond: [{ $eq: ['$kind', 'order'] }, '$base', 0] } },
-          earned: { $sum: { $cond: [{ $gt: ['$amount', 0] }, '$amount', 0] } },
-          monthOrders: { $sum: { $cond: [isMonthOrder, 1, 0] } },
-          monthSales: { $sum: { $cond: [isMonthOrder, '$base', 0] } },
-        },
-      },
-    ]),
-    WithdrawalRequest.aggregate([
-      { $match: { partner: { $in: ids }, status: { $in: OPEN_WITHDRAWAL } } },
-      { $group: { _id: '$partner', amount: { $sum: '$amount' } } },
-    ]),
-  ]);
-  const [balances, boosts] = await Promise.all([
-    Promise.all(ids.map((id) => partnerBalance(id))),
-    Promise.all(ids.map((id) => activeBoost(id))),
-  ]);
-  const money = canSeePartnerMoney(req);
-  sendResponse(res, {
-    message: 'Partners',
-    data: partners.map((p, i) => {
-      const s = stats.find((row) => String(row._id) === String(p._id));
-      return {
-        _id: p._id,
-        name: p.name,
-        email: p.email,
-        phone: p.phone,
-        code: p.referralCode,
-        since: p.partner?.since,
-        portalInvitedAt: p.partner?.portalInvitedAt ?? null,
-        portalActivatedAt: p.partner?.portalActivatedAt ?? null,
-        rate: baseRateFor(p, settings),
-        customRate: p.partner?.commissionRate != null,
-        boost: boosts[i].boost,
-        orders: s?.orders ?? 0,
-        sales: roundMoney(s?.sales ?? 0),
-        monthOrders: s?.monthOrders ?? 0,
-        monthSales: roundMoney(s?.monthSales ?? 0),
-        // Money only for admins who can read partner payouts.
-        ...(money
-          ? {
-              earned: roundMoney(s?.earned ?? 0),
-              pending: balances[i].pending,
-              holding: balances[i].holding,
-              available: balances[i].available,
-              openWithdrawal: roundMoney(open.find((row) => String(row._id) === String(p._id))?.amount ?? 0),
-            }
-          : {}),
-      };
-    }),
-  });
-});
-
-/** @route GET /api/v1/partners/users/:id — the partner block on the customer page. */
-export const getPartnerDetail = asyncHandler(async (req, res) => {
-  const user = await User.findById(req.params.id).select('name email partner referralCode referralCoupon');
+/** @route GET /api/v1/partners/users/:id — the short partner block on the customer drawer. */
+export const getPartnerSummary = asyncHandler(async (req, res) => {
+  const user = await User.findById(req.params.id).select('partner referralCode').lean();
   if (!user) throw new ApiError('User not found', 404);
-  const settings = await getPartnerSettings();
-  const money = canSeePartnerMoney(req);
-  const base = {
-    isPartner: isPartner(user),
-    since: user.partner?.since ?? null,
-    commissionRate: user.partner?.commissionRate ?? null,
-    discountValue: user.partner?.discountValue ?? null,
-    notes: user.partner?.notes ?? '',
-    defaults: publicSettings(settings),
-    ...(money ? { payoutMethods: (user.partner?.payoutMethods ?? []).map(methodView) } : {}),
-  };
-  if (!isPartner(user)) {
-    const hadHistory = money ? await CommissionTransaction.exists({ partner: user._id }) : false;
-    return sendResponse(res, { message: 'Partner', data: { ...base, hadHistory: Boolean(hadHistory) } });
-  }
-  await evaluatePartner(user._id);
-  const [overview, challenges, orders, history, withdrawals] = await Promise.all([
-    partnerOverview(user),
-    challengeBoard(user, { includeHidden: true }),
-    codeOrders(user._id, { limit: 50, mask: false }),
-    ledger(user._id, 60),
-    WithdrawalRequest.find({ partner: user._id }).sort({ createdAt: -1 }).limit(20).lean(),
+  const active = isPartner(user);
+  const suspended = !active && user.partner?.status === 'suspended';
+  if (!active && !suspended) return sendResponse(res, { message: 'Partner', data: { isPartner: false, suspended: false } });
+  const [settings, [totals], balance] = await Promise.all([
+    getPartnerSettings(),
+    CommissionTransaction.aggregate([
+      { $match: { partner: user._id, kind: 'order', status: { $ne: 'reversed' } } },
+      { $group: { _id: null, orders: { $sum: 1 }, sales: { $sum: '$base' } } },
+    ]),
+    canSeePartnerMoney(req) ? partnerBalance(user._id) : null,
   ]);
-  if (!money) {
-    // No payouts permission: sales stay, every amount of money goes.
-    const { balance, monthCommission, challengeEarnings, minWithdrawal, ...sales } = overview;
-    return sendResponse(res, {
-      message: 'Partner',
-      data: {
-        ...base,
-        ...sales,
-        code: user.referralCode,
-        challenges,
-        orders: orders.map(({ rate, boost, amount, availableAt, ...row }) => row),
-        history: [],
-        withdrawals: [],
-      },
-    });
-  }
   sendResponse(res, {
     message: 'Partner',
-    data: { ...base, ...overview, code: user.referralCode, challenges, orders, history, withdrawals },
+    data: {
+      isPartner: active,
+      suspended,
+      since: user.partner.since ?? null,
+      code: user.referralCode ?? '',
+      rate: baseRateFor(user, settings),
+      orders: totals?.orders ?? 0,
+      sales: roundMoney(totals?.sales ?? 0),
+      ...(balance ? { available: balance.available } : {}),
+    },
   });
 });
 
@@ -457,18 +183,17 @@ export async function savePartnerTerms(user, next, { source = 'admin' } = {}) {
   await applyPartnerDiscount(fresh, await getPartnerSettings());
 }
 
-/** @route PUT /api/v1/partners/users/:id { isPartner, commissionRate, discountValue, notes } */
+/** @route PUT /api/v1/partners/users/:id { commissionRate, discountValue, notes, tier } */
 export const updatePartner = asyncHandler(async (req, res) => {
   const user = await User.findById(req.params.id).select('name email role partner referralCode referralCoupon');
   if (!user) throw new ApiError('User not found', 404);
   if (user.role !== 'user') throw new ApiError('Only customer accounts can be partners', 400);
-  const wasPartner = isPartner(user);
   const wantsTier = req.body.tier !== undefined && req.body.tier !== null && req.body.tier !== '';
   if (wantsTier) {
     const keys = ((await getPartnerSettings()).partnerTiers ?? []).map((t) => t.key);
     if (!keys.includes(String(req.body.tier))) throw new ApiError('Unknown level', 400);
   }
-  await savePartnerTerms(user, pick(req.body, ['isPartner', 'commissionRate', 'discountValue', 'notes']));
+  await savePartnerTerms(user, pick(req.body, ['commissionRate', 'discountValue', 'notes']));
   if (wantsTier) {
     if (!isPartner(user)) throw new ApiError('Levels apply to active partners only', 400);
     const { setTierByHand } = await import('../utils/partnerLevels.js');
@@ -486,25 +211,15 @@ export const updatePartner = asyncHandler(async (req, res) => {
     }
   }
 
-  const nowPartner = isPartner(user);
   recordAdminActivity(req, {
     tab: 'partners',
     action: 'update',
     resourceType: 'user',
     resourceId: user._id,
     resourceLabel: user.name || user.email,
-    summary:
-      nowPartner && !wasPartner
-        ? 'Made a certified partner'
-        : !nowPartner && wasPartner
-          ? 'Removed certified partner'
-          : 'Updated certified partner terms',
+    summary: 'Updated certified partner terms',
   });
-  if (nowPartner && !wasPartner) {
-    const { notifyPartnerWelcome } = await import('../utils/partnerEmails.js');
-    void notifyPartnerWelcome({ user });
-  }
-  sendResponse(res, { message: 'Partner saved', data: { isPartner: nowPartner } });
+  sendResponse(res, { message: 'Partner saved', data: { isPartner: isPartner(user) } });
 });
 
 /** @route POST /api/v1/partners/users/:id/adjust { amount, note } — manual bonus or deduction. */
@@ -552,92 +267,6 @@ export const setChallengeVisibility = asyncHandler(async (req, res) => {
     summary: `${hidden ? 'Hid' : 'Showed'} a partner challenge`,
   });
   sendResponse(res, { message: 'Saved', data: { hidden } });
-});
-
-// ── Admin: challenges ──
-
-const CHALLENGE_FIELDS = ['nameAr', 'nameEn', 'period', 'metric', 'levels', 'audience', 'partners', 'startsAt', 'endsAt', 'isActive', 'sortOrder'];
-
-export const listChallenges = asyncHandler(async (req, res) => {
-  const money = canSeePartnerMoney(req);
-  const [list, won] = await Promise.all([
-    PartnerChallenge.find().populate('partners', 'name referralCode').sort({ isActive: -1, sortOrder: 1, createdAt: -1 }).lean(),
-    ChallengeAward.aggregate([
-      { $match: { status: { $in: ['pending', 'confirmed'] } } },
-      {
-        $group: {
-          _id: '$challenge',
-          awards: { $sum: 1 },
-          paid: { $sum: { $cond: [{ $and: [{ $eq: ['$status', 'confirmed'] }, { $eq: ['$rewardType', 'cash'] }] }, '$value', 0] } },
-        },
-      },
-    ]),
-  ]);
-  const hiddenCounts = await User.aggregate([
-    { $match: { 'partner.isPartner': true, 'partner.hiddenChallenges.0': { $exists: true } } },
-    { $unwind: '$partner.hiddenChallenges' },
-    { $group: { _id: '$partner.hiddenChallenges', count: { $sum: 1 } } },
-  ]);
-  sendResponse(res, {
-    message: 'Challenges',
-    data: list.map((c) => ({
-      ...c,
-      awards: won.find((w) => String(w._id) === String(c._id))?.awards ?? 0,
-      ...(money ? { paid: won.find((w) => String(w._id) === String(c._id))?.paid ?? 0 } : {}),
-      hiddenFor: hiddenCounts.find((h) => String(h._id) === String(c._id))?.count ?? 0,
-    })),
-  });
-});
-
-export const createChallenge = asyncHandler(async (req, res) => {
-  const challenge = await PartnerChallenge.create({ ...pick(req.body, CHALLENGE_FIELDS), createdBy: req.user._id });
-  recordAdminActivity(req, {
-    tab: 'partners',
-    action: 'create',
-    resourceType: 'partnerChallenge',
-    resourceId: challenge._id,
-    resourceLabel: challenge.nameEn,
-    summary: `Created partner challenge "${challenge.nameEn}"`,
-  });
-  sendResponse(res, { statusCode: 201, message: 'Challenge created', data: challenge });
-});
-
-export const updateChallenge = asyncHandler(async (req, res) => {
-  const challenge = await PartnerChallenge.findById(req.params.id);
-  if (!challenge) throw new ApiError('Challenge not found', 404);
-  challenge.set(pick(req.body, CHALLENGE_FIELDS));
-  await challenge.save();
-  recordAdminActivity(req, {
-    tab: 'partners',
-    action: 'update',
-    resourceType: 'partnerChallenge',
-    resourceId: challenge._id,
-    resourceLabel: challenge.nameEn,
-    summary: `Updated partner challenge "${challenge.nameEn}"`,
-  });
-  sendResponse(res, { message: 'Challenge updated', data: challenge });
-});
-
-/** Challenges that already paid someone are switched off, not deleted (history stays readable). */
-export const deleteChallenge = asyncHandler(async (req, res) => {
-  const challenge = await PartnerChallenge.findById(req.params.id);
-  if (!challenge) throw new ApiError('Challenge not found', 404);
-  const used = await ChallengeAward.exists({ challenge: challenge._id });
-  if (used) {
-    challenge.isActive = false;
-    await challenge.save();
-  } else {
-    await challenge.deleteOne();
-  }
-  recordAdminActivity(req, {
-    tab: 'partners',
-    action: 'delete',
-    resourceType: 'partnerChallenge',
-    resourceId: challenge._id,
-    resourceLabel: challenge.nameEn,
-    summary: used ? `Stopped partner challenge "${challenge.nameEn}"` : `Deleted partner challenge "${challenge.nameEn}"`,
-  });
-  sendResponse(res, { message: used ? 'Challenge stopped' : 'Challenge deleted', data: { archived: Boolean(used) } });
 });
 
 // ── Admin: withdrawals ──

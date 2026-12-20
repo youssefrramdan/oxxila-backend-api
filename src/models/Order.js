@@ -135,6 +135,8 @@ orderSchema.index({ paymentStatus: 1 });
 orderSchema.index({ orderStatus: 1 });
 orderSchema.index({ user: 1, orderStatus: 1, deliveredAt: -1 });
 orderSchema.index({ 'pr.partner': 1 });
+// Partner challenges count the orders placed with one partner's code inside a period.
+orderSchema.index({ couponOwner: 1, createdAt: -1 });
 
 const Order = mongoose.model('Order', orderSchema);
 export default Order;

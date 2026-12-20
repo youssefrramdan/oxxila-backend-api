@@ -364,6 +364,7 @@ export const getPartnerPage = asyncHandler(async (req, res) => {
       template: user.partner.view || 'full',
       own: ownTabChoices(user),
       tabs: effectiveTabs(user, settings),
+      hiddenChallenges: user.partner.hiddenChallenges ?? [],
     },
     money: null,
   };
