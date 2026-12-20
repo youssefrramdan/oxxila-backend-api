@@ -722,7 +722,7 @@ const buildReport = async (query) => {
 
   const [storeAgg, rows, withdrawals, awards] = await Promise.all([
     Order.aggregate([
-      { $match: { ...range, orderStatus: { $nin: ['cancelled', 'returned'] }, paymentStatus: { $ne: 'refunded' } } },
+      { $match: { ...range, orderStatus: { $nin: ['cancelled', 'returned'] }, paymentStatus: { $ne: 'refunded' }, pr: null } },
       { $group: { _id: null, orders: { $sum: 1 }, sales: { $sum: { $subtract: ['$subtotal', '$discountAmount'] } } } },
     ]),
     CommissionTransaction.find({ partner: { $in: ids }, ...range })

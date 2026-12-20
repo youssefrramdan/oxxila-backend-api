@@ -20,7 +20,8 @@ const withoutLoyaltyFields = (body) =>
   Object.fromEntries(Object.entries(body ?? {}).filter(([key]) => !LOYALTY_FIELDS.includes(key)));
 
 const COUNTED_ORDER_STATUSES = { $nin: ['cancelled'] };
-const PAID_ORDER_MATCH = { paymentStatus: 'paid', orderStatus: COUNTED_ORDER_STATUSES };
+// pr: null leaves out PR orders (free products for partners).
+const PAID_ORDER_MATCH = { paymentStatus: 'paid', orderStatus: COUNTED_ORDER_STATUSES, pr: null };
 const CUSTOMER_ROLE_MATCH = { role: 'user' };
 const roundMoney = (value) => Math.round(value * 100) / 100;
 const roundPercent = (value) => Math.round(value * 10) / 10;
@@ -61,6 +62,7 @@ const buildCustomerOrderStats = async (userIds) => {
       $match: {
         user: { $in: objectIds },
         orderStatus: COUNTED_ORDER_STATUSES,
+        pr: null,
       },
     },
     {
@@ -466,7 +468,7 @@ export const exportCustomers = asyncHandler(async (req, res) => {
 
   // Per customer: counted orders, their value, paid amount, last order (with its address) and order phones.
   const stats = await Order.aggregate([
-    { $match: { user: { $in: ids } } },
+    { $match: { user: { $in: ids }, pr: null } },
     { $sort: { createdAt: 1 } },
     {
       $group: {

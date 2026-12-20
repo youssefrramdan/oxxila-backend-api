@@ -14,6 +14,7 @@ import Carrier from '../models/Carrier.js';
 import User from '../models/User.js';
 import ReturnRequest from '../models/ReturnRequest.js';
 import { returnOrderStock } from '../utils/orderStock.js';
+import { attachPrLabels } from '../utils/prOrders.js';
 import StoreCreditTransaction from '../models/StoreCreditTransaction.js';
 import PaymentGateway from '../models/PaymentGateway.js';
 import ApiError from '../utils/apiError.js';
@@ -53,7 +54,7 @@ const USER_CANCELLABLE_STATUSES = new Set(['pending', 'confirmed', 'processing']
 const ADMIN_BLOCKED_CANCEL_STATUSES = new Set(['delivered', 'cancelled']);
 // Default projection for paginated order lists (avoids shipping heavy item payloads)
 const ORDER_LIST_SELECT =
-  'user customerName shippingAddress shipping subtotal shippingPrice discountAmount totalPrice couponCode paymentMethod paymentProvider paymentStatus orderStatus deliveredAt cancelledAt cancellationReason cancelledBy createdAt updatedAt';
+  'user customerName shippingAddress shipping subtotal shippingPrice discountAmount totalPrice couponCode paymentMethod paymentProvider paymentStatus orderStatus deliveredAt cancelledAt cancellationReason cancelledBy createdAt updatedAt pr';
 
 /** Convert major currency units to minor (cents) for payment gateways. */
 export const toMinorUnits = (amount) => Math.round(amount * 100);
@@ -923,7 +924,8 @@ const notifyAdminNewOrder = async (order) => {
 export const fulfillCheckout = async (snapshot, payment, options = {}) => {
   // stockAlreadyTaken: a card payment whose stock was held when it started.
   // strictCoupon: refuse when the coupon's last use was just taken (false once the card is charged).
-  const { clearCart = true, stockAlreadyTaken = false, strictCoupon = true } = options;
+  // pr: a free product for a partner ({ kind, ref, partner }): no points, no emails, no phones saved.
+  const { clearCart = true, stockAlreadyTaken = false, strictCoupon = true, pr = null } = options;
   const userId = snapshot.user ?? snapshot.userId ?? null;
   const customerName = snapshot.customerName ? String(snapshot.customerName).trim() : null;
   const items = snapshot.orderItems ?? snapshot.items;
@@ -989,8 +991,9 @@ export const fulfillCheckout = async (snapshot, payment, options = {}) => {
           paymentProvider: payment.provider ?? null,
           paymentReference: payment.reference ?? null,
           orderStatus: payment.orderStatus ?? 'pending',
+          ...(pr ? { pr } : {}),
           ...(snapshot.createdBy ? { createdBy: snapshot.createdBy } : {}),
-          ...(payment.status === 'paid' && payment.method === 'cod'
+          ...(payment.status === 'paid' && payment.method === 'cod' && !pr
             ? { codCollectedAt: new Date() }
             : {}),
         },
@@ -1019,6 +1022,8 @@ export const fulfillCheckout = async (snapshot, payment, options = {}) => {
     }
     throw err;
   }
+
+  if (pr) return order;
 
   // Keep every delivery phone on the customer's account (the admin customer page lists them).
   void recordUserPhones(userId, order.shippingAddress?.phone);
@@ -1230,17 +1235,14 @@ const respondWithOrder = async (res, order, { message, statusCode = 200 }) => {
   const orderDoc = await withOrderAuditPopulate(
     Order.findById(order._id).populate('user', 'name email phone avatar'),
   );
-  sendResponse(res, {
-    statusCode,
-    message,
-    data: enrichOrderDocument(orderDoc ?? order, shipment, null, carrierDeliveryDays),
-  });
+  const [data] = await attachPrLabels([enrichOrderDocument(orderDoc ?? order, shipment, null, carrierDeliveryDays)]);
+  sendResponse(res, { statusCode, message, data });
 };
 
 /** Shared list path for my-orders and admin getOrders. */
 const listOrders = async (req, filter, { populateUser = false } = {}) => {
   const { orders, pagination } = await queryPaginatedOrders(filter, req, { populateUser });
-  return { data: await enrichOrdersDocuments(orders), pagination };
+  return { data: await attachPrLabels(await enrichOrdersDocuments(orders)), pagination };
 };
 
 // ── Route handlers ──
@@ -1562,7 +1564,10 @@ export const getMyOrder = asyncHandler(async (req, res, next) => {
  * @access  Admin
  */
 export const getOrders = asyncHandler(async (req, res) => {
-  const { data, pagination } = await listOrders(req, {}, { populateUser: true });
+  // ?pr=only shows PR orders (free products for partners), ?pr=exclude hides them.
+  const { pr, ...query } = req.query;
+  const filter = pr === 'only' ? { pr: { $ne: null } } : pr === 'exclude' ? { pr: null } : {};
+  const { data, pagination } = await listOrders({ query }, filter, { populateUser: true });
   sendResponse(res, { message: 'Orders retrieved successfully', data, pagination });
 });
 
@@ -1654,7 +1659,8 @@ export const cancelOrder = asyncHandler(async (req, res, next) => {
       },
       { new: true, runValidators: true, ...writeOpts }
     );
-    if (doc) await restoreStockForOrderItems(order.items, session);
+    // A PR order's units belong to PR stock: nothing goes back to the store.
+    if (doc && !order.pr) await restoreStockForOrderItems(order.items, session);
     return doc;
   });
 

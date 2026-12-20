@@ -12,7 +12,7 @@ const DEFAULT_LIST_LIMIT = 10;
 const DEFAULT_QUEUE_LIMIT = 5;
 const FEEDBACK_SNIPPET_LEN = 120;
 const VISIBLE_MATCH = { isVisible: true };
-const PAID_ORDER_MATCH = { paymentStatus: 'paid', orderStatus: { $nin: ['cancelled'] } };
+const PAID_ORDER_MATCH = { paymentStatus: 'paid', orderStatus: { $nin: ['cancelled'] }, pr: null };
 
 const parsePositiveInt = (value, fallback) => {
   const parsed = Number.parseInt(value, 10);

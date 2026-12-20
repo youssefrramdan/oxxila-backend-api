@@ -10,7 +10,8 @@ import sendResponse from '../utils/apiResponse.js';
 import { recordAdminActivity } from '../utils/adminActivity.js';
 
 const DEFAULT_PERIOD_DAYS = 30;
-const PAID_MATCH = { paymentStatus: 'paid', orderStatus: { $nin: ['cancelled'] } };
+// pr: null leaves out PR orders (free products for partners).
+const PAID_MATCH = { paymentStatus: 'paid', orderStatus: { $nin: ['cancelled'] }, pr: null };
 const OPEN_SESSION_STATUSES = ['pending', 'processing', 'failed', 'expired'];
 
 const parsePositiveInt = (value, fallback) => {

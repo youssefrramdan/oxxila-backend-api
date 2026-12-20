@@ -145,6 +145,8 @@ export const buildHome = async (user) => {
   const previous = lastSales.get(String(user._id)) ?? 0;
   const challenges = tabsBoard.challenges ? (await challengeBoard(user)).slice(0, 3) : [];
   const levelUp = levelUpNotice(user, settings);
+  const { homeExtras } = await import('../utils/partnerCampaigns.js');
+  const extras = await homeExtras(user, user.partner?.locale === 'en' ? 'en' : 'ar');
   return {
     state: suspended ? 'suspended' : 'active',
     flags: {
@@ -186,7 +188,8 @@ export const buildHome = async (user) => {
     level,
     levelUp,
     challenges,
-    todo: [],
+    todo: extras.todo,
+    banner: extras.banner,
     recentOrders: orders,
     tabs: tabsBoard,
     view: user.partner?.view || 'full',
@@ -236,7 +239,8 @@ const ledgerRow = (row) => ({
   availableAt: row.availableAt,
   base: row.base,
   rate: row.rate,
-  boost: row.boost,
+  // A boost campaign pays a higher rate on some lines: show the blended rate as rate + extra.
+  boost: row.lines?.length && row.base > 0 ? Math.max(0, Math.round((row.amount / row.base * 100 - (row.rate ?? 0)) * 10) / 10) : row.boost,
   customer: row.buyer ? maskName(row.buyer.name) : null,
   challenge: row.award?.challenge ? { nameAr: row.award.challenge.nameAr, nameEn: row.award.challenge.nameEn } : null,
   reference: null,

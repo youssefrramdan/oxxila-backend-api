@@ -130,7 +130,7 @@ export const buildCustomerStages = (rawQuery = {}, now = new Date()) => {
         from: Order.collection.name,
         let: { uid: '$_id' },
         pipeline: [
-          { $match: { $expr: { $eq: ['$user', '$$uid'] } } },
+          { $match: { pr: null, $expr: { $eq: ['$user', '$$uid'] } } },
           {
             $group: {
               _id: null,

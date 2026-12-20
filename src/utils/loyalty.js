@@ -260,6 +260,7 @@ export const recordOrderPoints = async (order) => {
         points = settings.selfUsePoints;
       } else {
         const earlierOrders = await Order.countDocuments({
+          pr: null,
           user: order.user,
           _id: { $ne: order._id },
           orderStatus: { $ne: 'cancelled' },
@@ -372,6 +373,9 @@ export const reconcileOrderPoints = async (orderOrId) => {
             .lean();
     if (!order) return;
     void import('./partners.js').then((m) => m.reconcileOrderCommission(order._id));
+    // PR orders: tell the partner when it ships. Sales campaigns: recount the code's orders.
+    void import('./prOrders.js').then((m) => m.afterPrOrderChange(order._id));
+    void import('./partnerCampaigns.js').then((m) => m.onOrderChanged(order._id));
 
     const reversed = REVERSE_STATUSES.has(order.orderStatus) || order.paymentStatus === 'refunded';
     const confirmed = !reversed && CONFIRM_STATUSES.has(order.orderStatus);

@@ -12,7 +12,8 @@ const DEFAULT_LIST_LIMIT = 5;
 const DEFAULT_LOW_STOCK_THRESHOLD = 10;
 const CRITICAL_STOCK_THRESHOLD = 5;
 const COUNTED_ORDER_STATUSES = { $nin: ['cancelled'] };
-const PAID_ORDER_MATCH = { paymentStatus: 'paid', orderStatus: COUNTED_ORDER_STATUSES };
+// pr: null leaves out PR orders (free products for partners): they are not sales.
+const PAID_ORDER_MATCH = { paymentStatus: 'paid', orderStatus: COUNTED_ORDER_STATUSES, pr: null };
 
 const roundMoney = (value) => Math.round(value * 100) / 100;
 const roundPercent = (value) => Math.round(value * 10) / 10;
@@ -83,6 +84,7 @@ const aggregateRevenue = async (start, end) => {
 const countNewOrders = (start, end) =>
   Order.countDocuments({
     orderStatus: COUNTED_ORDER_STATUSES,
+    pr: null,
     createdAt: { $gte: start, $lte: end },
   });
 
@@ -90,6 +92,7 @@ const countCheckoutAttempts = async (start, end) => {
   const [orders, sessions, carts] = await Promise.all([
     Order.countDocuments({
       orderStatus: COUNTED_ORDER_STATUSES,
+      pr: null,
       createdAt: { $gte: start, $lte: end },
     }),
     PaymentSession.countDocuments({
@@ -229,6 +232,7 @@ const buildRevenueChart = async (days, interval) => {
   const matchStage = {
     $match: {
       orderStatus: COUNTED_ORDER_STATUSES,
+      pr: null,
       createdAt: { $gte: currentStart, $lte: end },
     },
   };
@@ -346,7 +350,7 @@ const buildStockTracking = async (threshold) => {
 };
 
 const buildRecentOrders = async (limit) => {
-  const orders = await Order.find()
+  const orders = await Order.find({ pr: null })
     .sort({ createdAt: -1 })
     .limit(limit)
     .populate('user', 'name')

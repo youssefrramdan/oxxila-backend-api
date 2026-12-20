@@ -341,6 +341,29 @@ export const myWon = asyncHandler(async (req, res) => {
   sendResponse(res, { message: 'Won challenges', data: { rows, totals }, pagination });
 });
 
+/** "Sara A." — other partners are shown by first name and initial only, never their code. */
+const shortName = (name) => {
+  const [first = '', last = ''] = String(name || '').trim().split(/\s+/);
+  return last ? `${first} ${last[0]}.` : first;
+};
+
+/** The partner's place in the current round: top 10 of those who started, plus their own row. */
+const partnerRanking = async (user, challenge) => {
+  const now = new Date();
+  const win = periodWindow(challenge, now);
+  if (!win || win.start > now) return null;
+  const { rows } = await rankRound(challenge, win, {});
+  const joined = rows.filter((r) => r.rank);
+  const view = (r) => ({ rank: r.rank, name: shortName(r.name), value: r.value, me: String(r.partner) === String(user._id) });
+  const meRow = joined.find((r) => String(r.partner) === String(user._id));
+  return {
+    total: joined.length,
+    me: meRow ? { rank: meRow.rank, value: meRow.value } : null,
+    top: joined.slice(0, 10).map(view),
+    mine: meRow && meRow.rank > 10 ? view(meRow) : null,
+  };
+};
+
 /** @route GET /api/v1/partners/me/challenges/:id */
 export const myChallenge = asyncHandler(async (req, res) => {
   const { user, partnerSettings: settings } = req;
@@ -355,10 +378,12 @@ export const myChallenge = asyncHandler(async (req, res) => {
   if (!challenge) throw new ApiError('Challenge not found', 404);
   const item = await partnerItem(user, challenge, settings, new Date());
   const code = (await User.findById(user._id).select('referralCode').lean())?.referralCode ?? null;
+  const ranking = mine && !item.ended ? await partnerRanking(user, challenge) : null;
   sendResponse(res, {
     message: 'Challenge',
     data: {
       ...item,
+      ranking,
       open: Boolean(mine) && !item.ended,
       rules: (challenge.rules ?? []).map((r) => ({ ar: r.ar, en: r.en })),
       code,

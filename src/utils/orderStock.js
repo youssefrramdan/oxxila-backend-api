@@ -25,6 +25,8 @@ export const returnOrderStock = async (orderId, previousStatus) => {
       { returnDocument: 'after' }
     );
     if (!order) return false;
+    // PR orders never took store stock: their units go back to PR stock by computation.
+    if (order.pr) return false;
 
     const restocked = await ReturnRequest.find({ order: order._id, restocked: true }, { items: 1 }).lean();
     const alreadyBack = {};

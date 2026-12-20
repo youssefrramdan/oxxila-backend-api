@@ -10,7 +10,8 @@ import { formatReportPeriodIso, resolveReportDateRange } from '../utils/reportDa
 import { resolveProductPrice } from '../utils/productOffer.js';
 
 const COUNTED_ORDER_STATUSES = { $nin: ['cancelled'] };
-const SALES_ORDER_MATCH = { paymentStatus: 'paid', orderStatus: COUNTED_ORDER_STATUSES };
+// pr: null leaves out PR orders (free products for partners).
+const SALES_ORDER_MATCH = { paymentStatus: 'paid', orderStatus: COUNTED_ORDER_STATUSES, pr: null };
 
 const DEFAULT_PAGE = 1;
 const DEFAULT_LIMIT = 20;

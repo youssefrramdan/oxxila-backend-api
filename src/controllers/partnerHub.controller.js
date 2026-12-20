@@ -176,6 +176,8 @@ export const getShell = asyncHandler(async (req, res) => {
   ]);
   const tier = settings.partnersHub?.tiersEnabled ? settings.partnerTiers.find((t) => t.key === (user.partner?.tier || 'basic')) : null;
   const application = await PartnerApplication.findOne({ user: user._id, status: 'approved' }).sort({ createdAt: -1 }).select('instagram facebook').lean();
+  const { shellCounts } = await import('../utils/partnerCampaigns.js');
+  const counts = await shellCounts(user, settings);
   sendResponse(res, {
     message: 'Partner',
     data: {
@@ -194,6 +196,7 @@ export const getShell = asyncHandler(async (req, res) => {
       minWithdrawal: settings.partnerMinWithdrawal,
       social: { instagram: application?.instagram || '', facebook: application?.facebook || '' },
       unread,
+      counts,
     },
   });
 });
@@ -244,7 +247,7 @@ const suggestCode = async (name, settings) => {
 /** Store history of some accounts: how many orders and when the last one was. */
 const orderFacts = async (ids) => {
   const rows = await Order.aggregate([
-    { $match: { user: { $in: ids }, orderStatus: { $ne: 'cancelled' } } },
+    { $match: { user: { $in: ids }, orderStatus: { $ne: 'cancelled' }, pr: null } },
     { $group: { _id: '$user', orders: { $sum: 1 }, lastOrderAt: { $max: '$createdAt' } } },
   ]);
   return new Map(rows.map((r) => [String(r._id), { orders: r.orders, lastOrderAt: r.lastOrderAt }]));

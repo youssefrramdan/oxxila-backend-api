@@ -154,20 +154,35 @@ export const recordOrderCommission = async (order) => {
     const { boost } = await activeBoost(ownerId, order.createdAt ?? new Date());
     const rate = baseRateFor(owner, settings) + boost;
     const base = commissionBase(order);
+    // A running boost campaign pays more on some products: the commission is then split by line.
+    let split = null;
+    try {
+      const { boostFor } = await import('./partnerCampaigns.js');
+      split = await boostFor(order, ownerId, owner, settings, rate);
+    } catch (error) {
+      logger.error(`Boost campaign lookup failed for order ${order._id}: ${error.message}`);
+    }
+    let created = false;
     try {
       await CommissionTransaction.create({
         partner: ownerId,
         kind: 'order',
-        amount: roundMoney((base * rate) / 100),
+        amount: split ? split.amount : roundMoney((base * rate) / 100),
         status: 'pending',
         order: order._id,
         buyer: order.user ?? null,
         base,
         rate,
         boost,
+        ...(split ? { lines: split.lines, campaignBoost: split.campaignBoost } : {}),
       });
+      created = true;
     } catch (error) {
       if (error?.code !== 11000) throw error;
+    }
+    if (created && split) {
+      const { addBoostUsage } = await import('./partnerCampaigns.js');
+      await addBoostUsage(split.usage, 1);
     }
     await evaluatePartner(ownerId);
   } catch (error) {
@@ -188,6 +203,10 @@ export const reconcileOrderCommission = async (orderId) => {
     const reversed = ['cancelled', 'returned'].includes(order.orderStatus) || order.paymentStatus === 'refunded';
     if (reversed) {
       if (row.status !== 'reversed') {
+        if (row.lines?.length) {
+          const { addBoostUsage, boostUsageOfRow } = await import('./partnerCampaigns.js');
+          await addBoostUsage(boostUsageOfRow(row), -1);
+        }
         row.status = 'reversed';
         row.reversedAt = new Date();
         row.note = order.orderStatus === 'returned' ? 'Order returned' : 'Order cancelled';
@@ -202,7 +221,10 @@ export const reconcileOrderCommission = async (orderId) => {
         ]);
         base = Math.max(0, commissionBase(order) - (refunded?.amount || 0));
       }
-      const amount = roundMoney((base * row.rate) / 100);
+      // Boost rows keep their per-line rates: a partial return scales every line the same.
+      const original = row.base ?? commissionBase(order);
+      const ratio = original > 0 ? base / original : 0;
+      const amount = row.lines?.length ? roundMoney(row.lines.reduce((n, l) => n + (l.base * ratio * l.rate) / 100, 0)) : roundMoney((base * row.rate) / 100);
       // Available for withdrawal as soon as the order is delivered (no returns-window hold).
       if (row.status === 'pending' || row.status === 'holding') {
         row.status = 'available';
@@ -252,6 +274,7 @@ export const challengesFor = async (partner, { includeHidden = false } = {}) => 
  */
 export const measure = async (partnerId, metric, start, end, settings) => {
   const match = {
+    pr: null,
     couponOwner: oid(partnerId),
     createdAt: { $gte: start, $lt: end },
     ...LIVE_ORDER,
@@ -267,7 +290,7 @@ export const measure = async (partnerId, metric, start, end, settings) => {
     const buyers = [...new Set(orders.filter((o) => o.user).map((o) => String(o.user)))];
     if (!buyers.length) return { live: 0, delivered: 0 };
     const firsts = await Order.aggregate([
-      { $match: { user: { $in: buyers.map(oid) }, ...LIVE_ORDER } },
+      { $match: { user: { $in: buyers.map(oid) }, pr: null, ...LIVE_ORDER } },
       { $sort: { createdAt: 1 } },
       { $group: { _id: '$user', first: { $first: '$_id' } } },
     ]);
@@ -484,4 +507,6 @@ export const runPartnerMaintenance = async () => {
   await reviewLevels();
   const { finalizeEndedRounds } = await import('./partnerChallenges.js');
   await finalizeEndedRounds();
+  const { runCampaignMaintenance } = await import('./partnerCampaigns.js');
+  await runCampaignMaintenance();
 };

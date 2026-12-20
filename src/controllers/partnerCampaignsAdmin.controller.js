@@ -1,0 +1,474 @@
+// src/controllers/partnerCampaignsAdmin.controller.js
+//
+// Phase 4, the team's campaigns: list, create / edit, open / close / reopen / cancel / finish / clone,
+// the applicants and their decisions, sending the results, invitations, paying a finished content entry.
+// Money fields (cash, cost, amount, budget, used) are only for admins who can read `partnerPayouts`.
+import asyncHandler from 'express-async-handler';
+import CampaignEntry from '../models/CampaignEntry.js';
+import CommissionTransaction from '../models/CommissionTransaction.js';
+import PartnerCampaign from '../models/PartnerCampaign.js';
+import User from '../models/User.js';
+import { recordAdminActivity } from '../utils/adminActivity.js';
+import { userHasPermission } from '../utils/adminRole.js';
+import ApiError from '../utils/apiError.js';
+import sendResponse from '../utils/apiResponse.js';
+import {
+  assertBundleStock,
+  assertReadyToOpen,
+  campaignCard,
+  campaignCounts,
+  campaignParams,
+  loadProducts,
+  mayApply,
+  notifyOpened,
+  orderBriefs,
+  partnerRefs,
+  payEntry,
+  placesTaken,
+  productRef,
+  releaseOrder,
+  sendCampaignResults,
+  stockNumbers,
+  tell,
+} from '../utils/partnerCampaigns.js';
+import { canSeePartnerMoney } from '../utils/partnerPermissions.js';
+import { tierIndex, sortedTiers } from '../utils/partnerLevels.js';
+import { getPartnerSettings, isPartner, roundMoney } from '../utils/partners.js';
+
+const FIELDS = ['kind', 'titleAr', 'titleEn', 'descAr', 'descEn', 'goalAr', 'goalEn', 'dos', 'donts', 'coverImage', 'exampleUrl', 'content', 'sales', 'boost', 'places', 'reward', 'audience', 'minTier', 'partners', 'applyUntil', 'resultAt', 'shipAt', 'startsAt', 'endsAt'];
+const TEXT = ['titleAr', 'titleEn', 'descAr', 'descEn', 'goalAr', 'goalEn', 'dos', 'donts', 'coverImage', 'exampleUrl'];
+const DATES = ['applyUntil', 'resultAt', 'shipAt', 'startsAt', 'endsAt'];
+const AUDIENCE = ['audience', 'minTier', 'partners'];
+const pick = (body, keys) => Object.fromEntries(keys.filter((k) => body[k] !== undefined).map((k) => [k, body[k]]));
+const log = (req, action, c, summary) => recordAdminActivity(req, { tab: 'partners', action, resourceType: 'partnerCampaign', resourceId: c._id, resourceLabel: c.titleEn, summary });
+const canSetMoney = (req) => userHasPermission(req.user, 'partnerPayouts', 'update');
+const clamp = (text, n) => String(text || '').slice(0, n);
+
+const find = async (id) => {
+  const c = await PartnerCampaign.findById(id);
+  if (!c) throw new ApiError('Campaign not found', 404, { code: 'NOT_FOUND' });
+  return c;
+};
+
+const badState = (c, action) => new ApiError(`A ${c.status} campaign cannot ${action}`, 409, { code: 'BAD_STATE', details: { status: c.status } });
+
+// ── Shapes ──
+
+const need = (c) => ({
+  ...(c.kind === 'content' ? { content: { types: c.content?.types ?? [], count: c.content?.count ?? 1, minSeconds: c.content?.minSeconds ?? null, maxSeconds: c.content?.maxSeconds ?? null, tag: c.content?.tag, adLabel: c.content?.adLabel, deliverDays: c.content?.deliverDays } } : {}),
+  ...(c.kind === 'sales' ? { sales: { metric: c.sales?.metric, target: c.sales?.target, days: c.sales?.days } } : {}),
+  ...(c.kind === 'boost' ? { boost: { extraRate: c.boost?.extraRate } } : {}),
+});
+
+const bundleView = (c, products, left) => (c.reward?.bundle ?? []).map((b) => ({ product: productRef(products.get(String(b.product)), left), qty: b.qty }));
+
+const listItem = (c, { counts, products, left, money }) => ({
+  _id: c._id,
+  kind: c.kind,
+  titleAr: c.titleAr,
+  titleEn: c.titleEn,
+  descAr: c.descAr,
+  descEn: c.descEn,
+  status: c.status,
+  places: c.places ?? null,
+  counts: counts ?? { applied: 0, accepted: 0, declined: 0, undecided: 0, invited: 0 },
+  reward: { ...(money ? { cash: c.reward?.cash ?? 0 } : {}), bundle: bundleView(c, products, left) },
+  need: need(c),
+  applyUntil: c.applyUntil ?? null,
+  resultAt: c.resultAt ?? null,
+  startsAt: c.startsAt ?? null,
+  endsAt: c.endsAt ?? null,
+  boost: c.kind === 'boost' ? { extraRate: c.boost.extraRate, ...(money ? { budget: c.boost.budget ?? null, used: c.boost.used ?? 0 } : {}), products: (c.boost.products ?? []).map((id) => productRef(products.get(String(id)), left)) } : null,
+});
+
+const fullView = (c, ctx) => ({
+  ...listItem(c, ctx),
+  goalAr: c.goalAr,
+  goalEn: c.goalEn,
+  dos: c.dos ?? [],
+  donts: c.donts ?? [],
+  coverImage: c.coverImage ?? null,
+  exampleUrl: c.exampleUrl ?? null,
+  content: c.content ?? null,
+  sales: c.sales ?? null,
+  audience: c.audience,
+  minTier: c.minTier ?? null,
+  partners: (c.partners ?? []).map((p) => p._id ?? p),
+  shipAt: c.shipAt ?? null,
+  openedAt: c.openedAt ?? null,
+  resultSentAt: c.resultSentAt ?? null,
+  doneAt: c.doneAt ?? null,
+  createdAt: c.createdAt,
+});
+
+const context = async (campaigns, money) => {
+  const ids = campaigns.flatMap((c) => [...(c.reward?.bundle ?? []).map((b) => b.product), ...(c.boost?.products ?? [])]);
+  const products = await loadProducts(ids);
+  const left = ids.length ? await stockNumbers({ products: [...products.keys()] }) : new Map();
+  const counts = await campaignCounts(campaigns.map((c) => c._id));
+  return { products, left, counts, money };
+};
+
+const view = async (c, money, full = false) => {
+  const ctx = await context([c], money);
+  const base = { counts: ctx.counts.get(String(c._id)), products: ctx.products, left: ctx.left, money };
+  return full ? fullView(c, base) : listItem(c, base);
+};
+
+/** The exact card the partner gets (admin preview). */
+const previewOf = async (c, money) => {
+  const ctx = await context([c], money);
+  const settings = await getPartnerSettings();
+  return campaignCard(c, { lang: 'ar', products: ctx.products, taken: await placesTaken(c._id), settings, money });
+};
+
+// ── Body ──
+
+/** Validate and clean the body for the campaign's state; throws 409 NOT_EDITABLE for locked fields. */
+const applyBody = async (req, c, body) => {
+  const money = canSetMoney(req);
+  const patch = pick(body, FIELDS);
+  let allowed;
+  if (c.status === 'draft') allowed = FIELDS;
+  else if (c.status === 'open' || c.status === 'closed') allowed = [...TEXT, ...DATES, 'places', ...AUDIENCE];
+  else if (c.status === 'running') allowed = c.kind === 'boost' ? [...TEXT, 'endsAt', ...AUDIENCE] : TEXT;
+  else throw new ApiError(`A ${c.status} campaign cannot be edited`, 409, { code: 'NOT_EDITABLE' });
+  const locked = Object.keys(patch).filter((k) => !allowed.includes(k));
+  if (locked.length) throw new ApiError('These fields cannot change any more', 409, { code: 'NOT_EDITABLE', details: locked });
+
+  // Money fields need the right to set money; without it the old values stay.
+  if (!money) {
+    if (patch.reward) patch.reward = { ...patch.reward, cash: c.reward?.cash ?? 0 };
+    if (patch.boost) patch.boost = { ...patch.boost, budget: c.boost?.budget ?? null };
+  }
+  if (patch.boost) patch.boost = { ...patch.boost, used: c.boost?.used ?? 0 };
+  const kind = patch.kind ?? c.kind;
+  if (patch.kind || c.isNew) {
+    if (kind !== 'content') patch.content = null;
+    if (kind !== 'sales') patch.sales = null;
+    if (kind !== 'boost') patch.boost = null;
+    if (kind === 'boost') {
+      patch.places = null;
+      patch.reward = { cash: 0, bundle: [] };
+    }
+  }
+  if (patch.places != null && c.status !== 'draft') {
+    const accepted = await CampaignEntry.countDocuments({ campaign: c._id, $or: [{ status: { $in: ['accepted', 'done', 'invited'] } }, { status: 'applied', decision: 'accepted' }] });
+    if (patch.places < accepted) throw new ApiError('There are more chosen partners than places', 409, { code: 'PLACES_BELOW_ACCEPTED', details: { accepted } });
+  }
+  if (patch.audience === 'some' && !(patch.partners ?? c.partners).length) throw new ApiError('Choose at least one partner', 400, { code: 'NO_PARTNERS' });
+  if (patch.audience === 'minTier' && !(patch.minTier ?? c.minTier)) throw new ApiError('Choose the minimum level', 400, { code: 'NO_TIER' });
+  for (const key of ['titleAr', 'titleEn']) if (patch[key] !== undefined) patch[key] = clamp(patch[key], 80);
+  for (const f of DATES) if (patch[f] === '') patch[f] = null;
+  return patch;
+};
+
+// ── Endpoints ──
+
+/** @route GET /api/v1/partners/campaigns?status=active|done|all&kind= */
+export const listCampaigns = asyncHandler(async (req, res) => {
+  const money = canSeePartnerMoney(req);
+  const { status = 'active', kind } = req.query;
+  const filter = { ...(kind ? { kind } : {}), ...(status === 'active' ? { status: { $in: ['draft', 'open', 'closed', 'running'] } } : status === 'done' ? { status: { $in: ['done', 'cancelled'] } } : {}) };
+  const rows = await PartnerCampaign.find(filter).sort({ createdAt: -1 }).lean();
+  const ctx = await context(rows, money);
+  sendResponse(res, { message: 'Campaigns', data: { rows: rows.map((c) => listItem(c, { counts: ctx.counts.get(String(c._id)), products: ctx.products, left: ctx.left, money })) } });
+});
+
+/** @route GET /api/v1/partners/campaigns/:id */
+export const getCampaign = asyncHandler(async (req, res) => {
+  const money = canSeePartnerMoney(req);
+  const c = await find(req.params.id);
+  const data = await view(c.toObject(), money, true);
+  const places = c.places ?? 0;
+  const audience = await User.find({ _id: { $in: c.partners } }).select('name referralCode').lean();
+  data.partners = audience.map((u) => ({ _id: u._id, name: u.name, code: u.referralCode ?? null }));
+  data.preview = await previewOf(c.toObject(), money);
+  data.cost = {
+    ...(money ? { max: roundMoney(places * (c.reward?.cash ?? 0)), chosen: roundMoney(data.counts.accepted * (c.reward?.cash ?? 0)) } : {}),
+    bundleUnits: (c.reward?.bundle ?? []).reduce((n, b) => n + b.qty * places, 0),
+  };
+  sendResponse(res, { message: 'Campaign', data });
+});
+
+/** Open: draft → open (boost: running). Checks the fields and the PR stock, then tells the partners. */
+const doOpen = async (c) => {
+  assertReadyToOpen(c);
+  if (c.kind !== 'boost') await assertBundleStock(c);
+  c.status = c.kind === 'boost' ? 'running' : 'open';
+  c.openedAt = new Date();
+  await c.save();
+  void notifyOpened(c.toObject());
+};
+
+/** @route POST /api/v1/partners/campaigns[?open=1] */
+export const createCampaign = asyncHandler(async (req, res) => {
+  const c = new PartnerCampaign({ kind: req.body.kind, titleAr: clamp(req.body.titleAr, 80), titleEn: clamp(req.body.titleEn, 80), createdBy: req.user._id });
+  Object.assign(c, await applyBody(req, c, req.body));
+  if (!canSetMoney(req) && c.reward) c.reward.cash = 0;
+  await c.save();
+  if (req.query.open === '1' || req.query.open === 'true') {
+    try {
+      await doOpen(c);
+    } catch (error) {
+      await c.deleteOne();
+      throw error;
+    }
+  }
+  log(req, 'create', c, `Created campaign "${c.titleEn}"`);
+  sendResponse(res, { statusCode: 201, message: 'Campaign created', data: await view(c.toObject(), canSeePartnerMoney(req), true) });
+});
+
+/** @route PUT /api/v1/partners/campaigns/:id */
+export const updateCampaign = asyncHandler(async (req, res) => {
+  const c = await find(req.params.id);
+  const patch = await applyBody(req, c, req.body);
+  Object.assign(c, patch);
+  if (['open', 'closed'].includes(c.status) && c.kind !== 'boost' && (patch.places != null || patch.reward)) await assertBundleStock(c);
+  await c.save();
+  log(req, 'update', c, `Updated campaign "${c.titleEn}"`);
+  sendResponse(res, { message: 'Campaign saved', data: await view(c.toObject(), canSeePartnerMoney(req), true) });
+});
+
+/** @route DELETE /api/v1/partners/campaigns/:id — drafts only. */
+export const deleteCampaign = asyncHandler(async (req, res) => {
+  const c = await find(req.params.id);
+  if (c.status !== 'draft') throw badState(c, 'be deleted');
+  await CampaignEntry.deleteMany({ campaign: c._id });
+  await c.deleteOne();
+  log(req, 'delete', c, `Deleted campaign "${c.titleEn}"`);
+  sendResponse(res, { message: 'Campaign deleted' });
+});
+
+/** @route POST /api/v1/partners/campaigns/:id/open */
+export const openCampaign = asyncHandler(async (req, res) => {
+  const c = await find(req.params.id);
+  if (c.status !== 'draft') throw badState(c, 'open');
+  await doOpen(c);
+  log(req, 'activate', c, `Opened campaign "${c.titleEn}"`);
+  sendResponse(res, { message: 'Campaign opened', data: await view(c.toObject(), canSeePartnerMoney(req), true) });
+});
+
+/** @route POST /api/v1/partners/campaigns/:id/close */
+export const closeCampaign = asyncHandler(async (req, res) => {
+  const c = await find(req.params.id);
+  if (c.status !== 'open') throw badState(c, 'close');
+  c.status = 'closed';
+  await c.save();
+  log(req, 'update', c, `Closed applications of "${c.titleEn}"`);
+  sendResponse(res, { message: 'Applications closed', data: await view(c.toObject(), canSeePartnerMoney(req), true) });
+});
+
+/** @route POST /api/v1/partners/campaigns/:id/reopen */
+export const reopenCampaign = asyncHandler(async (req, res) => {
+  const c = await find(req.params.id);
+  if (c.status !== 'closed') throw badState(c, 'reopen');
+  if (c.applyUntil && +new Date(c.applyUntil) <= Date.now()) throw new ApiError('The apply date has passed: move it first', 409, { code: 'APPLY_DATE_PASSED' });
+  c.status = 'open';
+  await c.save();
+  log(req, 'update', c, `Reopened applications of "${c.titleEn}"`);
+  sendResponse(res, { message: 'Applications open again', data: await view(c.toObject(), canSeePartnerMoney(req), true) });
+});
+
+/** @route POST /api/v1/partners/campaigns/:id/cancel — draft / open / closed. Entries and invitations are cancelled. */
+export const cancelCampaign = asyncHandler(async (req, res) => {
+  const c = await find(req.params.id);
+  if (!['draft', 'open', 'closed'].includes(c.status)) throw badState(c, 'be cancelled');
+  const entries = await CampaignEntry.find({ campaign: c._id, status: { $in: ['invited', 'applied', 'accepted'] } });
+  for (const e of entries) {
+    if (e.order) await releaseOrder(e).catch(() => {});
+    e.status = 'cancelled';
+    e.needsAddress = false;
+    await e.save();
+  }
+  c.status = 'cancelled';
+  c.doneAt = new Date();
+  await c.save();
+  log(req, 'cancel', c, `Cancelled campaign "${c.titleEn}"`);
+  sendResponse(res, { message: 'Campaign cancelled', data: await view(c.toObject(), canSeePartnerMoney(req), true) });
+});
+
+/** @route POST /api/v1/partners/campaigns/:id/finish — by hand. */
+export const finishCampaign = asyncHandler(async (req, res) => {
+  const c = await find(req.params.id);
+  if (c.status !== 'running') throw badState(c, 'finish');
+  c.status = 'done';
+  c.doneAt = new Date();
+  await c.save();
+  log(req, 'update', c, `Finished campaign "${c.titleEn}"`);
+  sendResponse(res, { message: 'Campaign finished', data: await view(c.toObject(), canSeePartnerMoney(req), true) });
+});
+
+/** @route POST /api/v1/partners/campaigns/:id/clone — a new draft with the same content. */
+export const cloneCampaign = asyncHandler(async (req, res) => {
+  const c = await find(req.params.id);
+  const copy = c.toObject();
+  delete copy._id;
+  delete copy.createdAt;
+  delete copy.updatedAt;
+  const clone = await PartnerCampaign.create({
+    ...copy,
+    titleAr: clamp(`${c.titleAr} (نسخة)`, 80),
+    titleEn: clamp(`${c.titleEn} (copy)`, 80),
+    status: 'draft',
+    openedAt: null,
+    resultSentAt: null,
+    doneAt: null,
+    applyUntil: null,
+    resultAt: null,
+    shipAt: null,
+    startsAt: null,
+    endsAt: null,
+    boost: copy.boost ? { ...copy.boost, used: 0 } : null,
+    createdBy: req.user._id,
+  });
+  log(req, 'create', clone, `Cloned campaign "${c.titleEn}"`);
+  sendResponse(res, { statusCode: 201, message: 'Campaign cloned', data: await view(clone.toObject(), canSeePartnerMoney(req), true) });
+});
+
+// ── Entries ──
+
+const effectiveStatus = (e) => (e.status === 'applied' && e.decision ? e.decision : e.status);
+
+/** @route GET /api/v1/partners/campaigns/:id/entries */
+export const listEntries = asyncHandler(async (req, res) => {
+  const money = canSeePartnerMoney(req);
+  const c = await find(req.params.id);
+  const { status, sort = 'date' } = req.query;
+  const page = Math.max(1, Number(req.query.page) || 1);
+  const limit = Math.min(200, Math.max(1, Number(req.query.limit) || 50));
+  const filter = { campaign: c._id };
+  if (status === 'undecided') Object.assign(filter, { status: 'applied', decision: null });
+  else if (status && status !== 'all') filter.status = status;
+  const all = await CampaignEntry.find(filter).lean();
+  const [refs, briefs, awards, counts] = await Promise.all([
+    partnerRefs(all.map((e) => e.partner)),
+    orderBriefs(all.map((e) => e.order)),
+    CommissionTransaction.find({ _id: { $in: all.map((e) => e.award).filter(Boolean) } }).select('amount status').lean(),
+    campaignCounts([c._id]),
+  ]);
+  const settings = await getPartnerSettings();
+  const tiers = sortedTiers(settings);
+  const keyed = all.map((e) => ({ e, ref: refs.get(String(e.partner)) }));
+  if (sort === 'sales') keyed.sort((a, b) => (b.ref?.monthSales ?? 0) - (a.ref?.monthSales ?? 0));
+  else if (sort === 'tier') keyed.sort((a, b) => tierIndex(tiers, b.ref?.tier?.key) - tierIndex(tiers, a.ref?.tier?.key));
+  else keyed.sort((a, b) => +new Date(a.e.appliedAt ?? a.e.createdAt) - +new Date(b.e.appliedAt ?? b.e.createdAt));
+  const rows = keyed.slice((page - 1) * limit, page * limit).map(({ e, ref }) => {
+    const award = e.award ? awards.find((a) => String(a._id) === String(e.award)) : null;
+    return {
+      _id: e._id,
+      partner: ref,
+      status: e.status,
+      source: e.source,
+      decision: e.decision,
+      reason: e.reason,
+      pitch: e.pitch,
+      appliedAt: e.appliedAt ?? e.createdAt,
+      invite: e.invite ?? null,
+      order: e.order ? briefs.get(String(e.order)) ?? null : null,
+      needsAddress: e.needsAddress,
+      receivedAt: e.receivedAt,
+      sales: e.sales ?? null,
+      award: award ? { ...(money ? { amount: award.amount } : {}), status: award.status } : null,
+    };
+  });
+  sendResponse(res, { message: 'Entries', data: { rows, counts: counts.get(String(c._id)) }, pagination: { page, limit, total: all.length, pages: Math.ceil(all.length / limit) } });
+});
+
+/** @route PUT /api/v1/partners/campaigns/:id/entries/:entryId { decision, reason? } */
+export const decideEntry = asyncHandler(async (req, res) => {
+  const money = canSeePartnerMoney(req);
+  const c = await find(req.params.id);
+  const entry = await CampaignEntry.findOne({ _id: req.params.entryId, campaign: c._id });
+  if (!entry) throw new ApiError('Entry not found', 404, { code: 'NOT_FOUND' });
+  if (entry.status !== 'applied') throw new ApiError('Only applications waiting for an answer can be decided', 409, { code: 'NOT_PENDING', details: { status: entry.status } });
+  const { decision = null, reason } = req.body;
+  if (decision === 'accepted') {
+    const taken = await CampaignEntry.countDocuments({ campaign: c._id, _id: { $ne: entry._id }, $or: [{ status: { $in: ['accepted', 'done', 'invited'] } }, { status: 'applied', decision: 'accepted' }] });
+    if (c.places && taken + 1 > c.places) throw new ApiError('All places are taken', 409, { code: 'PLACES_FULL', details: { places: c.places } });
+  }
+  entry.decision = decision;
+  entry.reason = decision === 'declined' ? clamp(reason, 300) : '';
+  await entry.save();
+  const ref = (await partnerRefs([entry.partner])).get(String(entry.partner));
+  void money;
+  sendResponse(res, { message: 'Saved', data: { _id: entry._id, partner: ref, status: entry.status, decision: entry.decision, reason: entry.reason, effective: effectiveStatus(entry) } });
+});
+
+/** @route POST /api/v1/partners/campaigns/:id/send-results { dryRun? } */
+export const sendResults = asyncHandler(async (req, res) => {
+  const c = await find(req.params.id);
+  if (!['open', 'closed'].includes(c.status) || c.kind === 'boost') throw badState(c, 'send results');
+  if (!req.body?.dryRun && c.status === 'open') {
+    c.status = 'closed';
+    await c.save();
+  }
+  const summary = await sendCampaignResults(c.toObject(), { dryRun: Boolean(req.body?.dryRun), by: req.user._id });
+  if (!req.body?.dryRun) log(req, 'update', c, `Sent the results of "${c.titleEn}"`);
+  sendResponse(res, { message: req.body?.dryRun ? 'Preview' : 'Results sent', data: summary });
+});
+
+/** @route POST /api/v1/partners/campaigns/:id/invite { partners, message, reservedUntil } */
+export const inviteToCampaign = asyncHandler(async (req, res) => {
+  const c = await find(req.params.id);
+  if (c.kind === 'boost' || !['open', 'closed', 'running'].includes(c.status)) throw badState(c, 'invite');
+  const { partners, message = '', reservedUntil } = req.body;
+  if (+new Date(reservedUntil) <= Date.now()) throw new ApiError('Choose a date in the future', 400, { code: 'BAD_DATE' });
+  const settings = await getPartnerSettings();
+  const users = await User.find({ _id: { $in: partners } }).select('name email partner').lean();
+  let taken = await CampaignEntry.countDocuments({ campaign: c._id, $or: [{ status: { $in: ['accepted', 'done', 'invited'] } }, { status: 'applied', decision: 'accepted' }] });
+  const invited = [];
+  const skipped = [];
+  const reinvitable = ['expired', 'invite_declined', 'withdrawn'];
+  // A running campaign has already reserved its bundles: each new invitation needs units.
+  if (c.status === 'running' && c.reward?.bundle?.length) {
+    const { assertPrStock } = await import('../utils/prOrders.js');
+    await assertPrStock(c.reward.bundle.map((b) => ({ product: b.product, qty: b.qty * Math.min(partners.length, Math.max(0, (c.places || 0) - taken)) })));
+  }
+  for (const id of partners) {
+    const u = users.find((x) => String(x._id) === String(id));
+    if (!u || (!isPartner(u) && u.partner?.status !== 'suspended')) {
+      skipped.push({ partner: id, reason: 'not_partner' });
+      continue;
+    }
+    if (!isPartner(u)) {
+      skipped.push({ partner: id, reason: 'stopped' });
+      continue;
+    }
+    if (!mayApply(u, settings, { audience: null, tab: 'campaigns' })) {
+      skipped.push({ partner: id, reason: 'no_tab' });
+      continue;
+    }
+    const existing = await CampaignEntry.findOne({ campaign: c._id, partner: id });
+    if (existing && !reinvitable.includes(existing.status)) {
+      skipped.push({ partner: id, reason: 'already_in' });
+      continue;
+    }
+    if (c.places && taken >= c.places) throw new ApiError('All places are taken', 409, { code: 'PLACES_FULL', details: { places: c.places, invited: invited.length } });
+    const data = { source: 'invited', status: 'invited', decision: null, reason: '', invite: { message: clamp(message, 300), reservedUntil, by: req.user._id }, withdrawnAt: null };
+    if (existing) Object.assign(existing, data, { order: null, needsAddress: false });
+    await (existing ?? new CampaignEntry({ campaign: c._id, partner: id, ...data })).save();
+    taken += 1;
+    invited.push(id);
+    await tell(id, 'campaignInvite', {
+      params: { ...campaignParams(c), message: clamp(message, 300), reservedUntil },
+      mail: (l) => ({ title: l === 'en' ? c.titleEn : c.titleAr, message: clamp(message, 300), reservedUntil: new Date(reservedUntil) }),
+    });
+  }
+  log(req, 'update', c, `Invited ${invited.length} partners to "${c.titleEn}"`);
+  sendResponse(res, { message: 'Invitations sent', data: { invited: invited.length, skipped } });
+});
+
+/** @route POST /api/v1/partners/campaigns/:id/entries/:entryId/complete — pays the cash reward of a content entry. */
+export const completeEntry = asyncHandler(async (req, res) => {
+  const money = canSeePartnerMoney(req);
+  const c = await find(req.params.id);
+  if (c.kind !== 'content') throw badState(c, 'complete an entry');
+  const entry = await CampaignEntry.findOne({ _id: req.params.entryId, campaign: c._id });
+  if (!entry) throw new ApiError('Entry not found', 404, { code: 'NOT_FOUND' });
+  if (entry.status !== 'accepted') throw new ApiError('Only an accepted entry can be completed', 409, { code: 'NOT_ACCEPTED', details: { status: entry.status } });
+  if ((c.reward?.cash ?? 0) > 0 && !canSetMoney(req)) throw new ApiError('You cannot pay money rewards', 403, { code: 'NO_PAYOUT_RIGHT' });
+  const row = await payEntry(entry, c.toObject());
+  log(req, 'update', c, `Completed an entry of "${c.titleEn}"`);
+  sendResponse(res, { message: 'Done', data: { _id: entry._id, status: entry.status, doneAt: entry.doneAt, award: row ? { ...(money ? { amount: row.amount } : {}), status: row.status } : null } });
+});

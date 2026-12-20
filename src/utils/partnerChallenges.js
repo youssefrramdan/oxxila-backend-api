@@ -23,7 +23,7 @@ export const CLOSE_SHARE = 0.7;
 export const measureMany = async (ids, metric, start, end, settings) => {
   const out = new Map(ids.map((id) => [String(id), { live: 0, delivered: 0, lastAt: null }]));
   if (!ids.length) return out;
-  let orders = await Order.find({ couponOwner: { $in: ids.map(oid) }, createdAt: { $gte: start, $lt: end }, ...LIVE_ORDER })
+  let orders = await Order.find({ pr: null, couponOwner: { $in: ids.map(oid) }, createdAt: { $gte: start, $lt: end }, ...LIVE_ORDER })
     .select('user couponOwner orderStatus subtotal discountAmount createdAt')
     .lean();
   if (!settings.partnerSelfCommission) orders = orders.filter((o) => String(o.user) !== String(o.couponOwner));
@@ -33,7 +33,7 @@ export const measureMany = async (ids, metric, start, end, settings) => {
     const buyers = [...new Set(orders.filter((o) => o.user).map((o) => String(o.user)))];
     if (!buyers.length) return out;
     const firsts = await Order.aggregate([
-      { $match: { user: { $in: buyers.map(oid) }, ...LIVE_ORDER } },
+      { $match: { user: { $in: buyers.map(oid) }, pr: null, ...LIVE_ORDER } },
       { $sort: { createdAt: 1 } },
       { $group: { _id: '$user', first: { $first: '$_id' } } },
     ]);

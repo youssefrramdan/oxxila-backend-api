@@ -115,6 +115,28 @@ const userSchema = new Schema(
             type: new Schema({ campaigns: { type: Boolean, default: true }, challenges: { type: Boolean, default: true } }, { _id: false }),
             default: () => ({}),
           },
+          /** Where PR products are sent (one address, reused). */
+          prAddress: {
+            type: new Schema(
+              {
+                governorateId: { type: Schema.Types.ObjectId, ref: 'Governorate' },
+                governorateName: { type: String, trim: true, default: '' },
+                districtId: { type: Schema.Types.ObjectId, ref: 'District', default: null },
+                districtName: { type: String, trim: true, default: '' },
+                addressLine: { type: String, trim: true, default: '' },
+                phone: { type: String, trim: true, default: '' },
+                isOther: { type: Boolean, default: false },
+              },
+              { _id: false }
+            ),
+            default: null,
+          },
+          prAddressAt: { type: Date, default: null },
+          /** "Remind me" when the next campaign / PR batch opens. Cleared after the notice goes out. */
+          remind: {
+            type: new Schema({ campaigns: { type: Date, default: null }, batch: { type: Date, default: null } }, { _id: false }),
+            default: () => ({}),
+          },
           /** null = use the program default (LoyaltySettings.partnerCommissionRate). */
           commissionRate: { type: Number, min: 0, max: 100, default: null },
           /** null = the normal invite discount; a number = this partner's code gives this % off. */

@@ -4,6 +4,7 @@ import mongoose from 'mongoose';
 export const COMMISSION_KINDS = [
   'order', // commission on an order placed with the partner's code
   'challenge', // cash prize from a challenge
+  'campaign', // cash reward of a campaign (content approved / sales target reached)
   'bonus', // manual bonus from the admin (positive)
   'deduction', // manual deduction from the admin (negative)
 ];
@@ -32,6 +33,11 @@ const commissionTransactionSchema = new mongoose.Schema(
     rate: { type: Number, default: null },
     /** Part of `rate` that came from challenge boosts. */
     boost: { type: Number, default: 0 },
+    /** Boost campaign: the order's commission split by line, { product, base, rate }. */
+    lines: { type: [new mongoose.Schema({ product: { type: mongoose.Schema.Types.ObjectId, ref: 'Product' }, base: Number, rate: Number, campaign: { type: mongoose.Schema.Types.ObjectId, ref: 'PartnerCampaign', default: null } }, { _id: false })], default: undefined },
+    campaignBoost: { type: mongoose.Schema.Types.ObjectId, ref: 'PartnerCampaign', default: null },
+    campaign: { type: mongoose.Schema.Types.ObjectId, ref: 'PartnerCampaign', default: null },
+    entry: { type: mongoose.Schema.Types.ObjectId, ref: 'CampaignEntry', default: null },
     award: { type: mongoose.Schema.Types.ObjectId, ref: 'ChallengeAward', default: null },
     availableAt: { type: Date, default: null },
     note: { type: String, trim: true, maxlength: 200, default: '' },
@@ -45,6 +51,10 @@ commissionTransactionSchema.index({ partner: 1, createdAt: -1 });
 commissionTransactionSchema.index(
   { order: 1, kind: 1 },
   { unique: true, partialFilterExpression: { kind: 'order' } }
+);
+commissionTransactionSchema.index(
+  { entry: 1 },
+  { unique: true, partialFilterExpression: { entry: { $type: 'objectId' } } }
 );
 commissionTransactionSchema.index(
   { award: 1 },

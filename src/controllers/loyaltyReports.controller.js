@@ -13,7 +13,8 @@ import { formatReportPeriodIso, resolveReportDateRange } from '../utils/reportDa
 import { reconcilePendingPoints } from '../utils/loyalty.js';
 
 const roundMoney = (value) => Math.round((Number(value) || 0) * 100) / 100;
-const SALES_MATCH = { paymentStatus: 'paid', orderStatus: { $nin: ['cancelled'] } };
+// pr: null leaves out PR orders (free products for partners).
+const SALES_MATCH = { paymentStatus: 'paid', orderStatus: { $nin: ['cancelled'] }, pr: null };
 const SOURCES = ['admin', 'referral', 'reward'];
 
 /**

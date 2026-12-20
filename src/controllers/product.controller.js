@@ -29,6 +29,7 @@ const DEFAULT_PERFORMANCE_PERIOD_DAYS = 30;
 const PAID_ORDER_MATCH = {
   paymentStatus: "paid",
   orderStatus: { $nin: ["cancelled"] },
+  pr: null, // PR orders are free products, not sales
 };
 
 const roundPercent = (value) => Math.round(value * 10) / 10;

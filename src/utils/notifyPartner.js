@@ -7,14 +7,21 @@ import logger from '../config/logger.js';
 import PartnerNotification from '../models/PartnerNotification.js';
 import sendEmail from './email.js';
 import {
+  addressNeededEmail,
   applicationReceivedEmail,
   applicationRejectedEmail,
+  batchOpenEmail,
+  campaignNewEmail,
   challengeWonEmail,
+  giftSentEmail,
+  inviteEmail,
   levelUpEmail,
   levelWarnEmail,
   partnerAcceptedEmail,
   partnerReactivatedEmail,
   partnerSuspendedEmail,
+  productShippedEmail,
+  resultEmail,
   teamMessageEmail,
 } from './emailTemplates/partnerTemplates.js';
 
@@ -35,6 +42,19 @@ const EVENTS = {
   withdrawalPaid: { bell: true },
   withdrawalRejected: { bell: true },
   adjustment: { bell: true },
+  // Phase 4. The four "opened / invited" emails can be switched off with emailPrefs.campaigns.
+  campaignNew: { bell: true, email: campaignNewEmail, optional: 'campaigns' },
+  /** Bell for everyone with the PR tab; the email only for those who asked to be reminded (`mail` passed). */
+  batchOpen: { bell: true, email: batchOpenEmail, emailOnRequest: true },
+  campaignInvite: { bell: true, email: inviteEmail, optional: 'campaigns' },
+  batchInvite: { bell: true, email: inviteEmail, optional: 'campaigns' },
+  campaignResult: { bell: true, email: (m) => resultEmail({ ...m, isBatch: false }) },
+  batchResult: { bell: true, email: (m) => resultEmail({ ...m, isBatch: true }) },
+  giftSent: { bell: true, email: giftSentEmail },
+  addressNeeded: { bell: true, email: addressNeededEmail },
+  productShipped: { bell: true, email: productShippedEmail },
+  /** Money row only in the bell (the money email rule is the same as for challenges). */
+  campaignPaid: { bell: true },
   /** A message from the team. The email only goes out when `mail` is passed. */
   message: { bell: true, email: teamMessageEmail, emailOnRequest: true },
 };

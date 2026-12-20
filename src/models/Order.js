@@ -109,6 +109,20 @@ const orderSchema = new mongoose.Schema(
     cancellationReason: { type: String, default: null },
     cancelledBy: { type: String, enum: ['user', 'admin'], default: null },
     createdBy: { type: mongoose.Schema.Types.ObjectId, ref: 'User', default: null },
+    /** PR order (a free product for a partner): not a sale. null = a normal order. */
+    pr: {
+      type: new mongoose.Schema(
+        {
+          kind: { type: String, enum: ['campaign', 'batch', 'gift'], required: true },
+          ref: { type: mongoose.Schema.Types.ObjectId, required: true },
+          partner: { type: mongoose.Schema.Types.ObjectId, ref: 'User', required: true },
+          /** The partner was told it shipped. */
+          shippedNotifiedAt: { type: Date, default: null },
+        },
+        { _id: false }
+      ),
+      default: null,
+    },
     statusUpdatedBy: { type: mongoose.Schema.Types.ObjectId, ref: 'User', default: null },
     // Created by src/scripts/seedTestDeliveredOrders.js — lets `--clean` find and remove them.
     isTestSeed: { type: Boolean, default: false, select: false },
@@ -120,6 +134,7 @@ orderSchema.index({ user: 1, createdAt: -1 });
 orderSchema.index({ paymentStatus: 1 });
 orderSchema.index({ orderStatus: 1 });
 orderSchema.index({ user: 1, orderStatus: 1, deliveredAt: -1 });
+orderSchema.index({ 'pr.partner': 1 });
 
 const Order = mongoose.model('Order', orderSchema);
 export default Order;

@@ -90,6 +90,67 @@ import {
   updatePartner,
   updateSettings,
 } from '../controllers/partners.controller.js';
+import {
+  cancelCampaign,
+  cloneCampaign,
+  closeCampaign,
+  completeEntry,
+  createCampaign,
+  decideEntry,
+  deleteCampaign,
+  finishCampaign,
+  getCampaign,
+  inviteToCampaign,
+  listCampaigns,
+  listEntries,
+  openCampaign,
+  reopenCampaign,
+  sendResults as sendCampaignResults,
+  updateCampaign,
+} from '../controllers/partnerCampaignsAdmin.controller.js';
+import {
+  allocate,
+  cancelGift,
+  closeBatch,
+  createBatch,
+  createGift,
+  deleteBatch,
+  finishBatch,
+  getBatch,
+  getGiven,
+  getStock,
+  inviteToBatch,
+  listBatches,
+  listRequests,
+  openBatch,
+  reopenBatch,
+  searchStockProducts,
+  sendResults as sendBatchResults,
+  updateBatch,
+  updateRequest,
+} from '../controllers/partnerPr.controller.js';
+import {
+  answerBatchInvite,
+  answerCampaignInvite,
+  applyBatch,
+  applyCampaign,
+  confirmGift,
+  declineGift,
+  getPrAddress,
+  markReceived,
+  myBatch,
+  myCampaign,
+  myCampaigns,
+  myGift,
+  myOpenBatch,
+  myProduct,
+  myProducts,
+  remind,
+  requireActivePartner,
+  savePrAddress,
+  withdrawBatch,
+  withdrawCampaign,
+} from '../controllers/partnerWork.controller.js';
 import { protectedRoutes, optionalAuth, allowTo } from '../middlewares/auth.middleware.js';
 import { requirePermission } from '../middlewares/permission.middleware.js';
 import { rateLimit } from '../middlewares/rateLimit.middleware.js';
@@ -216,6 +277,90 @@ const messageValidator = [
   validate,
 ];
 
+const optIso = (name) => body(name).optional({ values: 'null' }).custom((v) => v === '' || !Number.isNaN(Date.parse(v))).withMessage(`${name} must be a date`);
+const bilingualList = (name) => [
+  body(name).optional().isArray({ max: 8 }).withMessage('Add up to 8 lines'),
+  body(`${name}.*.ar`).optional().isString().trim().isLength({ max: 200 }),
+  body(`${name}.*.en`).optional().isString().trim().isLength({ max: 200 }),
+];
+
+const campaignValidator = (optional) => {
+  const maybe = (chain) => (optional ? chain.optional() : chain);
+  return [
+    maybe(body('kind')).isIn(['content', 'sales', 'boost']),
+    maybe(body('titleAr')).isString().trim().isLength({ min: 2, max: 80 }).withMessage('Write the Arabic title'),
+    maybe(body('titleEn')).isString().trim().isLength({ min: 2, max: 80 }).withMessage('Write the English title'),
+    body('descAr').optional({ values: 'null' }).isString().trim().isLength({ max: 600 }),
+    body('descEn').optional({ values: 'null' }).isString().trim().isLength({ max: 600 }),
+    body('goalAr').optional({ values: 'null' }).isString().trim().isLength({ max: 200 }),
+    body('goalEn').optional({ values: 'null' }).isString().trim().isLength({ max: 200 }),
+    ...bilingualList('dos'),
+    ...bilingualList('donts'),
+    body('coverImage').optional({ values: 'null' }).isString().trim().isLength({ max: 500 }),
+    body('exampleUrl').optional({ values: 'null' }).isString().trim().isLength({ max: 500 }),
+    body('content').optional({ values: 'null' }).isObject(),
+    body('content.types').optional().isArray({ min: 1, max: 3 }),
+    body('content.types.*').optional().isIn(['reel', 'post', 'story']),
+    body('content.count').optional().toInt().isInt({ min: 1, max: 10 }),
+    body('content.deliverDays').optional().toInt().isInt({ min: 1, max: 90 }),
+    body('sales').optional({ values: 'null' }).isObject(),
+    body('sales.metric').optional().isIn(['orders', 'sales']),
+    body('sales.target').optional().toFloat().isFloat({ min: 1 }),
+    body('sales.days').optional().toInt().isInt({ min: 1, max: 365 }),
+    body('boost').optional({ values: 'null' }).isObject(),
+    body('boost.products').optional().isArray({ min: 1, max: 10 }),
+    body('boost.products.*').optional().isMongoId(),
+    body('boost.extraRate').optional().toFloat().isFloat({ min: 1, max: 30 }),
+    body('boost.budget').optional({ values: 'null' }).toFloat().isFloat({ min: 0 }),
+    body('places').optional({ values: 'null' }).toInt().isInt({ min: 1, max: 500 }),
+    body('reward').optional().isObject(),
+    body('reward.cash').optional().toFloat().isFloat({ min: 0, max: 1000000 }),
+    body('reward.bundle').optional().isArray({ max: 6 }),
+    body('reward.bundle.*.product').optional().isMongoId(),
+    body('reward.bundle.*.qty').optional().toInt().isInt({ min: 1, max: 20 }),
+    body('audience').optional().isIn(['all', 'minTier', 'some']),
+    body('minTier').optional({ values: 'null' }).isString().trim().isLength({ max: 30 }),
+    body('partners').optional().isArray({ max: 500 }),
+    body('partners.*').optional().isMongoId(),
+    ...['applyUntil', 'resultAt', 'shipAt', 'startsAt', 'endsAt'].map(optIso),
+    validate,
+  ];
+};
+
+const inviteValidator = [
+  body('partners').isArray({ min: 1, max: 50 }).withMessage('Choose 1 to 50 partners'),
+  body('partners.*').isMongoId(),
+  body('message').optional({ values: 'null' }).isString().trim().isLength({ max: 300 }),
+  body('reservedUntil').isISO8601().withMessage('Choose until when the place is held'),
+  body('products').optional().isArray({ max: 12 }),
+  body('products.*').optional().isMongoId(),
+  validate,
+];
+
+const batchValidator = (optional) => {
+  const maybe = (chain) => (optional ? chain.optional() : chain);
+  const ideas = (name) => [body(name).optional().isArray({ max: 6 }), body(`${name}.*`).optional().isString().trim().isLength({ max: 120 })];
+  return [
+    maybe(body('titleAr')).isString().trim().isLength({ min: 2, max: 80 }).withMessage('Write the Arabic title'),
+    maybe(body('titleEn')).isString().trim().isLength({ min: 2, max: 80 }).withMessage('Write the English title'),
+    body('descAr').optional({ values: 'null' }).isString().trim().isLength({ max: 600 }),
+    body('descEn').optional({ values: 'null' }).isString().trim().isLength({ max: 600 }),
+    ...ideas('ideasAr'),
+    ...ideas('ideasEn'),
+    body('coverImage').optional({ values: 'null' }).isString().trim().isLength({ max: 500 }),
+    body('products').optional().isArray({ min: 1, max: 12 }).withMessage('Add 1 to 12 products'),
+    body('products.*.product').optional().isMongoId(),
+    body('products.*.units').optional().toInt().isInt({ min: 0, max: 1000 }),
+    body('content').optional().isObject(),
+    body('content.min').optional().isIn(['reel', 'post', 'stories3']),
+    body('content.deliverDays').optional().toInt().isInt({ min: 1, max: 90 }),
+    ...['closesAt', 'resultAt', 'shipAt'].map(optIso),
+    validate,
+  ];
+};
+
+const consent = body('adsConsent').custom((v) => v === true).withMessage('Allow Oxxila to use your content in ads');
+
 const HOUR = 60 * 60 * 1000;
 // Mobile networks share one address between many people, so the per-address limits stay loose.
 const applyLimit = rateLimit({ max: 20, windowMs: HOUR });
@@ -315,6 +460,52 @@ router.get('/me/challenges', requireChallengesTab, myChallenges);
 router.get('/me/challenges/won', requireChallengesTab, query('page').optional().toInt().isInt({ min: 1 }), query('limit').optional().toInt().isInt({ min: 1, max: 50 }), validate, myWon);
 router.post('/me/challenges/seen', requireChallengesTab, markWinSeen);
 router.get('/me/challenges/:id', requireChallengesTab, idParam, myChallenge);
+// Phase 4: campaigns, PR batch, my products, PR address
+const work = requirePartnerOrSuspended;
+const doWork = [requirePartnerOrSuspended, requireActivePartner];
+router.get('/me/campaigns', work, myCampaigns);
+router.get('/me/campaigns/:id', work, idParam, myCampaign);
+router.post('/me/campaigns/:id/apply', doWork, mongoId('id'), consent, optionalText('pitch', 500), validate, applyCampaign);
+router.post('/me/campaigns/:id/invite', doWork, mongoId('id'), body('accept').isBoolean().toBoolean(), body('adsConsent').optional().isBoolean().toBoolean(), validate, answerCampaignInvite);
+router.post('/me/campaigns/:id/withdraw', doWork, mongoId('id'), optionalText('reason', 300), validate, withdrawCampaign);
+router.get('/me/batches/open', work, myOpenBatch);
+router.get('/me/batches/:id', work, idParam, myBatch);
+router.post(
+  '/me/batches/:id/apply',
+  doWork,
+  mongoId('id'),
+  body('product').isMongoId().withMessage('Choose a product'),
+  body('format').isIn(['reel', 'post', 'stories3']).withMessage('Choose what you will post'),
+  body('idea').isObject(),
+  body('idea.hook').isString().trim().isLength({ min: 2, max: 300 }).withMessage('Write how you start'),
+  body('idea.shows').isString().trim().isLength({ min: 2, max: 500 }).withMessage('Write what you will show'),
+  body('idea.why').isString().trim().isLength({ min: 2, max: 300 }).withMessage('Write why people care'),
+  body('idea.extra').optional({ values: 'null' }).isString().trim().isLength({ max: 300 }),
+  consent,
+  validate,
+  applyBatch
+);
+router.post('/me/batches/:id/invite', doWork, mongoId('id'), body('accept').isBoolean().toBoolean(), body('product').optional({ values: 'null' }).isMongoId(), body('adsConsent').optional().isBoolean().toBoolean(), validate, answerBatchInvite);
+router.post('/me/batches/:id/withdraw', doWork, mongoId('id'), optionalText('reason', 300), validate, withdrawBatch);
+router.post('/me/remind', doWork, body('kind').isIn(['campaigns', 'batch']), body('on').isBoolean().toBoolean(), validate, remind);
+router.get('/me/products', work, myProducts);
+router.get('/me/products/:orderId', work, mongoId('orderId'), validate, myProduct);
+router.post('/me/products/:orderId/received', doWork, mongoId('orderId'), validate, markReceived);
+router.get('/me/gifts/:id', work, idParam, myGift);
+router.post('/me/gifts/:id/confirm', doWork, idParam, confirmGift);
+router.post('/me/gifts/:id/decline', doWork, idParam, declineGift);
+router.get('/me/pr-address', work, getPrAddress);
+router.put(
+  '/me/pr-address',
+  doWork,
+  body('governorateId').isMongoId().withMessage('Choose the governorate'),
+  body('districtId').optional({ values: 'null' }).isMongoId(),
+  body('addressLine').isString().trim().isLength({ min: 6, max: 300 }).withMessage('Write the street, building and flat'),
+  mobile('phone'),
+  body('isOther').optional().isBoolean().toBoolean(),
+  validate,
+  savePrAddress
+);
 router.get('/me/account', requirePartnerOrSuspended, getAccount);
 router.put('/me/account', requirePartnerOrSuspended, accountValidator, updateAccount);
 router.get('/me', getMyPartner);
@@ -479,6 +670,73 @@ router.get('/challenges', read, listChallenges);
 router.post('/challenges', requirePermission('partners', 'create'), challengeValidator(false), createChallenge);
 router.put('/challenges/:id', update, idParam, challengeValidator(true), updateChallenge);
 router.delete('/challenges/:id', requirePermission('partners', 'delete'), idParam, deleteChallenge);
+
+// Campaigns (phase 4)
+const create = requirePermission('partners', 'create');
+const remove = requirePermission('partners', 'delete');
+router.get('/campaigns', read, query('status').optional().isIn(['active', 'done', 'all']), query('kind').optional().isIn(['content', 'sales', 'boost']), validate, listCampaigns);
+router.post('/campaigns', create, campaignValidator(false), createCampaign);
+router.get('/campaigns/:id', read, idParam, getCampaign);
+router.put('/campaigns/:id', update, idParam, campaignValidator(true), updateCampaign);
+router.delete('/campaigns/:id', remove, idParam, deleteCampaign);
+for (const [name, handler] of [['open', openCampaign], ['close', closeCampaign], ['reopen', reopenCampaign], ['cancel', cancelCampaign], ['finish', finishCampaign], ['clone', cloneCampaign]]) {
+  router.post(`/campaigns/:id/${name}`, name === 'clone' ? create : update, idParam, handler);
+}
+router.get('/campaigns/:id/entries', read, mongoId('id'), query('sort').optional().isIn(['sales', 'tier', 'date']), query('page').optional().toInt().isInt({ min: 1 }), query('limit').optional().toInt().isInt({ min: 1, max: 200 }), validate, listEntries);
+router.put(
+  '/campaigns/:id/entries/:entryId',
+  update,
+  mongoId('id'),
+  mongoId('entryId'),
+  body('decision').custom((v) => v === null || ['accepted', 'declined'].includes(v)).withMessage('Choose accepted, declined or null'),
+  optionalText('reason', 300),
+  validate,
+  decideEntry
+);
+router.post('/campaigns/:id/send-results', update, mongoId('id'), body('dryRun').optional().isBoolean().toBoolean(), validate, sendCampaignResults);
+router.post('/campaigns/:id/invite', update, mongoId('id'), inviteValidator, inviteToCampaign);
+router.post('/campaigns/:id/entries/:entryId/complete', update, mongoId('id'), mongoId('entryId'), validate, completeEntry);
+
+// PR batches, stock, gifts (phase 4)
+router.get('/pr/batches', read, listBatches);
+router.post('/pr/batches', create, batchValidator(false), createBatch);
+router.get('/pr/batches/:id', read, idParam, getBatch);
+router.put('/pr/batches/:id', update, idParam, batchValidator(true), updateBatch);
+router.delete('/pr/batches/:id', remove, idParam, deleteBatch);
+for (const [name, handler] of [['open', openBatch], ['close', closeBatch], ['reopen', reopenBatch], ['finish', finishBatch]]) {
+  router.post(`/pr/batches/:id/${name}`, update, idParam, handler);
+}
+router.get('/pr/batches/:id/requests', read, mongoId('id'), query('page').optional().toInt().isInt({ min: 1 }), query('limit').optional().toInt().isInt({ min: 1, max: 200 }), validate, listRequests);
+router.post('/pr/batches/:id/send-results', update, mongoId('id'), body('dryRun').optional().isBoolean().toBoolean(), validate, sendBatchResults);
+router.post('/pr/batches/:id/invite', update, mongoId('id'), inviteValidator, inviteToBatch);
+router.put(
+  '/pr/requests/:id',
+  update,
+  mongoId('id'),
+  body('rating').optional().custom((v) => v === null || ['strong', 'good', 'weak'].includes(v)),
+  body('note').optional({ values: 'null' }).isString().trim().isLength({ max: 300 }),
+  body('decision').optional().custom((v) => v === null || ['accepted', 'next', 'declined'].includes(v)),
+  body('reason').optional({ values: 'null' }).isString().trim().isLength({ max: 300 }),
+  body('product').optional().isMongoId(),
+  validate,
+  updateRequest
+);
+router.get('/pr/stock', read, getStock);
+router.get('/pr/stock/products', read, searchStockProducts);
+router.post('/pr/stock/allocate', update, body('product').isMongoId(), body('qty').toInt().isInt({ min: -100000, max: 100000 }).custom((v) => v !== 0).withMessage('Enter a number'), optionalText('note', 200), validate, allocate);
+router.get('/pr/given', read, query('page').optional().toInt().isInt({ min: 1 }), query('limit').optional().toInt().isInt({ min: 1, max: 100 }), query('source').optional().isIn(['batch', 'campaign', 'gift']), validate, getGiven);
+router.post(
+  '/pr/gifts',
+  create,
+  body('partner').isMongoId(),
+  body('items').isArray({ min: 1, max: 10 }),
+  body('items.*.product').isMongoId(),
+  body('items.*.qty').toInt().isInt({ min: 1, max: 20 }),
+  optionalText('message', 300),
+  validate,
+  createGift
+);
+router.post('/pr/gifts/:id/cancel', update, idParam, cancelGift);
 
 router.get('/withdrawals', payouts, listWithdrawals);
 router.post('/withdrawals/:id/approve', pay, idParam, approveWithdrawal);

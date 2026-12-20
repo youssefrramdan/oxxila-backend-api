@@ -233,3 +233,106 @@ export const partnerResetEmail = ({ locale = 'ar', name, url, minutes }) => {
     body: `${h1(en ? `Hi ${who}` : `أهلاً يا ${who}`)}${p(en ? 'Tap the button to choose a new password for your partner account.' : 'دوس على الزرار واختار باسورد جديد لحساب الشريك بتاعك.')}${button(en ? 'Choose a new password' : 'اختار باسورد جديد', url)}${small(en ? `The link works for ${minutes} minutes and only once.` : `اللينك شغال ${minutes} دقيقة، ومرة واحدة بس.`)}`,
   });
 };
+
+// ── Phase 4: campaigns, PR batches, gifts ──
+
+const money = (n, en) => `${Number(n).toLocaleString('en')} ${en ? 'EGP' : 'ج'}`;
+const noteBox = (label, text) =>
+  `<table role="presentation" width="100%" cellpadding="0" cellspacing="0" style="margin:0 0 20px;background:${SOFT};border-radius:20px"><tr><td style="padding:20px 22px"><b style="font-size:17px;color:${INK}">${label}</b><br><span style="font-size:15px;line-height:1.75;color:${MUTED}">${esc(text)}</span></td></tr></table>`;
+const names = (list) => (list || []).map(esc).join('، ');
+
+/** A new campaign opened (or a boost started) for this partner. */
+export const campaignNewEmail = ({ locale = 'ar', name, title, cash = 0, bundle = [], until = null, boost = null }) => {
+  const en = locale === 'en';
+  const who = esc(firstName(name));
+  const lines = [
+    boost ? [en ? 'Extra commission' : 'عمولة زيادة', `+${boost}%`] : null,
+    cash > 0 ? [en ? 'Reward' : 'المكافأة', money(cash, en)] : null,
+    bundle.length ? [en ? 'You also get' : 'وهتاخد كمان', names(bundle)] : null,
+    until ? [en ? 'Apply until' : 'التقديم لحد', esc(partnerDate(until, locale))] : null,
+  ].filter(Boolean);
+  return mail(en ? `New campaign: ${title}` : `حملة جديدة: ${title}`, {
+    locale,
+    foot: FOOT.ask[locale],
+    body: `${h1(en ? `${who}, a new campaign is open` : `يا ${who}، فيه حملة جديدة`)}${p(`<b>${esc(title)}</b>`)}${lines.length ? rows(lines, en) : ''}${button(en ? 'See the campaign' : 'شوف الحملة', dashUrl('/campaigns'))}${small(en ? 'You can switch these emails off from your account.' : 'تقدر توقف الإيميلات دي من حسابك.')}`,
+  });
+};
+
+/** A PR batch opened: «اطلب منتجك، واعمل بيه محتوى». */
+export const batchOpenEmail = ({ locale = 'ar', name, title, until = null }) => {
+  const en = locale === 'en';
+  const who = esc(firstName(name));
+  return mail(en ? 'Request your product' : 'اطلب منتجك، واعمل بيه محتوى', {
+    locale,
+    foot: FOOT.ask[locale],
+    body: `${h1(en ? `${who}, the product batch is open` : `يا ${who}، باب الطلب فتح`)}${p(`<b>${esc(title)}</b>`)}${p(en ? `Tell us your idea. The best ideas come first.${until ? ` Apply until <b>${esc(partnerDate(until, locale))}</b>.` : ''}` : `احكيلنا فكرتك. أحسن الأفكار ليها الأولوية.${until ? ` التقديم لحد <b>${esc(partnerDate(until, locale))}</b>.` : ''}`)}${button(en ? 'Send your idea' : 'قدّم بفكرتك', dashUrl('/campaigns'))}`,
+  });
+};
+
+/** An invitation (campaign or PR batch). */
+export const inviteEmail = ({ locale = 'ar', name, title, message = '', reservedUntil = null }) => {
+  const en = locale === 'en';
+  const who = esc(firstName(name));
+  return mail(en ? 'You are invited' : 'ليك دعوة من أوكسيلا', {
+    locale,
+    foot: FOOT.ask[locale],
+    body: `${h1(en ? `${who}, we picked you` : `يا ${who}، اخترناك`)}${p(`<b>${esc(title)}</b>`)}${message ? noteBox(en ? 'A word from the team' : 'كلمة من الفريق', message) : ''}${p(en ? `Your place is held${reservedUntil ? ` until <b>${esc(partnerDate(reservedUntil, locale))}</b>` : ''}. Accepting puts you in right away.` : `مكانك محجوز${reservedUntil ? ` لحد <b>${esc(partnerDate(reservedUntil, locale))}</b>` : ''}. موافقتك بتدخّلك على طول.`)}${button(en ? 'See the invitation' : 'شوف الدعوة', dashUrl('/campaigns'))}`,
+  });
+};
+
+/** The answer to an application (campaign or PR batch). `result`: accepted | next | declined. */
+export const resultEmail = ({ locale = 'ar', name, title, result, reason = '', isBatch = false }) => {
+  const en = locale === 'en';
+  const who = esc(firstName(name));
+  const head = {
+    accepted: en ? 'You are in' : 'مبروك، اتقبلت',
+    next: en ? 'Moved to the next batch' : 'اتنقلت للباتش الجاي',
+    declined: en ? 'Not this time' : 'مش المرة دي',
+  }[result];
+  const text = {
+    accepted: isBatch
+      ? en ? 'Your product is on its way: we ship it to your address, and you get 14 days from the day it arrives.' : 'المنتج هيتشحن لعنوانك، ومعاك 14 يوم من يوم ما يوصلك.'
+      : en ? 'You were chosen for this campaign. Everything you need is in your dashboard.' : 'اتختارت للحملة دي. كل اللي محتاجه في لوحتك.',
+    next: en ? 'Your idea moved to the next batch by itself. You do not need to apply again.' : 'اتنقل للباتش الجاي لوحده، مش محتاج تقدّم تاني.',
+    declined: en ? 'We could not take this one. You can apply to any other campaign now.' : 'مقدرناش ناخد الطلب ده. تقدر تقدّم على أي حملة تانية دلوقتي.',
+  }[result];
+  return mail(`${head}: ${title}`, {
+    locale,
+    foot: FOOT.ask[locale],
+    body: `${h1(`${head}${en ? `, ${who}` : `، ${who}`}`)}${p(`<b>${esc(title)}</b>`)}${p(text)}${result === 'declined' && reason ? noteBox(en ? 'A note from the team' : 'ملاحظة الفريق', reason) : ''}${button(en ? 'Open your dashboard' : 'افتح لوحتك', dashUrl('/campaigns'))}`,
+  });
+};
+
+/** A gift from the team is on its way. */
+export const giftSentEmail = ({ locale = 'ar', name, items = [], message = '', needsConfirm = true }) => {
+  const en = locale === 'en';
+  const who = esc(firstName(name));
+  return mail(en ? 'A gift from Oxxila' : 'جايلك هدية من أوكسيلا', {
+    locale,
+    photo: 'serum',
+    foot: FOOT.ask[locale],
+    body: `${h1(en ? `${who}, a gift is coming` : `يا ${who}، جايلك هدية`)}${p(`<b>${names(items)}</b>`)}${message ? noteBox(en ? 'A word from the team' : 'رسالة من الفريق', message) : ''}${p(needsConfirm ? (en ? 'Confirm your address and we ship it.' : 'أكّد عنوانك وإحنا نبعتهولك.') : en ? 'We are preparing it for shipping.' : 'بنجهّزه للشحن.')}${button(en ? 'See the gift' : 'شوف الهدية', dashUrl('/products'))}`,
+  });
+};
+
+/** The partner accepted but we have no address yet. */
+export const addressNeededEmail = ({ locale = 'ar', name, title }) => {
+  const en = locale === 'en';
+  const who = esc(firstName(name));
+  return mail(en ? 'Where should we send it?' : 'نبعتلك المنتج فين؟', {
+    locale,
+    foot: FOOT.ask[locale],
+    body: `${h1(en ? `${who}, we need your address` : `يا ${who}، محتاجين عنوانك`)}${p(en ? `You are in <b>${esc(title)}</b>. Add the address you want the product sent to and we ship it.` : `انت داخل في <b>${esc(title)}</b>. اكتب العنوان اللي عايز المنتج يوصله وإحنا نشحنه.`)}${button(en ? 'Add my address' : 'ضيف عنواني', dashUrl('/products'))}`,
+  });
+};
+
+/** The product left our hands. */
+export const productShippedEmail = ({ locale = 'ar', name, items = [], trackingNo = '' }) => {
+  const en = locale === 'en';
+  const who = esc(firstName(name));
+  return mail(en ? 'Your product is on its way' : 'منتجك في الطريق', {
+    locale,
+    foot: FOOT.ask[locale],
+    body: `${h1(en ? `${who}, it is on its way` : `يا ${who}، المنتج في الطريق`)}${p(`<b>${names(items)}</b>`)}${trackingNo ? rows([[en ? 'Shipment number' : 'رقم الشحنة', esc(trackingNo), true]], en) : ''}${p(en ? 'When it arrives, tap "Received" in your dashboard. Your delivery time starts then.' : 'أول ما يوصلك دوس «وصلني» في لوحتك. ومن وقتها بيبدأ ميعاد التسليم.')}${button(en ? 'Follow the shipment' : 'تابع الشحنة', dashUrl('/products'))}`,
+  });
+};
