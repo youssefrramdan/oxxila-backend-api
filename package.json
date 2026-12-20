@@ -27,7 +27,7 @@
     "seed:test-orders:clean": "node src/scripts/seedTestDeliveredOrders.js --clean",
     "test:email": "node scripts/send-test-email.js",
     "test": "echo \"No tests configured\" && exit 1",
-    "test:partners": "node --test \"test/partnerContent.*.test.js\""
+    "test:partners": "node --test \"test/partner*.test.js\""
   },
   "engines": {
     "node": ">=20.0.0"

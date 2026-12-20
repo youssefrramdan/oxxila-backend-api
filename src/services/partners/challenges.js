@@ -73,7 +73,7 @@ export const eligiblePartners = async (challenge, pool) => {
   return all.filter((u) => !(u.partner?.hiddenChallenges ?? []).some((h) => String(h) === String(challenge._id)));
 };
 
-const byRank = (a, b) =>
+export const byRank = (a, b) =>
   b.value - a.value ||
   b.delivered - a.delivered ||
   (a.lastAt ? +a.lastAt : Infinity) - (b.lastAt ? +b.lastAt : Infinity) ||
