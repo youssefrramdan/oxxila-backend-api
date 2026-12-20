@@ -21,6 +21,8 @@ import { ensureReferralCoupon, referralCodeBase } from '../../utils/loyalty.js';
 import { normalizePhone } from '../../utils/phoneNumber.js';
 
 const APPLICATION_FIELDS = ['name', 'email', 'emailKey', 'whatsapp', 'governorate', 'instagram', 'facebook', 'bestContent', 'interests', 'area', 'tiktok', 'followers', 'contentType', 'ideas', 'locale'];
+/** What the applicant can see and change while the team has not answered yet. */
+const EDITABLE_FIELDS = ['name', 'whatsapp', 'governorate', 'instagram', 'facebook', 'bestContent', 'interests', 'area', 'tiktok', 'followers', 'contentType', 'ideas', 'locale'];
 const TERMS = ['tier', 'commissionRate', 'discountValue', 'view', 'notes'];
 
 const isPilot = (settings, userId) =>
@@ -53,6 +55,7 @@ export const getProgram = asyncHandler(async (req, res) => {
       discount: { type: s.referralDiscountType, value: s.referralDiscountValue },
       minWithdrawal: s.partnerMinWithdrawal,
       reviewDays: s.partnersHub?.reviewDays ?? 3,
+      reapplyDays: s.partnersHub?.reapplyDays ?? 30,
     },
   });
 });
@@ -97,6 +100,17 @@ export const applyToProgram = asyncHandler(async (req, res) => {
   sendResponse(res, { statusCode: 201, message: 'Application sent', data: { reviewDays } });
 });
 
+/** @route PATCH /api/v1/partners/apply — change the answers while the application is still waiting. */
+export const updateApplication = asyncHandler(async (req, res) => {
+  const application = await PartnerApplication.findOneAndUpdate(
+    { user: req.user._id, status: 'pending' },
+    { $set: pick(req.body, EDITABLE_FIELDS) },
+    { new: true, runValidators: true, sort: { createdAt: -1 } },
+  ).lean();
+  if (!application) throw new ApiError('There is no application waiting to change', 409, { code: 'NOT_PENDING' });
+  sendResponse(res, { message: 'Application updated', data: { updatedAt: application.updatedAt } });
+});
+
 // ── Signed-in account ──
 
 /** @route GET /api/v1/partners/hub — what this account can do: apply, wait, or open the dashboard. */
@@ -121,6 +135,8 @@ export const getHubState = asyncHandler(async (req, res) => {
             rejectReason: application.rejectReason,
             rejectTip: application.rejectTip,
             reapplyAt: application.status === 'rejected' ? reapplyDate(application, settings) : null,
+            // The applicant's own answers, shown back to them and used to edit a waiting application.
+            answers: pick(application, ['email', ...EDITABLE_FIELDS.filter((f) => f !== 'locale')]),
           }
         : null,
     },

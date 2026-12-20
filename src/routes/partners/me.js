@@ -3,6 +3,7 @@ import { Router } from 'express';
 import { body, query } from 'express-validator';
 import {
   applyToProgram,
+  updateApplication,
   finishWelcome,
   getHubState,
   getShell,
@@ -90,6 +91,7 @@ const applyLimit = rateLimit({ max: 20, windowMs: HOUR });
 
 // Any signed-in account
 router.post('/apply', applyLimit, applicationValidator, applyToProgram);
+router.patch('/apply', applyLimit, applicationValidator, updateApplication);
 router.get('/hub', getHubState);
 
 // Partner
