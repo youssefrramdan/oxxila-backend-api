@@ -8,7 +8,7 @@ import mongoose from 'mongoose';
 import databaseConnection from '../config/db.js';
 import LoyaltySettings from '../models/LoyaltySettings.js';
 import User from '../models/User.js';
-import { baseRateFor } from '../utils/partners.js';
+import { baseRateFor } from '../services/partners/program.js';
 
 async function main() {
   await databaseConnection();

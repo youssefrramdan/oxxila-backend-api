@@ -1,7 +1,7 @@
 // src/jobs/partnerContent.job.js
 import cron from 'node-cron';
 import logger from '../config/logger.js';
-import { runMetaSync, runUploadReminder } from '../services/partnerContent/maintenance.js';
+import { runMetaSync, runUploadReminder } from '../services/partners/content/maintenance.js';
 
 /**
  * Every 30 minutes: the Meta sync (only when its switches are on). Hourly check for the daily upload

@@ -1,0 +1,146 @@
+// src/routes/partners/adminWork.js — the team: challenges, campaigns and PR batches.
+import { Router } from 'express';
+import { body, query } from 'express-validator';
+import {
+  cancelCampaign,
+  cloneCampaign,
+  closeCampaign,
+  completeEntry,
+  createCampaign,
+  decideEntry,
+  deleteCampaign,
+  finishCampaign,
+  getCampaign,
+  inviteToCampaign,
+  listCampaigns,
+  listEntries,
+  openCampaign,
+  reopenCampaign,
+  sendResults as sendCampaignResults,
+  updateCampaign,
+} from '../../controllers/partners/campaignsAdmin.controller.js';
+import {
+  hubCreate,
+  hubList,
+  hubPause,
+  hubRanking,
+  hubRemove,
+  hubRoundDetail,
+  hubRoundExport,
+  hubRounds,
+  hubUpdate,
+} from '../../controllers/partners/challenges.controller.js';
+import {
+  allocate,
+  cancelGift,
+  closeBatch,
+  createBatch,
+  createGift,
+  deleteBatch,
+  finishBatch,
+  getBatch,
+  getGiven,
+  getStock,
+  inviteToBatch,
+  listBatches,
+  listRequests,
+  openBatch,
+  reopenBatch,
+  searchStockProducts,
+  sendResults as sendBatchResults,
+  updateBatch,
+  updateRequest,
+} from '../../controllers/partners/pr.controller.js';
+import { requirePermission } from '../../middlewares/permission.middleware.js';
+import validate from '../../middlewares/validate.middleware.js';
+import { CHALLENGE_PERIODS } from '../../models/PartnerChallenge.js';
+import {
+  mongoId,
+  idParam,
+  optionalText,
+  campaignValidator,
+  inviteValidator,
+  batchValidator,
+  hubChallengeValidator,
+} from '../../validators/partners.validator.js';
+import { read, update, create, remove } from './guards.js';
+
+const router = Router();
+
+// Challenges hub (phase 3)
+router.get('/challenge-hub', read, hubList);
+router.post('/challenge-hub', requirePermission('partners', 'create'), hubChallengeValidator(false), hubCreate);
+router.get('/challenge-hub/ranking', read, query('period').optional().isIn(CHALLENGE_PERIODS), query('challenge').optional().isMongoId(), validate, hubRanking);
+router.get('/challenge-hub/rounds', read, query('challenge').optional().isMongoId(), query('period').optional().isIn(CHALLENGE_PERIODS), validate, hubRounds);
+router.get('/challenge-hub/rounds/:id', read, idParam, hubRoundDetail);
+router.get('/challenge-hub/rounds/:id/export', read, idParam, hubRoundExport);
+router.put('/challenge-hub/:id', update, idParam, hubChallengeValidator(true), hubUpdate);
+router.post('/challenge-hub/:id/pause', update, mongoId('id'), body('paused').isBoolean().toBoolean(), validate, hubPause);
+router.delete('/challenge-hub/:id', requirePermission('partners', 'delete'), idParam, hubRemove);
+
+// Campaigns (phase 4)
+router.get('/campaigns', read, query('status').optional().isIn(['active', 'done', 'all']), query('kind').optional().isIn(['content', 'sales', 'boost']), validate, listCampaigns);
+router.post('/campaigns', create, campaignValidator(false), createCampaign);
+router.get('/campaigns/:id', read, idParam, getCampaign);
+router.put('/campaigns/:id', update, idParam, campaignValidator(true), updateCampaign);
+router.delete('/campaigns/:id', remove, idParam, deleteCampaign);
+for (const [name, handler] of [['open', openCampaign], ['close', closeCampaign], ['reopen', reopenCampaign], ['cancel', cancelCampaign], ['finish', finishCampaign], ['clone', cloneCampaign]]) {
+  router.post(`/campaigns/:id/${name}`, name === 'clone' ? create : update, idParam, handler);
+}
+router.get('/campaigns/:id/entries', read, mongoId('id'), query('sort').optional().isIn(['sales', 'tier', 'date']), query('page').optional().toInt().isInt({ min: 1 }), query('limit').optional().toInt().isInt({ min: 1, max: 200 }), validate, listEntries);
+router.put(
+  '/campaigns/:id/entries/:entryId',
+  update,
+  mongoId('id'),
+  mongoId('entryId'),
+  body('decision').custom((v) => v === null || ['accepted', 'declined'].includes(v)).withMessage('Choose accepted, declined or null'),
+  optionalText('reason', 300),
+  validate,
+  decideEntry
+);
+router.post('/campaigns/:id/send-results', update, mongoId('id'), body('dryRun').optional().isBoolean().toBoolean(), validate, sendCampaignResults);
+router.post('/campaigns/:id/invite', update, mongoId('id'), inviteValidator, inviteToCampaign);
+router.post('/campaigns/:id/entries/:entryId/complete', update, mongoId('id'), mongoId('entryId'), validate, completeEntry);
+
+// PR batches, stock, gifts (phase 4)
+router.get('/pr/batches', read, listBatches);
+router.post('/pr/batches', create, batchValidator(false), createBatch);
+router.get('/pr/batches/:id', read, idParam, getBatch);
+router.put('/pr/batches/:id', update, idParam, batchValidator(true), updateBatch);
+router.delete('/pr/batches/:id', remove, idParam, deleteBatch);
+for (const [name, handler] of [['open', openBatch], ['close', closeBatch], ['reopen', reopenBatch], ['finish', finishBatch]]) {
+  router.post(`/pr/batches/:id/${name}`, update, idParam, handler);
+}
+router.get('/pr/batches/:id/requests', read, mongoId('id'), query('page').optional().toInt().isInt({ min: 1 }), query('limit').optional().toInt().isInt({ min: 1, max: 200 }), validate, listRequests);
+router.post('/pr/batches/:id/send-results', update, mongoId('id'), body('dryRun').optional().isBoolean().toBoolean(), validate, sendBatchResults);
+router.post('/pr/batches/:id/invite', update, mongoId('id'), inviteValidator, inviteToBatch);
+router.put(
+  '/pr/requests/:id',
+  update,
+  mongoId('id'),
+  body('rating').optional().custom((v) => v === null || ['strong', 'good', 'weak'].includes(v)),
+  body('note').optional({ values: 'null' }).isString().trim().isLength({ max: 300 }),
+  body('decision').optional().custom((v) => v === null || ['accepted', 'next', 'declined'].includes(v)),
+  body('reason').optional({ values: 'null' }).isString().trim().isLength({ max: 300 }),
+  body('product').optional().isMongoId(),
+  validate,
+  updateRequest
+);
+router.get('/pr/stock', read, getStock);
+router.get('/pr/stock/products', read, searchStockProducts);
+router.post('/pr/stock/allocate', update, body('product').isMongoId(), body('qty').toInt().isInt({ min: -100000, max: 100000 }).custom((v) => v !== 0).withMessage('Enter a number'), optionalText('note', 200), validate, allocate);
+router.get('/pr/given', read, query('page').optional().toInt().isInt({ min: 1 }), query('limit').optional().toInt().isInt({ min: 1, max: 100 }), query('source').optional().isIn(['batch', 'campaign', 'gift']), validate, getGiven);
+router.post(
+  '/pr/gifts',
+  create,
+  body('partner').isMongoId(),
+  body('items').isArray({ min: 1, max: 10 }),
+  body('items.*.product').isMongoId(),
+  body('items.*.qty').toInt().isInt({ min: 1, max: 20 }),
+  optionalText('message', 300),
+  validate,
+  createGift
+);
+router.post('/pr/gifts/:id/cancel', update, idParam, cancelGift);
+
+export default router;

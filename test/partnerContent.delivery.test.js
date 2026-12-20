@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
+import { DAY } from '../src/services/partners/shared.js';
 import {
-  DAY,
   adminExtension,
   autoConfirmTask,
   commitmentOf,
@@ -13,7 +13,7 @@ import {
   pauseFields,
   requiredText,
   ruleFor,
-} from '../src/services/partnerContent/delivery.js';
+} from '../src/services/partners/content/delivery.js';
 
 const T0 = new Date('2026-12-01T10:00:00Z');
 const at = (days) => new Date(+T0 + days * DAY);

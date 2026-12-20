@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { FAILURES_TO_DOWN, graph, isNotFound, nextHealth, recordOutcome, resetFailureRun } from '../src/services/partnerContent/metaClient.js';
+import { FAILURES_TO_DOWN, graph, isNotFound, nextHealth, recordOutcome, resetFailureRun } from '../src/services/partners/content/metaClient.js';
 
 const store = () => {
   const s = { health: { ok: true, lastOkAt: null, lastError: '' }, downCalls: 0 };

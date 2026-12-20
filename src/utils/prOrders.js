@@ -259,7 +259,7 @@ export const afterPrOrderChange = async (orderId) => {
     const claimed = await Order.findOneAndUpdate({ _id: orderId, 'pr.shippedNotifiedAt': null }, { $set: { 'pr.shippedNotifiedAt': new Date() } });
     if (!claimed) return;
     const shipment = await Shipment.findOne({ order: orderId }).select('trackingNumber').lean();
-    const { tell } = await import('./partnerCampaigns.js');
+    const { tell } = await import('../services/partners/campaigns/index.js');
     await tell(order.pr.partner, 'productShipped', {
       params: { orderId: String(orderId), trackingNo: shipment?.trackingNumber || null },
       mail: (locale) => ({ trackingNo: shipment?.trackingNumber || '', items: order.items.map((i) => (locale === 'en' ? i.nameEn || i.name : i.nameAr || i.name)) }),

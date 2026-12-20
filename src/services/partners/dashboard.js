@@ -1,0 +1,305 @@
+// src/services/partners/dashboard.js — what the partner dashboard pages show (also used by the team's partner page).
+import CommissionTransaction from '../../models/CommissionTransaction.js';
+import PartnerApplication from '../../models/PartnerApplication.js';
+import User from '../../models/User.js';
+import WithdrawalRequest from '../../models/WithdrawalRequest.js';
+import { ensureReferralCoupon, inviteLink } from '../../utils/loyalty.js';
+import { levelStatus, monthOf, previousMonthOf, deliveredSalesByPartner } from './levels.js';
+import { methodView } from './payouts.js';
+import { OPEN_WITHDRAWAL, challengeBoard, evaluatePartner, getPartnerSettings, isPartner, partnerBalance, roundMoney, activeBoost, baseRateFor, maskName, tierFor } from './program.js';
+import { DAY, oid, orderRef } from './shared.js';
+import { effectiveTabs } from './view.js';
+
+/** Delivered sales per Cairo month for the last `count` months (oldest first). */
+export const monthlyDelivered = async (partnerId, count = 5, now = new Date()) => {
+  const months = [];
+  let cursor = monthOf(now);
+  for (let i = 0; i < count; i += 1) {
+    months.unshift(cursor);
+    cursor = monthOf(new Date(+cursor.start - 1));
+  }
+  const rows = await CommissionTransaction.aggregate([
+    { $match: { partner: oid(partnerId), kind: 'order', status: 'available', availableAt: { $gte: months[0].start, $lt: months.at(-1).end } } },
+    { $group: { _id: { $dateToString: { format: '%Y-%m', date: '$availableAt', timezone: 'Africa/Cairo' } }, sales: { $sum: '$base' } } },
+  ]);
+  return months.map((m) => ({ month: m.key, sales: roundMoney(rows.find((r) => r._id === m.key)?.sales ?? 0) }));
+};
+
+export const buildHome = async (user) => {
+  const settings = await getPartnerSettings();
+  const suspended = !isPartner(user);
+  const month = monthOf();
+  const lastMonth = previousMonthOf();
+  const tabsBoard = effectiveTabs(user, settings);
+  // What a new or paid prize changes: the balance, the boost in the rate, and the challenge cards.
+  const withPrizes = () => Promise.all([
+    partnerBalance(user._id),
+    rateView(user, settings),
+    tabsBoard.challenges ? challengeBoard(user) : [],
+  ]);
+  const { homeExtras } = await import('./campaigns/index.js');
+  // Everything is read at once; the prizes part is read again only when the recount changed something.
+  const [changed, prizes, coupon, extras, level, months, placed, ordersEver, orders, lastSales] = await Promise.all([
+    suspended ? false : evaluatePartner(user._id),
+    withPrizes(),
+    ensureReferralCoupon(user),
+    homeExtras(user, user.partner?.locale === 'en' ? 'en' : 'ar'),
+    levelStatus(user, settings),
+    monthlyDelivered(user._id),
+    CommissionTransaction.aggregate([
+      { $match: { partner: oid(user._id), kind: 'order', status: { $ne: 'reversed' }, createdAt: { $gte: month.start, $lt: month.end } } },
+      { $group: { _id: null, orders: { $sum: 1 }, sales: { $sum: '$base' } } },
+    ]),
+    CommissionTransaction.countDocuments({ partner: user._id, kind: 'order' }),
+    recentOrders(user._id, 8),
+    deliveredSalesByPartner(lastMonth.start, lastMonth.end, [user._id]),
+  ]);
+  const [balance, rate, board] = changed ? await withPrizes() : prizes;
+  const delivered = level.monthSales;
+  const previous = lastSales.get(String(user._id)) ?? 0;
+  const challenges = board.slice(0, 3);
+  const levelUp = levelUpNotice(user, settings);
+  return {
+    state: suspended ? 'suspended' : 'active',
+    flags: {
+      isNew: !user.partner?.portalActivatedAt,
+      noSales: ordersEver === 0,
+      suspended,
+      levelWarning: Boolean(level.warning),
+      personalRate: rate.source === 'personal',
+      levelUp: Boolean(levelUp),
+    },
+    suspension: suspended ? { reason: user.partner?.suspendReason ?? '', at: user.partner?.suspendedAt ?? null } : null,
+    name: user.name,
+    code: coupon.code,
+    link: inviteLink(coupon.code),
+    discount: { type: coupon.discountType, value: coupon.discountValue },
+    rate,
+    balance: {
+      available: balance.available,
+      onTheWay: balance.pending,
+      withdrawn: balance.withdrawn,
+      inWithdrawal: balance.inWithdrawal,
+      earned: balance.earned,
+    },
+    minWithdrawal: settings.partnerMinWithdrawal,
+    payoutDays: settings.partnerPayoutDays ?? 3,
+    month: {
+      key: month.key,
+      start: month.start,
+      end: month.end,
+      /** Delivered this month: what level progress counts. */
+      sales: delivered,
+      /** Placed with the code this month and not cancelled. */
+      placedSales: roundMoney(placed[0]?.sales ?? 0),
+      orders: placed[0]?.orders ?? 0,
+      previousSales: previous,
+      changePercent: previous > 0 ? Math.round(((delivered - previous) / previous) * 100) : null,
+    },
+    months,
+    level,
+    levelUp,
+    challenges,
+    todo: extras.todo,
+    banner: extras.banner,
+    recentOrders: orders,
+    tabs: tabsBoard,
+    view: user.partner?.view || 'full',
+  };
+};
+
+export const buildLevels = async (user) => {
+  const settings = await getPartnerSettings();
+  const [level, rate] = await Promise.all([levelStatus(user, settings), rateView(user, settings)]);
+  const discount = (await ensureReferralCoupon(user)).discountValue;
+  return { ...level, rate, discount, tabs: effectiveTabs(user, settings) };
+};
+
+export const buildMoney = async (user, { filter = 'all', page = 1, limit = 20 } = {}) => {
+  const settings = await getPartnerSettings();
+  const payoutDays = settings.partnerPayoutDays ?? 3;
+  const take = page * limit;
+  const ledgerFilter = { partner: user._id };
+  if (filter === 'onway') ledgerFilter.status = 'pending';
+  if (filter === 'available') ledgerFilter.status = { $in: ['available', 'holding'] };
+  const wantLedger = filter !== 'withdrawals';
+  const wantWithdrawals = filter === 'all' || filter === 'withdrawals';
+
+  const [balance, ledger, ledgerTotal, withdrawals, withdrawalTotal, open] = await Promise.all([
+    partnerBalance(user._id),
+    wantLedger
+      ? CommissionTransaction.find(ledgerFilter)
+          .sort({ createdAt: -1 })
+          .limit(take)
+          .populate('buyer', 'name')
+          .populate('order', 'orderStatus deliveredAt')
+          .populate({ path: 'award', select: 'challenge', populate: { path: 'challenge', select: 'nameAr nameEn' } })
+          .lean()
+      : [],
+    wantLedger ? CommissionTransaction.countDocuments(ledgerFilter) : 0,
+    wantWithdrawals ? WithdrawalRequest.find({ partner: user._id }).sort({ createdAt: -1 }).limit(take).lean() : [],
+    wantWithdrawals ? WithdrawalRequest.countDocuments({ partner: user._id }) : 0,
+    WithdrawalRequest.findOne({ partner: user._id, status: { $in: OPEN_WITHDRAWAL } }).sort({ createdAt: -1 }).lean(),
+  ]);
+  const merged = [...ledger.map(ledgerRow), ...withdrawals.map((w) => withdrawalRow(w, payoutDays))].sort((a, b) => +new Date(b.at) - +new Date(a.at));
+  const total = ledgerTotal + withdrawalTotal;
+  const methods = (user.partner?.payoutMethods ?? []).map(methodView);
+  return {
+    state: isPartner(user) ? 'active' : 'suspended',
+    balance: { available: balance.available, onTheWay: balance.pending, withdrawn: balance.withdrawn, inWithdrawal: balance.inWithdrawal, earned: balance.earned },
+    minWithdrawal: settings.partnerMinWithdrawal,
+    payoutDays,
+    /** false when the balance is under the minimum or a request is already open */
+    canWithdraw: balance.available >= settings.partnerMinWithdrawal && !open,
+    shortBy: balance.available >= settings.partnerMinWithdrawal ? 0 : roundMoney(settings.partnerMinWithdrawal - balance.available),
+    openWithdrawal: open ? withdrawalRow(open, payoutDays) : null,
+    payoutMethods: methods,
+    filter,
+    rows: merged.slice((page - 1) * limit, page * limit),
+    page,
+    limit,
+    total,
+    pages: Math.max(1, Math.ceil(total / limit)),
+  };
+};
+
+export const buildAccount = async (user) => {
+  const coupon = await ensureReferralCoupon(user);
+  const fullUser = await User.findById(user._id).select('+password passwordChangedAt name email phone createdAt authProvider').lean();
+  const social = await socialOf(user);
+  return {
+    name: fullUser.name,
+    email: /@oauth\./i.test(fullUser.email) ? '' : fullUser.email,
+    phone: fullUser.phone || '',
+    since: user.partner?.since ?? null,
+    code: coupon.code,
+    ...social,
+    locale: user.partner?.locale || 'ar',
+    emailPrefs: { campaigns: user.partner?.emailPrefs?.campaigns !== false, challenges: user.partner?.emailPrefs?.challenges !== false },
+    /** false = signs in with Google or Facebook, so there is no password to change */
+    hasPassword: Boolean(fullUser.password),
+    passwordChangedAt: fullUser.passwordChangedAt ?? null,
+    payoutMethods: (user.partner?.payoutMethods ?? []).map(methodView),
+    minWithdrawal: (await getPartnerSettings()).partnerMinWithdrawal,
+    state: isPartner(user) ? 'active' : 'suspended',
+  };
+};
+
+
+/** The rate the partner earns now, and where it comes from. */
+export const rateView = async (user, settings) => {
+  const boost = await activeBoost(user._id);
+  const tierOn = Boolean(settings.partnersHub?.tiersEnabled);
+  const tier = tierOn ? tierFor(user, settings) : null;
+  const personal = user.partner?.commissionRate ?? null;
+  const base = baseRateFor(user, settings);
+  return {
+    base,
+    boost: boost.boost,
+    boostUntil: boost.until,
+    total: roundMoney(base + boost.boost),
+    levelRate: tier?.commissionRate ?? null,
+    personal,
+    /** What the base rate comes from: the level, the partner's own number, or the programme default. */
+    source: personal != null && (!tier || personal > tier.commissionRate) ? 'personal' : tier ? 'level' : 'default',
+  };
+};
+
+export const recentOrders = async (partnerId, limit) => {
+  const rows = await CommissionTransaction.find({ partner: partnerId, kind: 'order' })
+    .sort({ createdAt: -1 })
+    .limit(limit)
+    .populate('buyer', 'name')
+    .populate('order', 'orderStatus deliveredAt createdAt')
+    .lean();
+  return rows.map((row) => ({
+    _id: row._id,
+    orderId: row.order?._id ?? row.order ?? null,
+    orderRef: orderRef(row.order?._id ?? row.order),
+    createdAt: row.createdAt,
+    deliveredAt: row.order?.deliveredAt ?? null,
+    customer: maskName(row.buyer?.name),
+    base: row.base,
+    rate: row.rate,
+    commission: row.amount,
+    /** onway = not delivered yet · available = delivered, commission is yours · cancelled = order cancelled or returned */
+    state: rowState(row.status),
+  }));
+};
+
+/** The "you moved up" dialog: shown once, for two weeks after the move. */
+export const levelUpNotice = (user, settings) => {
+  const { tierSince, tierFrom, tierSeenAt, tier } = user.partner ?? {};
+  if (!settings.partnersHub?.tiersEnabled || !tierSince || !tierFrom) return null;
+  if (Date.now() - +new Date(tierSince) > 14 * DAY) return null;
+  if (tierSeenAt && +new Date(tierSeenAt) >= +new Date(tierSince)) return null;
+  const from = settings.partnerTiers.find((t) => t.key === tierFrom);
+  const to = settings.partnerTiers.find((t) => t.key === tier);
+  if (!from || !to || to.minMonthlySales <= from.minMonthlySales) return null;
+  return {
+    from: { key: from.key, nameAr: from.nameAr, nameEn: from.nameEn, commissionRate: from.commissionRate },
+    to: { key: to.key, nameAr: to.nameAr, nameEn: to.nameEn, commissionRate: to.commissionRate },
+    at: tierSince,
+    keptUntil: user.partner.tierKeptUntil ?? null,
+  };
+};
+
+export const ledgerRow = (row) => ({
+  _id: row._id,
+  type: row.kind,
+  at: row.createdAt,
+  amount: row.amount,
+  state: rowState(row.status),
+  note: row.note || '',
+  orderId: row.order?._id ?? null,
+  orderRef: orderRef(row.order?._id),
+  orderState: row.order?.orderStatus ?? null,
+  deliveredAt: row.order?.deliveredAt ?? null,
+  availableAt: row.availableAt,
+  base: row.base,
+  rate: row.rate,
+  // A boost campaign pays a higher rate on some lines: show the blended rate as rate + extra.
+  boost: row.lines?.length && row.base > 0 ? Math.max(0, Math.round((row.amount / row.base * 100 - (row.rate ?? 0)) * 10) / 10) : row.boost,
+  customer: row.buyer ? maskName(row.buyer.name) : null,
+  challenge: row.award?.challenge ? { nameAr: row.award.challenge.nameAr, nameEn: row.award.challenge.nameEn } : null,
+  reference: null,
+  method: null,
+  dueAt: null,
+});
+
+export const withdrawalRow = (w, payoutDays) => ({
+  _id: w._id,
+  type: 'withdrawal',
+  at: w.createdAt,
+  amount: -w.amount,
+  /** requested → approved → paid, or rejected */
+  state: { pending: 'requested', approved: 'approved', paid: 'paid', rejected: 'rejected' }[w.status],
+  note: w.status === 'rejected' ? w.adminNote : '',
+  orderId: null,
+  orderRef: null,
+  orderState: null,
+  deliveredAt: null,
+  availableAt: null,
+  base: null,
+  rate: null,
+  boost: 0,
+  customer: null,
+  challenge: null,
+  reference: w.reference || null,
+  method: { type: w.method?.type, last4: String(w.method?.account || '').slice(-4) },
+  dueAt: ['pending', 'approved'].includes(w.status) ? new Date(+w.createdAt + payoutDays * DAY) : null,
+  paidAt: w.paidAt,
+  canCancel: w.status === 'pending',
+});
+
+export const socialOf = async (user) => {
+  const application = await PartnerApplication.findOne({ user: user._id, status: 'approved' }).sort({ createdAt: -1 }).select('instagram facebook whatsapp').lean();
+  return {
+    instagram: user.partner?.instagram || application?.instagram || '',
+    facebook: user.partner?.facebook || application?.facebook || '',
+  };
+};
+
+export const rowState = (status) => (status === 'pending' ? 'onway' : status === 'reversed' ? 'cancelled' : 'available');
+
+// ── Home ──

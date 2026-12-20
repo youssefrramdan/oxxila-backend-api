@@ -256,7 +256,7 @@ export const couponSnapshot = (coupon) => ({
  */
 export const recordOrderPoints = async (order) => {
   // Certified-partner commission is independent of the points program being on.
-  void import('./partners.js').then((m) => m.recordOrderCommission(order));
+  void import('../services/partners/program.js').then((m) => m.recordOrderCommission(order));
   try {
     if (!order?.user) return;
     const settings = await getLoyaltySettings();
@@ -391,10 +391,10 @@ export const reconcileOrderPoints = async (orderOrId) => {
             .select('user orderStatus paymentStatus couponId couponUsageReleasedAt')
             .lean();
     if (!order) return;
-    void import('./partners.js').then((m) => m.reconcileOrderCommission(order._id));
+    void import('../services/partners/program.js').then((m) => m.reconcileOrderCommission(order._id));
     // PR orders: tell the partner when it ships. Sales campaigns: recount the code's orders.
     void import('./prOrders.js').then((m) => m.afterPrOrderChange(order._id));
-    void import('./partnerCampaigns.js').then((m) => m.onOrderChanged(order._id));
+    void import('../services/partners/campaigns/index.js').then((m) => m.onOrderChanged(order._id));
 
     const reversed = REVERSE_STATUSES.has(order.orderStatus) || order.paymentStatus === 'refunded';
     const confirmed = !reversed && CONFIRM_STATUSES.has(order.orderStatus);

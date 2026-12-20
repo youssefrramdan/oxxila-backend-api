@@ -26,7 +26,7 @@ import couponRouter from "./routes/coupon.routes.js";
 import promotionRouter from "./routes/promotion.routes.js";
 import topBarRouter from "./routes/topBar.routes.js";
 import loyaltyRouter from "./routes/loyalty.routes.js";
-import partnersRouter from "./routes/partners.routes.js";
+import partnersRouter from "./routes/partners/index.js";
 import shippingAdminRouter from "./routes/shipping.admin.routes.js";
 import shippingRouter from "./routes/shipping.routes.js";
 import cartRouter from "./routes/cart.routes.js";

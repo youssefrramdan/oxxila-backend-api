@@ -3,7 +3,7 @@
 // Styled .xlsx of the customers list (same look as the partners report): a summary sheet,
 // one row per customer with every phone on file, and one row per saved address.
 import ExcelJS from 'exceljs';
-import { addSheet } from './partnersExcel.js';
+import { addSheet } from '../services/partners/excel.js';
 
 const EGP = '#,##0.00 "ج.م"';
 const DATE = 'yyyy-mm-dd';

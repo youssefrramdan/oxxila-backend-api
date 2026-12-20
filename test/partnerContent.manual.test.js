@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { isValidLink, normalizeHandle, parseLink, resolveFormat } from '../src/services/partnerContent/manual.js';
+import { isValidLink, normalizeHandle, parseLink, resolveFormat } from '../src/services/partners/content/manual.js';
 
 test('instagram: reel, post and story links are normalized', () => {
   const a = parseLink('https://www.instagram.com/reel/CxYz123abc/?igsh=abc&utm=1#x');

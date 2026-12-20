@@ -1,11 +1,11 @@
 import assert from 'node:assert/strict';
 import crypto from 'node:crypto';
 import { test } from 'node:test';
-import { applyRead, parseAiResponse, toCount } from '../src/services/partnerContent/ai.js';
-import { mapFbMention, codeCandidates } from '../src/services/partnerContent/metaFacebook.js';
-import { igFormat, mapIgMedia } from '../src/services/partnerContent/metaInstagram.js';
-import { verifyHandshake, verifySignature } from '../src/services/partnerContent/metaStories.js';
-import { mergeStats } from '../src/services/partnerContent/stats.js';
+import { applyRead, parseAiResponse, toCount } from '../src/services/partners/content/ai.js';
+import { mapFbMention, codeCandidates } from '../src/services/partners/content/metaFacebook.js';
+import { igFormat, mapIgMedia } from '../src/services/partners/content/metaInstagram.js';
+import { verifyHandshake, verifySignature } from '../src/services/partners/content/metaStories.js';
+import { mergeStats } from '../src/services/partners/content/stats.js';
 
 test('toCount reads the ways a screenshot writes numbers', () => {
   assert.equal(toCount(1234), 1234);

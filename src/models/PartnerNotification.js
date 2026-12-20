@@ -1,7 +1,7 @@
 // src/models/PartnerNotification.js
 //
 // One line in a partner's bell. Only the event and its numbers are stored; the dashboard writes the
-// sentence in the partner's language. Written through utils/notifyPartner.js.
+// sentence in the partner's language. Written through services/partners/notify.js.
 import mongoose from 'mongoose';
 
 const partnerNotificationSchema = new mongoose.Schema(

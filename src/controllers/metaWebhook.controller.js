@@ -4,7 +4,7 @@
 // META_WEBHOOK_VERIFY_TOKEN; the POST checks the X-Hub-Signature-256 against FACEBOOK_APP_SECRET.
 import LoyaltySettings from '../models/LoyaltySettings.js';
 import logger from '../config/logger.js';
-import { handleWebhook, verifyHandshake, verifySignature } from '../services/partnerContent/metaStories.js';
+import { handleWebhook, verifyHandshake, verifySignature } from '../services/partners/content/metaStories.js';
 
 export const metaHandshake = (req, res) => {
   const challenge = verifyHandshake(req.query, process.env.META_WEBHOOK_VERIFY_TOKEN);
