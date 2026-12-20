@@ -40,7 +40,7 @@ export const buildHome = async (user) => {
   const { homeExtras } = await import('./campaigns/index.js');
   // Everything is read at once; the prizes part is read again only when the recount changed something.
   const [changed, prizes, coupon, extras, level, months, placed, ordersEver, orders, lastSales] = await Promise.all([
-    suspended ? false : evaluatePartner(user._id),
+    suspended ? false : evaluatePartner(user._id, { user }),
     withPrizes(),
     ensureReferralCoupon(user),
     homeExtras(user, user.partner?.locale === 'en' ? 'en' : 'ar'),

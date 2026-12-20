@@ -11,7 +11,10 @@ dns.setServers(['8.8.8.8', '1.1.1.1']);
 
 const databaseConnection = async () => {
   try {
-    const conn = await mongoose.connect(process.env.MONGO_URI, isSafeLocal() ? { autoIndex: false, autoCreate: false } : {});
+    // A page asks several things at once. Keep connections open and ready, so a request never waits for a new one
+    // (opening one to a remote database takes one to three seconds).
+    const pool = { minPoolSize: 20, maxIdleTimeMS: 0 };
+    const conn = await mongoose.connect(process.env.MONGO_URI, isSafeLocal() ? { ...pool, autoIndex: false, autoCreate: false } : pool);
     logger.info(`Database connected: ${conn.connection.host}`);
   } catch (error) {
     logger.error(`Database connection failed: ${error.message}`);

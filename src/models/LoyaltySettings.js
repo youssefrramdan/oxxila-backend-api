@@ -131,17 +131,48 @@ const loyaltySettingsSchema = new mongoose.Schema(
   { timestamps: true }
 );
 
-loyaltySettingsSchema.statics.getSingleton = async function getSingleton() {
-  const existing = await this.findOne({ singletonKey: 'main' });
+// One read of the settings serves every request for a few seconds. Each caller gets its own copy, so a caller
+// that changes and saves it never touches what others read. Any write in this process clears the copy at once;
+// another process (or a write from outside the app) is seen after SETTINGS_TTL_MS at most.
+const SETTINGS_TTL_MS = 10_000;
+let cached = null; // { doc, at } or { pending }
+
+const loadSingleton = async (Model) => {
+  const existing = await Model.findOne({ singletonKey: 'main' });
   if (existing) return existing;
   try {
-    return await this.create({ singletonKey: 'main' });
+    return await Model.create({ singletonKey: 'main' });
   } catch (error) {
     // Two first requests raced to create it — read the winner.
-    if (error?.code === 11000) return this.findOne({ singletonKey: 'main' });
+    if (error?.code === 11000) return Model.findOne({ singletonKey: 'main' });
     throw error;
   }
 };
+
+export const clearSettingsCache = () => {
+  cached = null;
+};
+
+loyaltySettingsSchema.statics.getSingleton = async function getSingleton() {
+  if (cached?.doc && Date.now() - cached.at < SETTINGS_TTL_MS) return cached.doc.$clone();
+  if (!cached?.pending) {
+    const entry = { pending: loadSingleton(this) };
+    cached = entry;
+    entry.pending.then(
+      (doc) => {
+        if (cached === entry) cached = { doc, at: Date.now() };
+      },
+      () => {
+        if (cached === entry) cached = null;
+      }
+    );
+  }
+  return (await cached.pending).$clone();
+};
+
+for (const op of ['save', 'updateOne', 'updateMany', 'findOneAndUpdate', 'replaceOne', 'deleteOne', 'deleteMany', 'findOneAndDelete']) {
+  loyaltySettingsSchema.post(op, clearSettingsCache);
+}
 
 const LoyaltySettings = mongoose.model('LoyaltySettings', loyaltySettingsSchema);
 export default LoyaltySettings;

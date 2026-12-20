@@ -321,7 +321,7 @@ export const requireChallengesTab = asyncHandler(async (req, res, next) => {
 /** @route GET /api/v1/partners/me/challenges — the ones running now, grouped by the client. */
 export const myChallenges = asyncHandler(async (req, res) => {
   const { user, partnerSettings: settings } = req;
-  await evaluatePartner(user._id);
+  await evaluatePartner(user._id, { user });
   const now = new Date();
   const list = await challengesFor(user);
   const items = (await Promise.all(list.map((c) => partnerItem(user, c, settings, now)))).filter((i) => i && !(i.period === 'range' && i.ended));
@@ -364,7 +364,7 @@ const partnerRanking = async (user, challenge) => {
 /** @route GET /api/v1/partners/me/challenges/:id */
 export const myChallenge = asyncHandler(async (req, res) => {
   const { user, partnerSettings: settings } = req;
-  await evaluatePartner(user._id);
+  await evaluatePartner(user._id, { user });
   const mine = (await challengesFor(user)).find((c) => String(c._id) === req.params.id);
   const history = await ChallengeAward.find({ partner: user._id, challenge: req.params.id, status: { $ne: 'cancelled' } })
     .sort({ createdAt: -1 })

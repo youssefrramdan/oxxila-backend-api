@@ -6,8 +6,10 @@ import adminRoutes from './admin.js';
 import adminContentRoutes from './adminContent.js';
 import adminWorkRoutes from './adminWork.js';
 import meRoutes from './me.js';
+import { withRequestMemo } from '../../services/partners/requestMemo.js';
 
 const router = Router();
+router.use(withRequestMemo);
 
 // Public
 router.get('/program', optionalAuth, getProgram);

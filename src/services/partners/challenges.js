@@ -9,7 +9,7 @@ import ChallengeRound from '../../models/ChallengeRound.js';
 import Order from '../../models/Order.js';
 import PartnerChallenge from '../../models/PartnerChallenge.js';
 import User from '../../models/User.js';
-import { DELIVERED, commissionBase, getPartnerSettings, periodWindow, roundMoney, LIVE_ORDER } from './program.js';
+import { DELIVERED, commissionBase, getPartnerSettings, measure, periodWindow, roundMoney, LIVE_ORDER } from './program.js';
 import { oid } from './shared.js';
 
 
@@ -238,7 +238,8 @@ export const partnerItem = async (user, challenge, settings, now = new Date()) =
   const upcoming = win.start > now;
   const ended = win.end <= now;
   const [progress, awards] = await Promise.all([
-    upcoming ? { live: 0, delivered: 0 } : measureMany([user._id], challenge.metric, win.start, win.end, settings).then((m) => m.get(String(user._id))),
+    // `measure` gives the same numbers as measureMany for one partner, and shares this request's reads.
+    upcoming ? { live: 0, delivered: 0 } : measure(user._id, challenge.metric, win.start, win.end, settings),
     ChallengeAward.find({ partner: user._id, challenge: challenge._id, periodKey: win.key }).select('level status').lean(),
   ]);
   const levels = challenge.levels.map((lv, i) => ({

@@ -19,6 +19,7 @@ import PartnerChallenge from '../../models/PartnerChallenge.js';
 import ReturnRequest from '../../models/ReturnRequest.js';
 import User from '../../models/User.js';
 import WithdrawalRequest from '../../models/WithdrawalRequest.js';
+import { memo } from './requestMemo.js';
 import { oid } from './shared.js';
 
 export const roundMoney = (value) => Math.round((Number(value) || 0) * 100) / 100;
@@ -256,12 +257,14 @@ export const releaseDueCommissions = (partnerId = null) =>
 /** Challenges this partner takes part in (active, not hidden for them). */
 export const challengesFor = async (partner, { includeHidden = false } = {}) => {
   const hidden = new Set((partner.partner?.hiddenChallenges ?? []).map(String));
-  const list = await PartnerChallenge.find({
-    isActive: true,
-    $or: [{ audience: 'all' }, { audience: 'some', partners: partner._id }],
-  })
-    .sort({ sortOrder: 1, createdAt: 1 })
-    .lean();
+  const list = await memo(`challengesFor|${partner._id}`, () =>
+    PartnerChallenge.find({
+      isActive: true,
+      $or: [{ audience: 'all' }, { audience: 'some', partners: partner._id }],
+    })
+      .sort({ sortOrder: 1, createdAt: 1 })
+      .lean()
+  );
   return list
     .map((c) => ({ ...c, hiddenForPartner: c.audience === 'all' && hidden.has(String(c._id)) }))
     .filter((c) => includeHidden || !c.hiddenForPartner);
@@ -284,7 +287,10 @@ export const measure = async (partnerId, metric, start, end, settings) => {
     ...LIVE_ORDER,
   };
   if (!settings.partnerSelfCommission) match.user = { $ne: oid(partnerId) };
-  const orders = await Order.find(match).select('user orderStatus subtotal discountAmount createdAt').lean();
+  // Read only: the same orders serve every metric counted over the same window in this request.
+  const orders = await memo(`measureOrders|${partnerId}|${+start}|${+end}|${Boolean(settings.partnerSelfCommission)}`, () =>
+    Order.find(match).select('user orderStatus subtotal discountAmount createdAt').lean()
+  );
 
   if (metric === 'sales') {
     const sum = (list) => roundMoney(list.reduce((s, o) => s + commissionBase(o), 0));
@@ -293,11 +299,13 @@ export const measure = async (partnerId, metric, start, end, settings) => {
   if (metric === 'newCustomers') {
     const buyers = [...new Set(orders.filter((o) => o.user).map((o) => String(o.user)))];
     if (!buyers.length) return { live: 0, delivered: 0 };
-    const firsts = await Order.aggregate([
-      { $match: { user: { $in: buyers.map(oid) }, pr: null, ...LIVE_ORDER } },
-      { $sort: { createdAt: 1 } },
-      { $group: { _id: '$user', first: { $first: '$_id' } } },
-    ]);
+    const firsts = await memo(`firstOrders|${[...buyers].sort().join(',')}`, () =>
+      Order.aggregate([
+        { $match: { user: { $in: buyers.map(oid) }, pr: null, ...LIVE_ORDER } },
+        { $sort: { createdAt: 1 } },
+        { $group: { _id: '$user', first: { $first: '$_id' } } },
+      ])
+    );
     const firstIds = new Set(firsts.map((f) => String(f.first)));
     const firstOrders = orders.filter((o) => firstIds.has(String(o._id)));
     return {
@@ -350,11 +358,12 @@ const settleAward = async (award, { live, delivered }, settings) => {
  * pending awards). Creates, pays or cancels awards. Never throws.
  * Returns whether an award may have changed (true also when the recount failed half way).
  */
-export const evaluatePartner = async (partnerId) => {
+export const evaluatePartner = async (partnerId, { user = null } = {}) => {
   let changed = false;
   try {
+    // `user`: the partner already read in this request (with `partner`), saves one read.
     const [partner, settings] = await Promise.all([
-      User.findById(partnerId).select('partner').lean(),
+      user?.partner && String(user._id) === String(partnerId) ? user : User.findById(partnerId).select('partner').lean(),
       getPartnerSettings(),
     ]);
     if (!partner) return false;

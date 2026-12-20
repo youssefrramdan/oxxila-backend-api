@@ -46,19 +46,22 @@ const oneCard = async (req, task) => {
 
 /** @route GET /api/v1/partners/me/deliveries */
 export const myDeliveries = asyncHandler(async (req, res) => {
-  const settings = await getPartnerSettings();
-  await backfillDeliveries({ partnerId: req.user._id });
+  const [settings] = await Promise.all([getPartnerSettings(), backfillDeliveries({ partnerId: req.user._id })]);
   await settleWaiting(req.user._id);
+  // Everything below only reads, so it runs at once.
   const lang = langOf(req.user, req.query);
-  const cards = await taskCards(req.user._id, { lang, settings });
+  const [cards, waiting, delivered] = await Promise.all([
+    taskCards(req.user._id, { lang, settings }),
+    PartnerContent.countDocuments({ partner: req.user._id, status: 'awaiting_partner' }),
+    deliveredList(req.user._id),
+  ]);
   const shown = cards.filter((c) => c.delivery.state !== 'done' && c.delivery.state !== 'quit' && c.delivery.state !== 'missed');
   const meta = cfg(settings).meta ?? {};
-  const waiting = await PartnerContent.countDocuments({ partner: req.user._id, status: 'awaiting_partner' });
   sendResponse(res, {
     message: 'Deliveries',
     data: {
       due: shown,
-      delivered: await deliveredList(req.user._id),
+      delivered,
       counts: {
         due: shown.filter((c) => ['due', 'late', 'changes'].includes(c.delivery.state)).length + waiting,
         review: shown.filter((c) => c.delivery.state === 'in_review').length,
