@@ -147,7 +147,6 @@ export const requiredText = (anyOf, count, lang = 'ar') => {
 // ── Database ──
 
 const KINDS = { campaign: CampaignEntry, batch: PrRequest };
-export const modelOf = (kind) => KINDS[kind];
 export const parentModelOf = (kind) => (kind === 'campaign' ? PartnerCampaign : PrBatch);
 export const parentIdOf = (kind, doc) => (kind === 'campaign' ? doc.campaign : doc.batch);
 

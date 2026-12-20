@@ -100,16 +100,6 @@ export const discardUploads = (req) => {
   for (const list of Object.values(req.files ?? {})) for (const f of list) fs.rm(f.path, { force: true }, () => {});
 };
 
-/** Wrap a handler so unclaimed temp files go away when it throws. */
-export const cleanOnError = (handler) => async (req, res, next) => {
-  try {
-    await handler(req, res, next);
-  } catch (error) {
-    discardUploads(req);
-    next(error);
-  }
-};
-
 const sizeLimitMb = (kind, mime, limits) => {
   if (isVideo(mime)) return limits.videoMb ?? 200;
   if (kind === 'screenshot' || kind === 'problem') return limits.screenshotMb ?? 10;
