@@ -5,7 +5,6 @@ import { protectedRoutes } from '../middlewares/auth.middleware.js';
 import { rateLimit } from '../middlewares/rateLimit.middleware.js';
 import {
   changePasswordValidator,
-  firstPasswordValidator,
   registerValidator,
   loginValidator,
   forgetPasswordValidator,
@@ -35,7 +34,6 @@ router.post(
   changePasswordValidator,
   auth.changePassword
 );
-router.post('/first-password', protectedRoutes, firstPasswordValidator, auth.setFirstPassword);
 
 router.post('/forgot-password', forgetPasswordValidator, auth.forgetPassword);
 router.get('/reset-password/:token', verifyResetTokenValidator, auth.verifyResetToken);

@@ -100,38 +100,16 @@ export const applicationReceivedEmail = ({ locale = 'ar', name, whatsapp, instag
   });
 };
 
-/**
- * Accepted. `signIn` is how they get in: 'temporary' (we opened the account: show the password),
- * 'store' (their store password) or 'social' (Google / Facebook account with no password).
- */
-export const partnerAcceptedEmail = ({ locale = 'ar', name, email, code, discount, rate, signIn, password, days, loginUrl }) => {
+/** Accepted: the code, and one button to the onboarding. They sign in with their store account. */
+export const partnerAcceptedEmail = ({ locale = 'ar', name, accountEmail, code, discount, rate, url }) => {
   const en = locale === 'en';
   const who = esc(firstName(name));
-  const temp = signIn === 'temporary';
-  const intro = {
-    temporary: en
-      ? 'We made you a dashboard with your code, sales and money. Sign in the first time with:'
-      : 'عملنالك لوحة فيها كودك ومبيعاتك وفلوسك. دي بيانات أول دخول:',
-    store: en ? 'Sign in with the same email and password as your store account.' : 'ادخل لوحتك بنفس الإيميل والباسورد بتوع حسابك في المتجر.',
-    social: en ? 'Sign in the same way as on the store, with Google or Facebook.' : 'ادخل لوحتك بنفس طريقة دخولك على المتجر: جوجل أو فيسبوك.',
-  }[signIn];
-  const second = {
-    temporary: [en ? 'Temporary password' : 'الباسورد المؤقت', esc(password), true],
-    store: [en ? 'Password' : 'الباسورد', en ? 'Your store password' : 'نفس باسورد المتجر'],
-    social: [en ? 'Sign in with' : 'الدخول', en ? 'Google or Facebook' : 'جوجل أو فيسبوك'],
-  }[signIn];
-  const note = {
-    temporary: en
-      ? `This password is for the first sign-in only and works for ${days} days. After that you choose your own.`
-      : `الباسورد ده لأول دخول بس وشغال ${days} أيام. بعدها هتختار باسورد بنفسك.`,
-    store: en ? 'Forgot the password? You can change it from the sign-in page.' : 'نسيت الباسورد؟ تقدر تغيّره من صفحة الدخول.',
-    social: en ? 'Choose the same account you use on the store.' : 'اختار نفس الحساب اللي بتدخل بيه على المتجر.',
-  }[signIn];
+  const signIn = accountEmail ? `<b dir="ltr">${esc(accountEmail)}</b>` : en ? 'your Facebook account' : 'حسابك على فيسبوك';
   return mail(en ? "You're in, and your code is ready" : 'اتقبلت، وكودك جاهز', {
     locale,
-    photo: temp ? 'cleanser' : 'serum',
+    photo: 'serum',
     foot: FOOT.ignore[locale],
-    body: `${ticket({ code, discount, rate, en })}${h1(en ? `Welcome ${who}, you're a partner now` : `أهلاً يا ${who}، بقيت شريك`)}${p(intro)}${rows([[en ? 'Email' : 'الإيميل', esc(email)], second], en)}${button(en ? 'Open your dashboard' : 'ادخل لوحتك', loginUrl)}${small(note)}`,
+    body: `${ticket({ code, discount, rate, en })}${h1(en ? `Welcome ${who}, you're a partner now` : `أهلاً يا ${who}، بقيت شريك`)}${p(en ? 'Your code works from now. Open your dashboard, and in one minute we will show you how you earn and when your money arrives.' : 'كودك شغال من دلوقتي. افتح لوحتك، وفي دقيقة هتعرف بتكسب إزاي وفلوسك بتوصلك إمتى.')}${button(en ? 'Open your dashboard' : 'افتح لوحتك', url)}${small(en ? `Sign in with your store account: ${signIn}` : `ادخل بحسابك على المتجر: ${signIn}`)}`,
   });
 };
 
@@ -220,17 +198,6 @@ export const teamMessageEmail = ({ locale = 'ar', name, title, body }) => {
     locale,
     foot: FOOT.ask[locale],
     body: `${h1(esc(title))}${p(en ? `Hi ${who},` : `أهلاً ${who}،`)}${paragraphs}${button(en ? 'Open your dashboard' : 'افتح لوحتك', dashUrl('/notifications'))}`,
-  });
-};
-
-/** Forgot password, asked from the partner login. */
-export const partnerResetEmail = ({ locale = 'ar', name, url, minutes }) => {
-  const en = locale === 'en';
-  const who = esc(firstName(name));
-  return mail(en ? 'Choose a new password' : 'اختار باسورد جديد', {
-    locale,
-    foot: en ? "If you didn't ask for this, ignore this email. Your password stays the same." : 'لو ماطلبتش ده، تجاهل الإيميل. الباسورد بتاعك هيفضل زي ما هو.',
-    body: `${h1(en ? `Hi ${who}` : `أهلاً يا ${who}`)}${p(en ? 'Tap the button to choose a new password for your partner account.' : 'دوس على الزرار واختار باسورد جديد لحساب الشريك بتاعك.')}${button(en ? 'Choose a new password' : 'اختار باسورد جديد', url)}${small(en ? `The link works for ${minutes} minutes and only once.` : `اللينك شغال ${minutes} دقيقة، ومرة واحدة بس.`)}`,
   });
 };
 

@@ -10,7 +10,6 @@ import ApiError from '../utils/apiError.js';
 import sendResponse from '../utils/apiResponse.js';
 import sendEmail from '../utils/email.js';
 import resetPasswordTemplate from '../utils/emailTemplates/resetPasswordTemplate.js';
-import { partnerResetEmail } from '../utils/emailTemplates/partnerTemplates.js';
 import { uniquePhones } from '../utils/phoneNumber.js';
 import {
   REFRESH_TTL_MS,
@@ -71,30 +70,8 @@ export const login = asyncHandler(async (req, res, next) => {
   if (!user.active) {
     return next(new ApiError('Your account has been deactivated', 403));
   }
-  // Accepted partners get a first password by email that stops working after a few days.
-  if (user.mustChangePassword && user.tempPasswordExpires && user.tempPasswordExpires < new Date()) {
-    return next(new ApiError('The temporary password has expired', 403, { code: 'TEMP_PASSWORD_EXPIRED' }));
-  }
 
   sendResponse(res, { message: 'Logged in successfully', data: await startSession(res, user) });
-});
-
-/**
- * @desc    Replace a temporary password with the owner's own (first login of an accepted partner)
- * @route   POST /api/v1/auth/first-password
- * @access  Private
- */
-export const setFirstPassword = asyncHandler(async (req, res, next) => {
-  const user = await User.findById(req.user._id).select('+password');
-  if (!user.mustChangePassword) return next(new ApiError('This account already has its own password', 409));
-  if (await user.comparePassword(req.body.newPassword)) {
-    return next(new ApiError('Choose a password other than the temporary one', 400, { code: 'SAME_PASSWORD' }));
-  }
-  user.password = req.body.newPassword;
-  await user.save();
-  // Tokens from before the change stop working, so a new session starts here.
-  await RefreshToken.deleteMany({ userId: user._id });
-  sendResponse(res, { message: 'Password saved', data: await startSession(res, user) });
 });
 
 /**
@@ -194,17 +171,14 @@ export const forgetPassword = asyncHandler(async (req, res) => {
   await user.save({ validateBeforeSave: false });
 
   const base = (process.env.CLIENT_URL || 'http://localhost:3000').replace(/\/$/, '');
-  // Asked from the partner login: the link opens the page in the partner dashboard's look.
-  const resetUrl = `${base}${req.body.portal === 'partners' ? '/partners' : ''}/reset-password/${plainToken}`;
+  const resetUrl = `${base}/reset-password/${plainToken}`;
 
   try {
-    const mail = req.body.portal === 'partners'
-      ? partnerResetEmail({ locale: user.partner?.locale || 'ar', name: user.name, url: resetUrl, minutes: RESET_TOKEN_TTL_MIN })
-      : {
-          subject: 'Reset your Oxxila password',
-          html: resetPasswordTemplate(resetUrl, { name: user.name, expiresInMinutes: RESET_TOKEN_TTL_MIN }),
-        };
-    await sendEmail({ email: user.email, ...mail });
+    await sendEmail({
+      email: user.email,
+      subject: 'Reset your Oxxila password',
+      html: resetPasswordTemplate(resetUrl, { name: user.name, expiresInMinutes: RESET_TOKEN_TTL_MIN }),
+    });
   } catch {
     user.passwordResetToken = undefined;
     user.passwordResetExpires = undefined;

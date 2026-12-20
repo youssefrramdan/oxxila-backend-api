@@ -1,7 +1,7 @@
 // src/controllers/partnerHub.controller.js
 //
-// Getting into the partner program: the public form, the team's answer, partners added by hand,
-// and the first login. Money, challenges and reports live in partners.controller.js.
+// Getting into the partner program: the application, the team's answer, partners added by hand,
+// and the onboarding. Everyone here already has a store account.
 import asyncHandler from 'express-async-handler';
 import Coupon from '../models/Coupon.js';
 import Order from '../models/Order.js';
@@ -15,8 +15,8 @@ import { ensureReferralCoupon, referralCodeBase } from '../utils/loyalty.js';
 import { notifyPartner } from '../utils/notifyPartner.js';
 import {
   findAccountByEmail,
-  openPartnerAccount,
-  partnerLoginUrl,
+  isPlaceholderEmail,
+  onboardingUrl,
   sendPartnerAccess,
   setPartnerCode,
 } from '../utils/partnerAccess.js';
@@ -35,7 +35,8 @@ const isPilot = (settings, userId) =>
 const canApply = (settings, userId) => Boolean(settings.partnersHub?.applicationsOpen) || isPilot(settings, userId);
 const reapplyDate = (application, settings) =>
   new Date(+new Date(application.reviewedAt) + (settings.partnersHub?.reapplyDays ?? 30) * DAY);
-const oauthPlaceholder = (email) => /@oauth\./i.test(String(email || ''));
+/** Partners sign in with a store account, so there has to be one before they are accepted. */
+const noAccount = () => new ApiError('This person has no store account yet', 409, { code: 'NO_ACCOUNT' });
 
 /** The newest application of an account (by account) or of a person with no account (by email). */
 const latestApplication = ({ userId, emailKey }) =>
@@ -63,33 +64,20 @@ export const getProgram = asyncHandler(async (req, res) => {
   });
 });
 
-/**
- * @route POST /api/v1/partners/apply — with or without a store account.
- * Never says whether an email has a store account: an email that already belongs to a partner gets
- * the same answer, and the owner gets their login email again.
- */
+/** @route POST /api/v1/partners/apply */
 export const applyToProgram = asyncHandler(async (req, res) => {
   const settings = await getPartnerSettings();
-  if (!canApply(settings, req.user?._id)) throw new ApiError('Applications are closed', 403, { code: 'CLOSED' });
+  const { user: account } = req;
+  if (!canApply(settings, account._id)) throw new ApiError('Applications are closed', 403, { code: 'CLOSED' });
+  if (account.role !== 'user') throw new ApiError('Only customer accounts can apply', 400, { code: 'ADMIN_ACCOUNT' });
+  if (isPartner(account)) throw new ApiError('This account is already a partner', 409, { code: 'ALREADY_PARTNER' });
+  if (account.partner?.status === 'suspended') throw new ApiError('This partner account is paused. Contact us.', 403, { code: 'SUSPENDED' });
 
   const data = pick(req.body, APPLICATION_FIELDS);
-  let account = null;
-  if (req.user) {
-    if (req.user.role !== 'user') throw new ApiError('Only customer accounts can apply', 400, { code: 'ADMIN_ACCOUNT' });
-    if (isPartner(req.user)) throw new ApiError('This account is already a partner', 409, { code: 'ALREADY_PARTNER' });
-    if (req.user.partner?.status === 'suspended') throw new ApiError('This partner account is paused. Contact us.', 403, { code: 'SUSPENDED' });
-    account = req.user;
-    // The answer goes to the account's own address, not to whatever was typed.
-    if (!oauthPlaceholder(account.email)) Object.assign(data, { email: account.email, emailKey: account.email });
-  } else {
-    account = await findAccountByEmail(data.email, data.emailKey);
-    if (isPartner(account)) {
-      void sendPartnerAccess(account._id);
-      return sendResponse(res, { statusCode: 201, message: 'Application sent', data: { reviewDays: settings.partnersHub?.reviewDays ?? 3 } });
-    }
-  }
+  // The answer goes to the account's own address, not to whatever was typed.
+  if (!isPlaceholderEmail(account.email)) Object.assign(data, { email: account.email, emailKey: account.email });
 
-  const last = await latestApplication({ userId: account?._id, emailKey: data.emailKey });
+  const last = await latestApplication({ userId: account._id, emailKey: data.emailKey });
   if (last?.status === 'pending') throw new ApiError('Your application is already being reviewed', 409, { code: 'PENDING' });
   if (last?.status === 'rejected' && reapplyDate(last, settings) > new Date()) {
     throw new ApiError('You can apply again later', 409, { code: 'REAPPLY_LATER', details: { reapplyAt: reapplyDate(last, settings) } });
@@ -97,7 +85,7 @@ export const applyToProgram = asyncHandler(async (req, res) => {
 
   let application;
   try {
-    application = await PartnerApplication.create({ ...data, user: account?._id ?? null });
+    application = await PartnerApplication.create({ ...data, user: account._id });
   } catch (error) {
     if (error?.code === 11000) throw new ApiError('Your application is already being reviewed', 409, { code: 'PENDING' });
     throw error;
@@ -116,19 +104,6 @@ export const applyToProgram = asyncHandler(async (req, res) => {
   sendResponse(res, { statusCode: 201, message: 'Application sent', data: { reviewDays } });
 });
 
-/** @route POST /api/v1/partners/resend { email } — "the email didn't arrive". Same answer for any email. */
-export const resendAccess = asyncHandler(async (req, res) => {
-  const account = await findAccountByEmail(req.body.email, req.body.emailKey);
-  // An account with its own address, or one found through the address written in the application.
-  const viaApplication = account
-    ? null
-    : await PartnerApplication.findOne({ emailKey: req.body.emailKey, status: 'approved' }).sort({ createdAt: -1 }).select('user').lean();
-  const user = account ?? (viaApplication?.user ? await User.findById(viaApplication.user).select('partner') : null);
-  const last = user?.partner?.portalInvitedAt;
-  if (isPartner(user) && (!last || Date.now() - new Date(last).getTime() > 60_000)) void sendPartnerAccess(user._id);
-  sendResponse(res, { message: 'If this email belongs to a partner, the email is on its way' });
-});
-
 // ── Signed-in account ──
 
 /** @route GET /api/v1/partners/hub — what this account can do: apply, wait, or open the dashboard. */
@@ -145,7 +120,6 @@ export const getHubState = asyncHandler(async (req, res) => {
       suspended: !partner && req.user.partner?.status === 'suspended',
       /** Accepted but has not opened the dashboard yet: the store account shows the good news. */
       isNew: partner && !req.user.partner?.portalActivatedAt,
-      mustChangePassword: Boolean(req.user.mustChangePassword),
       applicationsOpen: canApply(settings, req.user._id),
       application: application
         ? {
@@ -159,10 +133,6 @@ export const getHubState = asyncHandler(async (req, res) => {
     },
   });
 });
-
-/** Dashboard routes: an account on its temporary password has to choose its own first. */
-export const requireOwnPassword = (req, res, next) =>
-  next(req.user.mustChangePassword ? new ApiError('Choose your own password first', 403, { code: 'MUST_CHANGE_PASSWORD' }) : undefined);
 
 /** @route GET /api/v1/partners/me/shell — name, code and rate around every dashboard page. */
 export const getShell = asyncHandler(async (req, res) => {
@@ -203,7 +173,7 @@ export const getShell = asyncHandler(async (req, res) => {
   });
 });
 
-/** @route POST /api/v1/partners/me/welcome — the partner finished the welcome page. */
+/** @route POST /api/v1/partners/me/welcome — the onboarding was finished or skipped; it never shows again. */
 export const finishWelcome = asyncHandler(async (req, res) => {
   if (!isPartner(req.user)) throw new ApiError('This account is not a partner', 403, { code: 'NOT_PARTNER' });
   await User.updateOne(
@@ -258,7 +228,7 @@ const orderFacts = async (ids) => {
 const accountView = (user, facts) => ({
   _id: user._id,
   name: user.name,
-  email: oauthPlaceholder(user.email) ? '' : user.email,
+  email: isPlaceholderEmail(user.email) ? '' : user.email,
   phone: user.phone || '',
   code: user.referralCode ?? null,
   isPartner: isPartner(user),
@@ -345,8 +315,8 @@ export const approveApplication = asyncHandler(async (req, res) => {
   try {
     user = claimed.user ? await User.findById(claimed.user) : await findAccountByEmail(claimed.email, claimed.emailKey);
     if (user && isPartner(user)) throw new ApiError('This account is already a partner', 409, { code: 'ALREADY_PARTNER' });
+    if (!user) throw noAccount();
     await checkTerms(req.body, user);
-    user ??= await openPartnerAccount({ name: claimed.name, emailKey: claimed.emailKey, phone: claimed.whatsapp });
     // Saved before the email goes out: the email is sent to the address on the application.
     await PartnerApplication.updateOne({ _id: claimed._id }, { $set: { user: user._id } });
     emailed = await admitPartner(req, user, { source: 'application', locale: claimed.locale });
@@ -410,14 +380,12 @@ export const lookupAccount = asyncHandler(async (req, res) => {
   });
 });
 
-/** @route POST /api/v1/partners/users { userId } or { name, email, phone } + terms — add a partner directly. */
+/** @route POST /api/v1/partners/users { userId } + terms — add a partner directly. */
 export const addPartner = asyncHandler(async (req, res) => {
-  const { userId, name, email, emailKey, phone } = req.body;
-  let user = userId ? await User.findById(userId) : await findAccountByEmail(email, emailKey);
-  if (userId && !user) throw new ApiError('User not found', 404);
-  if (user && isPartner(user)) throw new ApiError('This account is already a partner', 409, { code: 'ALREADY_PARTNER' });
+  const user = await User.findById(req.body.userId);
+  if (!user) throw noAccount();
+  if (isPartner(user)) throw new ApiError('This account is already a partner', 409, { code: 'ALREADY_PARTNER' });
   await checkTerms(req.body, user);
-  user ??= await openPartnerAccount({ name, emailKey, phone });
   const emailed = await admitPartner(req, user, { source: 'admin' });
   // Their own request, if one was waiting, is answered by this.
   await PartnerApplication.updateMany(
@@ -432,7 +400,7 @@ export const addPartner = asyncHandler(async (req, res) => {
     resourceLabel: user.name || user.email,
     summary: 'Added a partner',
   });
-  sendResponse(res, { statusCode: 201, message: 'Partner added', data: { userId: user._id, emailed, loginUrl: partnerLoginUrl() } });
+  sendResponse(res, { statusCode: 201, message: 'Partner added', data: { userId: user._id, emailed, url: onboardingUrl() } });
 });
 
 /** @route POST /api/v1/partners/users/:id/invite { send } — the dashboard link; emails it when `send`. */
@@ -441,7 +409,7 @@ export const invitePartner = asyncHandler(async (req, res) => {
   if (!isPartner(user)) throw new ApiError('This account is not a partner', 404);
   const sent = req.body.send ? await sendPartnerAccess(user._id) : false;
   if (req.body.send && !sent) throw new ApiError('The email could not be sent', 502, { code: 'EMAIL_FAILED' });
-  sendResponse(res, { message: 'Invite', data: { url: partnerLoginUrl(), sent } });
+  sendResponse(res, { message: 'Invite', data: { url: onboardingUrl(), sent } });
 });
 
 /** @route POST /api/v1/partners/invites — email every partner who has not opened the dashboard yet. */

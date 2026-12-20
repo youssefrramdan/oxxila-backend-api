@@ -228,9 +228,6 @@ const userSchema = new Schema(
     passwordChangedAt: Date,
     passwordResetToken: { type: String, select: false },
     passwordResetExpires: { type: Date, select: false },
-    /** Account opened for an accepted partner: the emailed password works until this date, then must be replaced. */
-    mustChangePassword: { type: Boolean, default: false },
-    tempPasswordExpires: { type: Date, default: null },
 
     browsingHistory: {
       type: [
@@ -251,21 +248,8 @@ const userSchema = new Schema(
 userSchema.pre('save', async function () {
   if (!this.isModified('password') || !this.password) return;
   this.password = await bcrypt.hash(this.password, 12);
-  // Any password the owner or the team sets replaces the temporary one.
-  if (!this.$locals.temporaryPassword) {
-    this.mustChangePassword = false;
-    this.tempPasswordExpires = null;
-  }
   if (!this.isNew) this.passwordChangedAt = Date.now() - 1000;
 });
-
-/** Give the account a password that only works for the first login. */
-userSchema.methods.setTemporaryPassword = function (password, expiresAt) {
-  this.$locals.temporaryPassword = true;
-  this.password = password;
-  this.mustChangePassword = true;
-  this.tempPasswordExpires = expiresAt;
-};
 
 userSchema.methods.comparePassword = async function (candidate) {
   // Google / Facebook accounts have no password.

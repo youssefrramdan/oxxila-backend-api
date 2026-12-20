@@ -17,8 +17,6 @@ import {
   lookupAccount,
   readNotifications,
   rejectApplication,
-  requireOwnPassword,
-  resendAccess,
 } from '../controllers/partnerHub.controller.js';
 import {
   hubCreate,
@@ -414,11 +412,6 @@ const consent = body('adsConsent').custom((v) => v === true).withMessage('Allow 
 const HOUR = 60 * 60 * 1000;
 // Mobile networks share one address between many people, so the per-address limits stay loose.
 const applyLimit = rateLimit({ max: 20, windowMs: HOUR });
-const resendLimit = [
-  rateLimit({ max: 20, windowMs: HOUR }),
-  rateLimit({ max: 5, windowMs: HOUR, key: (req) => String(req.body?.email || '').trim().toLowerCase() }),
-];
-
 const hubChallengeValidator = (optional) => {
   const maybe = (chain) => (optional ? chain.optional() : chain);
   return [
@@ -452,16 +445,14 @@ const hubChallengeValidator = (optional) => {
 
 // Public
 router.get('/program', optionalAuth, getProgram);
-router.post('/apply', applyLimit, optionalAuth, applicationValidator, applyToProgram);
-router.post('/resend', resendLimit, emailRules, validate, resendAccess);
 
 router.use(protectedRoutes);
 
 // Any signed-in account
+router.post('/apply', applyLimit, applicationValidator, applyToProgram);
 router.get('/hub', getHubState);
 
 // Partner
-router.use('/me', requireOwnPassword);
 router.get('/me/shell', getShell);
 router.post('/me/welcome', finishWelcome);
 router.get('/me/notifications', listNotifications);
@@ -587,11 +578,7 @@ router.get(
 router.post(
   '/users',
   requirePermission('partners', 'create'),
-  body('userId').optional().isMongoId(),
-  body('name').if(body('userId').not().exists()).isString().trim().isLength({ min: 2, max: 60 }).withMessage('Name must be 2-60 characters'),
-  body('email').if(body('userId').not().exists()).trim().isEmail().withMessage('Valid email is required').toLowerCase(),
-  body('emailKey').customSanitizer((_, { req }) => req.body.email).if(body('email').notEmpty()).normalizeEmail(),
-  body('phone').if(body('userId').not().exists()).customSanitizer((v) => normalizePhone(v)).matches(/^01[0125]\d{8}$/).withMessage('Enter an Egyptian mobile number (11 digits)'),
+  body('userId').isMongoId().withMessage('Choose the store account'),
   termsValidator,
   validate,
   addPartner

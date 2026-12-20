@@ -514,7 +514,7 @@ export const redeemReward = async (userId, rewardId) => {
 export const getPointsSummary = async (userId) => {
   await reconcilePendingPoints({ userId });
   const [user, pendingAgg, lifetimeAgg, welcomeRow] = await Promise.all([
-    User.findById(userId).select('pointsBalance referralCode referralCoupon onboarding partner.isPartner'),
+    User.findById(userId).select('pointsBalance referralCode referralCoupon onboarding partner.isPartner partner.status'),
     PointsTransaction.aggregate([
       { $match: { user: new mongoose.Types.ObjectId(String(userId)), status: 'pending' } },
       { $group: { _id: null, points: { $sum: '$points' } } },
@@ -540,5 +540,7 @@ export const getPointsSummary = async (userId) => {
     referralCode: user?.referralCode ?? null,
     rewardsTourSeenAt: user?.onboarding?.rewardsTourSeenAt ?? null,
     isPartner: Boolean(user?.partner?.isPartner),
+    /** Active or paused: a paused partner still opens the dashboard to withdraw. */
+    hasPartnerPortal: Boolean(user?.partner?.isPartner) || user?.partner?.status === 'suspended',
   };
 };
