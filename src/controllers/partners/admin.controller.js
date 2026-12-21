@@ -15,6 +15,7 @@ import User from '../../models/User.js';
 import WithdrawalRequest from '../../models/WithdrawalRequest.js';
 import { contactEmail } from '../../services/partners/access.js';
 import { overviewContent } from '../../services/partners/content/counts.js';
+import { ownPostsMany } from '../../services/partners/content/challengeMetric.js';
 import { commitment, commitmentMany, recentTasks } from '../../services/partners/content/delivery.js';
 import { buildAccount, buildHome, buildLevels, buildMoney, monthlyDelivered } from '../../services/partners/dashboard.js';
 import { deliveredSalesByPartner, endOfNextMonth, evaluateTier, levelStatus, monthOf, previousMonthOf, sortedTiers, tierForSales, tierIndex } from '../../services/partners/levels.js';
@@ -163,7 +164,7 @@ export const getOverview = asyncHandler(async (req, res) => {
 
 // ── Directory ──
 
-const SORTS = ['sales', 'name', 'since', 'level'];
+const SORTS = ['sales', 'name', 'since', 'level', 'active'];
 
 /** @route GET /api/v1/partners/directory?status=active|suspended|all&q&sort=sales|name|since|level&page&limit */
 export const listDirectory = asyncHandler(async (req, res) => {
@@ -186,7 +187,7 @@ export const listDirectory = asyncHandler(async (req, res) => {
   ]);
   const ids = users.map((u) => u._id);
   const month = monthOf();
-  const [placed, delivered, open, lastOrders] = await Promise.all([
+  const [placed, delivered, open, lastOrders, ownPosts] = await Promise.all([
     CommissionTransaction.aggregate([
       { $match: { partner: { $in: ids }, kind: 'order', status: { $ne: 'reversed' }, createdAt: { $gte: month.start, $lt: month.end } } },
       { $group: { _id: '$partner', sales: { $sum: '$base' }, orders: { $sum: 1 } } },
@@ -194,6 +195,7 @@ export const listDirectory = asyncHandler(async (req, res) => {
     deliveredSalesByPartner(month.start, month.end, ids),
     money ? WithdrawalRequest.aggregate([{ $match: { partner: { $in: ids }, status: { $in: OPEN_WITHDRAWAL } } }, { $group: { _id: '$partner', amount: { $sum: '$amount' } } }]) : [],
     CommissionTransaction.aggregate([{ $match: { partner: { $in: ids }, kind: 'order' } }, { $group: { _id: '$partner', at: { $max: '$createdAt' } } }]),
+    ownPostsMany(ids),
   ]);
   const balances = money ? new Map(await Promise.all(ids.map(async (id) => [String(id), await partnerBalance(id)]))) : null;
 
@@ -219,6 +221,8 @@ export const listDirectory = asyncHandler(async (req, res) => {
       /** Delivered this month: what level progress counts. */
       monthDelivered: delivered.get(id) ?? 0,
       lastOrderAt: lastOrders.find((r) => String(r._id) === id)?.at ?? null,
+      /** Approved posts on their own in the last 90 days. */
+      ownPosts: ownPosts.get(id) ?? 0,
       view: u.partner?.view || 'full',
       hasOwnTabs: Object.keys(ownTabChoices(u)).length > 0,
       opened: Boolean(u.partner?.portalActivatedAt),
@@ -227,6 +231,7 @@ export const listDirectory = asyncHandler(async (req, res) => {
   });
   const order = (a, b) => {
     if (sort === 'name') return String(a.name).localeCompare(String(b.name), 'ar');
+    if (sort === 'active') return b.ownPosts - a.ownPosts || b.monthSales - a.monthSales;
     if (sort === 'since') return +new Date(b.since ?? 0) - +new Date(a.since ?? 0);
     if (sort === 'level') return tierIndex(tiers, b.tier.key) - tierIndex(tiers, a.tier.key) || b.monthSales - a.monthSales;
     return b.monthSales - a.monthSales || String(a.name).localeCompare(String(b.name), 'ar');
@@ -311,6 +316,7 @@ export const getPartnerPage = asyncHandler(async (req, res) => {
     },
     suspension: isPartner(user) ? null : { reason: user.partner.suspendReason || '', at: user.partner.suspendedAt ?? null },
     commitment: await commitment(user._id),
+    ownPosts: (await ownPostsMany([user._id])).get(String(user._id)) ?? 0,
     tasks: canSeePartnerContent(req) ? await recentTasks(user._id) : null,
     terms: {
       tier: user.partner.tier || 'basic',

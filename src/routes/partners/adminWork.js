@@ -87,7 +87,7 @@ router.delete('/campaigns/:id', remove, idParam, deleteCampaign);
 for (const [name, handler] of [['open', openCampaign], ['close', closeCampaign], ['reopen', reopenCampaign], ['cancel', cancelCampaign], ['finish', finishCampaign], ['clone', cloneCampaign]]) {
   router.post(`/campaigns/:id/${name}`, name === 'clone' ? create : update, idParam, handler);
 }
-router.get('/campaigns/:id/entries', read, mongoId('id'), query('sort').optional().isIn(['sales', 'tier', 'date']), query('page').optional().toInt().isInt({ min: 1 }), query('limit').optional().toInt().isInt({ min: 1, max: 200 }), validate, listEntries);
+router.get('/campaigns/:id/entries', read, mongoId('id'), query('sort').optional().isIn(['sales', 'tier', 'date', 'active']), query('page').optional().toInt().isInt({ min: 1 }), query('limit').optional().toInt().isInt({ min: 1, max: 200 }), validate, listEntries);
 router.put(
   '/campaigns/:id/entries/:entryId',
   update,

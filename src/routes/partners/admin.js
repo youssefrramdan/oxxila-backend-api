@@ -109,7 +109,7 @@ router.get(
   '/directory',
   read,
   query('status').optional().isIn(['active', 'suspended', 'all']),
-  query('sort').optional().isIn(['sales', 'name', 'since', 'level']),
+  query('sort').optional().isIn(['sales', 'name', 'since', 'level', 'active']),
   validate,
   listDirectory
 );

@@ -47,8 +47,8 @@ export const buildHome = async (user) => {
     levelStatus(user, settings),
     monthlyDelivered(user._id),
     CommissionTransaction.aggregate([
-      { $match: { partner: oid(user._id), kind: 'order', status: { $ne: 'reversed' }, createdAt: { $gte: month.start, $lt: month.end } } },
-      { $group: { _id: null, orders: { $sum: 1 }, sales: { $sum: '$base' } } },
+      { $match: { partner: oid(user._id), kind: 'order', createdAt: { $gte: month.start, $lt: month.end } } },
+      { $group: { _id: '$status', orders: { $sum: 1 }, sales: { $sum: '$base' }, commission: { $sum: '$amount' } } },
     ]),
     CommissionTransaction.countDocuments({ partner: user._id, kind: 'order' }),
     recentOrders(user._id, 8),
@@ -58,6 +58,14 @@ export const buildHome = async (user) => {
   const delivered = level.monthSales;
   const previous = lastSales.get(String(user._id)) ?? 0;
   const challenges = board.slice(0, 3);
+  // This month's orders with the code, by what happened to them.
+  const byState = { onway: { count: 0, commission: 0 }, available: { count: 0, commission: 0 }, cancelled: { count: 0, commission: 0 } };
+  for (const g of placed) {
+    const s = byState[rowState(g._id)];
+    s.count += g.orders;
+    s.commission = roundMoney(s.commission + g.commission);
+  }
+  const live = placed.filter((g) => g._id !== 'reversed');
   const levelUp = levelUpNotice(user, settings);
   return {
     state: suspended ? 'suspended' : 'active',
@@ -91,8 +99,9 @@ export const buildHome = async (user) => {
       /** Delivered this month: what level progress counts. */
       sales: delivered,
       /** Placed with the code this month and not cancelled. */
-      placedSales: roundMoney(placed[0]?.sales ?? 0),
-      orders: placed[0]?.orders ?? 0,
+      placedSales: roundMoney(live.reduce((n, g) => n + g.sales, 0)),
+      orders: live.reduce((n, g) => n + g.orders, 0),
+      byState,
       previousSales: previous,
       changePercent: previous > 0 ? Math.round(((delivered - previous) / previous) * 100) : null,
     },

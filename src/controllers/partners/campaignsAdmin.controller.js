@@ -334,6 +334,7 @@ export const listEntries = asyncHandler(async (req, res) => {
   const tiers = sortedTiers(settings);
   const keyed = all.map((e) => ({ e, ref: refs.get(String(e.partner)) }));
   if (sort === 'sales') keyed.sort((a, b) => (b.ref?.monthSales ?? 0) - (a.ref?.monthSales ?? 0));
+  else if (sort === 'active') keyed.sort((a, b) => (b.ref?.ownPosts ?? 0) - (a.ref?.ownPosts ?? 0) || +new Date(a.e.appliedAt ?? a.e.createdAt) - +new Date(b.e.appliedAt ?? b.e.createdAt));
   else if (sort === 'tier') keyed.sort((a, b) => tierIndex(tiers, b.ref?.tier?.key) - tierIndex(tiers, a.ref?.tier?.key));
   else keyed.sort((a, b) => +new Date(a.e.appliedAt ?? a.e.createdAt) - +new Date(b.e.appliedAt ?? b.e.createdAt));
   const rows = keyed.slice((page - 1) * limit, page * limit).map(({ e, ref }) => {

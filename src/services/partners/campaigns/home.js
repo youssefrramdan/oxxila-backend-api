@@ -96,11 +96,13 @@ export const partnerRefs = async (ids) => {
   const settings = await getPartnerSettings();
   const month = monthOf();
   const { commitmentMany } = await import('../content/delivery.js');
-  const [users, apps, sales, commitments] = await Promise.all([
+  const { ownPostsMany } = await import('../content/challengeMetric.js');
+  const [users, apps, sales, commitments, ownPosts] = await Promise.all([
     User.find({ _id: { $in: unique } }).select('name referralCode partner.tier partner.instagram').lean(),
     PartnerApplication.find({ user: { $in: unique }, status: 'approved' }).sort({ createdAt: -1 }).select('user instagram').lean(),
     deliveredSalesByPartner(month.start, month.end, unique),
     commitmentMany(unique),
+    ownPostsMany(unique),
   ]);
   return new Map(
     users.map((u) => {
@@ -117,6 +119,7 @@ export const partnerRefs = async (ids) => {
           instagram: u.partner?.instagram || app?.instagram || '',
           followers: null,
           commitment: commitments.get(String(u._id)) ?? null,
+          ownPosts: ownPosts.get(String(u._id)) ?? 0,
         },
       ];
     })

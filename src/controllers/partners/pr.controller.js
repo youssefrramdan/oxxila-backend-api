@@ -287,7 +287,9 @@ export const listRequests = asyncHandler(async (req, res) => {
   const settings = await getPartnerSettings();
   const tiers = sortedTiers(settings);
   const rank = (r) => RATING_RANK[r.rating] ?? 3;
-  all.sort((a, c) => rank(a) - rank(c) || tierIndex(tiers, refs.get(String(c.partner))?.tier?.key) - tierIndex(tiers, refs.get(String(a.partner))?.tier?.key) || +new Date(a.createdAt) - +new Date(c.createdAt));
+  const own = (r) => refs.get(String(r.partner))?.ownPosts ?? 0;
+  // Best idea first, then whoever posts about us on their own, then the level, then who asked first.
+  all.sort((a, c) => rank(a) - rank(c) || own(c) - own(a) || tierIndex(tiers, refs.get(String(c.partner))?.tier?.key) - tierIndex(tiers, refs.get(String(a.partner))?.tier?.key) || +new Date(a.createdAt) - +new Date(c.createdAt));
   const rows = all.slice((page - 1) * limit, page * limit).map((r) => ({
     _id: r._id,
     partner: refs.get(String(r.partner)),

@@ -16,3 +16,12 @@ export const freeApprovedCount = async (ids, start, end) => {
   for (const r of rows) out.set(String(r._id), r.n);
   return out;
 };
+
+/** How far back "posts on their own" are counted for the admin: the last 90 days. */
+export const OWN_POSTS_DAYS = 90;
+
+/**
+ * Posts a partner made on their own (no campaign) that the team approved in the last OWN_POSTS_DAYS days:
+ * Map(partnerId → count). The admin sees it next to the commitment and it moves a partner up for the next campaigns.
+ */
+export const ownPostsMany = (ids, now = new Date()) => freeApprovedCount(ids, new Date(now.getTime() - OWN_POSTS_DAYS * 86_400_000), now);
