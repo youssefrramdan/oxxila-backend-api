@@ -1,0 +1,84 @@
+// PR gifts to several partners at once: the checks run first, then one gift per partner. Models are stubbed (no database).
+import assert from 'node:assert/strict';
+import { beforeEach, test } from 'node:test';
+import mongoose from 'mongoose';
+import Order from '../src/models/Order.js';
+import PartnerCampaign from '../src/models/PartnerCampaign.js';
+import PartnerGift from '../src/models/PartnerGift.js';
+import PrBatch from '../src/models/PrBatch.js';
+import PrRequest from '../src/models/PrRequest.js';
+import PrStock from '../src/models/PrStock.js';
+import Product from '../src/models/Product.js';
+import User from '../src/models/User.js';
+import { sendGifts } from '../src/controllers/partners/pr.controller.js';
+import { stockNumbers } from '../src/utils/prOrders.js';
+
+const id = () => String(new mongoose.Types.ObjectId());
+const rows = (value) => ({ select() { return this; }, sort() { return this; }, lean: async () => value });
+
+const P1 = id();
+const P2 = id();
+const GONE = id();
+const PRODUCT = id();
+let users;
+let gifts;
+let allocated;
+
+beforeEach(() => {
+  users = [
+    { _id: P1, name: 'Sara', partner: { isPartner: true } },
+    { _id: P2, name: 'Omar', partner: { isPartner: true } },
+    { _id: GONE, name: 'Old Partner', partner: { isPartner: false } },
+  ];
+  gifts = [];
+  allocated = 5;
+  User.find = (q) => rows(users.filter((u) => q._id.$in.map(String).includes(String(u._id))));
+  User.findById = () => rows(null);
+  Product.countDocuments = async (q) => q._id.$in.length;
+  Product.find = () => rows([{ _id: PRODUCT, nameAr: 'منتج', nameEn: 'Product' }]);
+  PrStock.find = () => rows([{ product: PRODUCT, allocated }]);
+  Order.aggregate = async () => [];
+  PrBatch.find = () => rows([]);
+  PrRequest.find = () => rows([]);
+  PartnerCampaign.find = () => rows([]);
+  PartnerGift.find = () => rows(gifts.filter((g) => g.status === 'waiting_address'));
+  PartnerGift.create = async (doc) => {
+    const gift = { _id: id(), status: 'waiting_address', ...doc, save: async () => {} };
+    gifts.push(gift);
+    return gift;
+  };
+});
+
+const items = [{ product: PRODUCT, qty: 2 }];
+const left = async () => (await stockNumbers({ products: [PRODUCT] })).get(PRODUCT).left;
+
+test('a gift to two partners makes two gifts and takes qty x 2 from the PR stock', async () => {
+  assert.equal(await left(), 5);
+  const sent = await sendGifts({ partnerIds: [P1, P2, P1], items, message: 'hi' }); // the repeated partner counts once
+  assert.equal(sent.length, 2);
+  assert.deepEqual(gifts.map((g) => String(g.partner)).sort(), [P1, P2].sort());
+  assert.ok(gifts.every((g) => g.items.length === 1 && g.items[0].qty === 2 && g.message === 'hi'));
+  assert.equal(await left(), 1);
+});
+
+test('not enough stock for every partner: 409 and no gift at all', async () => {
+  allocated = 3; // enough for one partner (2), not for two (4)
+  await assert.rejects(sendGifts({ partnerIds: [P1, P2], items }), (e) => {
+    assert.equal(e.statusCode, 409);
+    assert.equal(e.code ?? e.details?.code, 'PR_STOCK_SHORT');
+    return true;
+  });
+  assert.equal(gifts.length, 0);
+});
+
+test('a partner who is not active: 409 with their name, and no gift at all', async () => {
+  await assert.rejects(sendGifts({ partnerIds: [P1, GONE], items }), (e) => {
+    assert.equal(e.statusCode, 409);
+    assert.equal(e.code ?? e.details?.code, 'PARTNER_NOT_ACTIVE');
+    assert.deepEqual(e.details?.details?.names ?? e.details?.names, ['Old Partner']);
+    return true;
+  });
+  assert.equal(gifts.length, 0);
+  await assert.rejects(sendGifts({ partnerIds: [P1, id()], items }), (e) => e.statusCode === 409); // unknown id
+  assert.equal(gifts.length, 0);
+});

@@ -253,14 +253,14 @@ export const resultEmail = ({ locale = 'ar', name, title, result, reason = '', i
   const who = esc(firstName(name));
   const head = {
     accepted: en ? 'You are in' : 'مبروك، اتقبلت',
-    next: en ? 'Moved to the next batch' : 'اتنقلت للباتش الجاي',
+    next: en ? 'Moved to the next round' : 'اتنقلت للجولة الجاية',
     declined: en ? 'Not this time' : 'مش المرة دي',
   }[result];
   const text = {
     accepted: isBatch
       ? en ? 'Your product is on its way: we ship it to your address, and you get 14 days from the day it arrives.' : 'المنتج هيتشحن لعنوانك، ومعاك 14 يوم من يوم ما يوصلك.'
       : en ? 'You were chosen for this campaign. Everything you need is in your dashboard.' : 'اتختارت للحملة دي. كل اللي محتاجه في لوحتك.',
-    next: en ? 'Your idea moved to the next batch by itself. You do not need to apply again.' : 'اتنقل للباتش الجاي لوحده، مش محتاج تقدّم تاني.',
+    next: en ? 'Your idea moved to the next round by itself. You do not need to apply again.' : 'اتنقل للجولة الجاية لوحده، مش محتاج تقدّم تاني.',
     declined: en ? 'We could not take this one. You can apply to any other campaign now.' : 'مقدرناش ناخد الطلب ده. تقدر تقدّم على أي حملة تانية دلوقتي.',
   }[result];
   return mail(`${head}: ${title}`, {

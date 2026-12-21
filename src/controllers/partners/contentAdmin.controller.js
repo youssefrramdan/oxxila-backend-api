@@ -283,7 +283,7 @@ const headOf = async (kind, parent, money, settings, lang = 'ar') => {
     };
   }
   return {
-    label: en ? `Batch ${parent.number}` : `باتش ${parent.number}`,
+    label: en ? `Pitch: ${parent.titleEn || parent.titleAr || parent.number}` : `قدّم بفكرة: ${parent.titleAr || parent.number}`,
     required: (en ? BATCH_FORMAT_EN : BATCH_FORMAT)[parent.content?.min] ?? (en ? 'one reel' : 'ريل'),
     tag: parent.content?.tag ?? '@oxxila.pharma',
     deadline,
@@ -302,7 +302,7 @@ export const deliveryTasks = asyncHandler(async (req, res) => {
   const row = async (kind, parent) => {
     const g = await groupRows({ kind, parent, money: false });
     const latest = [...g.review, ...g.missing, ...g.done].reduce((m, r) => (r.delivery.deliverBy && +new Date(r.delivery.deliverBy) > m ? +new Date(r.delivery.deliverBy) : m), 0);
-    out.push({ kind, ref: parent._id, label: kind === 'campaign' ? parent.titleAr : `باتش ${parent.number}`, status: parent.status, counts: { review: g.review.length, done: g.done.length, missing: g.missing.length, notJoined: g.notJoined.length }, dueAt: latest ? new Date(latest) : null, createdAt: parent.createdAt });
+    out.push({ kind, ref: parent._id, label: kind === 'campaign' ? parent.titleAr : `قدّم بفكرة: ${parent.titleAr || parent.number}`, status: parent.status, counts: { review: g.review.length, done: g.done.length, missing: g.missing.length, notJoined: g.notJoined.length }, dueAt: latest ? new Date(latest) : null, createdAt: parent.createdAt });
   };
   for (const c of campaigns) await row('campaign', c);
   for (const b of batches) await row('batch', b);
@@ -370,7 +370,7 @@ export const problems = asyncHandler(async (req, res) => {
   const match = req.query.state === 'all' ? { 'delivery.problem': { $ne: null } } : { 'delivery.problem.state': 'open' };
   const [entries, requests] = await Promise.all([CampaignEntry.find(match).lean(), PrRequest.find(match).lean()]);
   const campaigns = await PartnerCampaign.find({ _id: { $in: entries.map((e) => e.campaign) } }).select('titleAr reward').lean();
-  const batches = await PrBatch.find({ _id: { $in: requests.map((r) => r.batch) } }).select('number').lean();
+  const batches = await PrBatch.find({ _id: { $in: requests.map((r) => r.batch) } }).select('number titleAr').lean();
   const refs = await partnerRefs([...entries, ...requests].map((d) => d.partner));
   const products = await Product.find({ _id: { $in: [...requests.map((r) => r.product), ...campaigns.map((c) => c.reward?.bundle?.[0]?.product)].filter(Boolean) } }).select('nameAr nameEn name').lean();
   const pname = (id) => {
@@ -384,7 +384,7 @@ export const problems = asyncHandler(async (req, res) => {
     }),
     ...requests.map((r) => {
       const b = batches.find((x) => same(x._id, r.batch));
-      return { kind: 'batch', item: r._id, partner: refs.get(String(r.partner)), product: pname(r.product), problem: r.delivery.problem, label: `باتش ${b?.number ?? ''} · ${pname(r.product) ?? ''}`.trim(), at: r.delivery.problem.at };
+      return { kind: 'batch', item: r._id, partner: refs.get(String(r.partner)), product: pname(r.product), problem: r.delivery.problem, label: `قدّم بفكرة: ${b?.titleAr || b?.number || ''} · ${pname(r.product) ?? ''}`.trim(), at: r.delivery.problem.at };
     }),
   ].sort((a, b) => +new Date(b.at) - +new Date(a.at));
   const problemPhoto = (p) => (p?.photo ? { _id: p.photo, url: `/api/v1/partners/content/files/${p.photo}` } : null);
@@ -402,11 +402,11 @@ const folderLabels = async (keys) => {
   const batchIds = keys.filter((k) => k.startsWith('batch:')).map((k) => k.split(':')[1]);
   const [camps, batches] = await Promise.all([
     campaignIds.length ? PartnerCampaign.find({ _id: { $in: campaignIds } }).select('titleAr').lean() : [],
-    batchIds.length ? PrBatch.find({ _id: { $in: batchIds } }).select('number').lean() : [],
+    batchIds.length ? PrBatch.find({ _id: { $in: batchIds } }).select('number titleAr').lean() : [],
   ]);
   out.set('none', 'من غير حملة');
   for (const c of camps) out.set(`campaign:${c._id}`, c.titleAr);
-  for (const b of batches) out.set(`batch:${b._id}`, `باتش ${b.number}`);
+  for (const b of batches) out.set(`batch:${b._id}`, `قدّم بفكرة: ${b.titleAr || b.number}`);
   return out;
 };
 

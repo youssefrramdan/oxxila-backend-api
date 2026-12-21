@@ -18,7 +18,7 @@ export const PARTNER_FILES = '/api/v1/partners/me/files';
 
 export const fileRef = (m, base = ADMIN_FILES) => (m ? { _id: m._id, mime: m.mime, size: m.size, url: `${base}/${m._id}`, name: m.originalName || '' } : null);
 
-/** "باتش 2 · سيروم فيتامين سي" for batch tasks, the title for campaign tasks. Map(taskItemId → label). */
+/** "قدّم بفكرة: عرض الشتا · سيروم فيتامين سي" for batch tasks, the title for campaign tasks. Map(taskItemId → label). */
 export const taskLabels = async (contents) => {
   const out = new Map();
   const campaigns = contents.filter((c) => c.task?.kind === 'campaign' && c.task.ref);
@@ -28,14 +28,14 @@ export const taskLabels = async (contents) => {
     batches.length ? PrRequest.find({ _id: { $in: batches.map((c) => c.task.item) } }).select('batch product').lean() : [],
   ]);
   const [batchRows, products] = await Promise.all([
-    requests.length ? PrBatch.find({ _id: { $in: [...new Set(requests.map((r) => String(r.batch)))] } }).select('number').lean() : [],
+    requests.length ? PrBatch.find({ _id: { $in: [...new Set(requests.map((r) => String(r.batch)))] } }).select('number titleAr').lean() : [],
     requests.length ? Product.find({ _id: { $in: requests.map((r) => r.product).filter(Boolean) } }).select('nameAr nameEn name').lean() : [],
   ]);
   for (const c of campaigns) out.set(String(c.task.item ?? c.task.ref), camps.find((x) => same(x._id, c.task.ref))?.titleAr ?? '');
   for (const r of requests) {
     const b = batchRows.find((x) => same(x._id, r.batch));
     const p = products.find((x) => same(x._id, r.product));
-    out.set(String(r._id), [`باتش ${b?.number ?? ''}`.trim(), p?.nameAr || p?.nameEn || p?.name].filter(Boolean).join(' · '));
+    out.set(String(r._id), [`قدّم بفكرة: ${b?.titleAr || b?.number || ''}`, p?.nameAr || p?.nameEn || p?.name].filter(Boolean).join(' · '));
   }
   return out;
 };
@@ -170,7 +170,7 @@ export const taskCards = async (partnerId, { lang = 'ar', settings, only = null,
       kind,
       item: doc._id,
       ref: parent._id,
-      title: kind === 'campaign' ? pickLang(lang, parent.titleAr, parent.titleEn) : `${lang === 'en' ? 'Batch' : 'باتش'} ${parent.number}`,
+      title: kind === 'campaign' ? pickLang(lang, parent.titleAr, parent.titleEn) : lang === 'en' ? `Pitch: ${parent.titleEn || parent.titleAr || parent.number}` : `قدّم بفكرة: ${parent.titleAr || parent.number}`,
       product: productOf(kind, doc, parent, products),
       required: { anyOf: d.anyOf, count: d.count, text },
       tag: parent.content?.tag ?? '@oxxila.pharma',

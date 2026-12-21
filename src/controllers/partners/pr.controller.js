@@ -130,7 +130,11 @@ const cleanBody = (body) => {
 export const listBatches = asyncHandler(async (req, res) => {
   const rows = await PrBatch.find().sort({ number: -1 }).lean();
   const counts = await requestCounts(rows.map((b) => b._id));
-  const items = rows.map((b) => listItem(b, counts.get(String(b._id))));
+  const products = await loadProducts(rows.flatMap((b) => b.products.map((l) => l.product)));
+  const items = rows.map((b) => ({
+    ...listItem(b, counts.get(String(b._id))),
+    products: b.products.map((l) => { const p = productRef(products.get(String(l.product))); return p ? { _id: p._id, nameAr: p.nameAr, nameEn: p.nameEn, image: p.image, units: l.units } : null; }).filter(Boolean),
+  }));
   sendResponse(res, { message: 'Batches', data: { open: items.find((b) => b.status === 'open') ?? null, rows: items } });
 });
 
@@ -457,7 +461,7 @@ export const getGiven = asyncHandler(async (req, res) => {
     PrRequest.find({ order: { $in: orderIds } }).select('order receivedAt').lean(),
     PartnerGift.find({ order: { $in: orderIds } }).select('order receivedAt').lean(),
     CampaignEntry.find({ status: 'accepted', order: null, needsAddress: true }).populate('campaign', 'titleAr reward').lean(),
-    PrRequest.find({ status: 'accepted', order: null, needsAddress: true }).populate('batch', 'number').lean(),
+    PrRequest.find({ status: 'accepted', order: null, needsAddress: true }).populate('batch', 'number titleAr').lean(),
     PartnerGift.find({ status: 'waiting_address' }).lean(),
     prLabels(orders),
     orderBriefs(orderIds),
@@ -469,7 +473,7 @@ export const getGiven = asyncHandler(async (req, res) => {
     for (const i of o.items) rows.push({ partnerId: o.pr.partner, productId: i.product, qty: i.quantity, source: { kind: o.pr.kind, ref: o.pr.ref, label: label?.label ?? '' }, order: briefs.get(String(o._id)) ?? null, needsAddress: false, receivedAt: receivedOf.get(String(o._id)) ?? null, at: o.createdAt });
   }
   for (const e of waitEntries) for (const b of e.campaign?.reward?.bundle ?? []) rows.push({ partnerId: e.partner, productId: b.product, qty: b.qty, source: { kind: 'campaign', ref: e.campaign._id, label: e.campaign.titleAr }, order: null, needsAddress: true, receivedAt: null, at: e.createdAt });
-  for (const r of waitRequests) if (r.product) rows.push({ partnerId: r.partner, productId: r.product, qty: 1, source: { kind: 'batch', ref: r.batch._id, label: `باتش ${r.batch.number}` }, order: null, needsAddress: true, receivedAt: null, at: r.createdAt });
+  for (const r of waitRequests) if (r.product) rows.push({ partnerId: r.partner, productId: r.product, qty: 1, source: { kind: 'batch', ref: r.batch._id, label: `قدّم بفكرة: ${r.batch.titleAr || r.batch.number}` }, order: null, needsAddress: true, receivedAt: null, at: r.createdAt });
   for (const g of waitGifts) for (const i of g.items) rows.push({ partnerId: g.partner, productId: i.product, qty: i.qty, source: { kind: 'gift', ref: g._id, label: 'هدية' }, order: null, needsAddress: true, receivedAt: null, at: g.createdAt });
 
   const [users, products] = await Promise.all([User.find({ _id: { $in: [...new Set(rows.map((r) => String(r.partnerId)))] } }).select('name').lean(), loadProducts(rows.map((r) => r.productId))]);
@@ -515,37 +519,57 @@ const giftView = async (g) => {
   };
 };
 
-/** @route POST /api/v1/partners/pr/gifts { partner, items, message } */
-export const createGift = asyncHandler(async (req, res) => {
-  const { partner, items, message = '' } = req.body;
-  const user = await User.findById(partner).select('name email partner').lean();
-  if (!user || !isPartner(user)) throw new ApiError('This partner is not active', 409, { code: 'PARTNER_NOT_ACTIVE' });
+/**
+ * Send one gift (the same items) to each partner in `partnerIds`. All checks run before anything is created:
+ * every partner must be active, every product must exist, and the PR stock must cover items × partners.
+ * Returns the created gift documents.
+ */
+export const sendGifts = async ({ partnerIds, items, message = '', by = null }) => {
+  const ids = [...new Set(partnerIds.map(String))];
+  const users = await User.find({ _id: { $in: ids } }).select('name email partner').lean();
+  const byId = new Map(users.map((u) => [String(u._id), u]));
+  const bad = ids.filter((id) => !byId.has(id) || !isPartner(byId.get(id)));
+  if (bad.length) throw new ApiError('This partner is not active', 409, { code: 'PARTNER_NOT_ACTIVE', details: { names: bad.map((id) => byId.get(id)?.name || id) } });
   const merged = new Map();
   for (const i of items) merged.set(String(i.product), (merged.get(String(i.product)) || 0) + Number(i.qty));
   const list = [...merged].map(([product, qty]) => ({ product, qty }));
   const found = await Product.countDocuments({ _id: { $in: list.map((i) => i.product) } });
   if (found !== list.length) throw new ApiError('A product was not found', 404, { code: 'NOT_FOUND' });
-  await assertPrStock(list);
-  const gift = await PartnerGift.create({ partner, items: list, message: clamp(message, 300), createdBy: req.user._id });
-  let hasAddress = Boolean(user.partner?.prAddress?.addressLine);
-  if (hasAddress) {
-    try {
-      const order = await createPrOrder({ partnerId: partner, items: list, pr: { kind: 'gift', ref: gift._id }, by: req.user._id });
-      gift.order = order._id;
-      gift.status = 'ordered';
-      await gift.save();
-    } catch (error) {
-      // The saved address does not work (zone gone): the partner confirms a new one.
-      hasAddress = false;
-    }
-  }
+  await assertPrStock(list.map((i) => ({ product: i.product, qty: i.qty * ids.length })));
   const products = await loadProducts(list.map((i) => i.product));
-  await tell(partner, 'giftSent', {
-    params: { giftId: String(gift._id), items: list.map((i) => ({ nameAr: products.get(i.product)?.nameAr, nameEn: products.get(i.product)?.nameEn, qty: i.qty })), message: gift.message, needsConfirm: !hasAddress },
-    mail: (l) => ({ items: list.map((i) => (l === 'en' ? products.get(i.product)?.nameEn : products.get(i.product)?.nameAr || products.get(i.product)?.nameEn)), message: gift.message, needsConfirm: !hasAddress }),
-  });
-  log(req, 'create', 'partnerGift', gift._id, user.name, `Sent a gift to ${user.name}`);
-  sendResponse(res, { statusCode: 201, message: 'Gift created', data: await giftView(gift) });
+  const gifts = [];
+  for (const partner of ids) {
+    const user = byId.get(partner);
+    const gift = await PartnerGift.create({ partner, items: list, message: clamp(message, 300), createdBy: by });
+    let hasAddress = Boolean(user.partner?.prAddress?.addressLine);
+    if (hasAddress) {
+      try {
+        const order = await createPrOrder({ partnerId: partner, items: list, pr: { kind: 'gift', ref: gift._id }, by });
+        gift.order = order._id;
+        gift.status = 'ordered';
+        await gift.save();
+      } catch (error) {
+        // The saved address does not work (zone gone): the partner confirms a new one.
+        hasAddress = false;
+      }
+    }
+    await tell(partner, 'giftSent', {
+      params: { giftId: String(gift._id), items: list.map((i) => ({ nameAr: products.get(i.product)?.nameAr, nameEn: products.get(i.product)?.nameEn, qty: i.qty })), message: gift.message, needsConfirm: !hasAddress },
+      mail: (l) => ({ items: list.map((i) => (l === 'en' ? products.get(i.product)?.nameEn : products.get(i.product)?.nameAr || products.get(i.product)?.nameEn)), message: gift.message, needsConfirm: !hasAddress }),
+    });
+    gifts.push({ gift, name: user.name });
+  }
+  return gifts;
+};
+
+/** @route POST /api/v1/partners/pr/gifts { partners: [id], items, message } (a single `partner` still works) */
+export const createGift = asyncHandler(async (req, res) => {
+  const { partner, partners, items, message = '' } = req.body;
+  const partnerIds = [...new Set([...(Array.isArray(partners) ? partners : []), ...(partner ? [partner] : [])].map(String))];
+  const sent = await sendGifts({ partnerIds, items, message, by: req.user._id });
+  for (const { gift, name } of sent) log(req, 'create', 'partnerGift', gift._id, name, `Sent a gift to ${name}`);
+  const gifts = await Promise.all(sent.map(({ gift }) => giftView(gift)));
+  sendResponse(res, { statusCode: 201, message: 'Gifts created', data: { count: gifts.length, gifts } });
 });
 
 /** @route POST /api/v1/partners/pr/gifts/:id/cancel — before it was ordered. */

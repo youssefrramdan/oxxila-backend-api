@@ -133,7 +133,10 @@ router.get('/pr/given', read, query('page').optional().toInt().isInt({ min: 1 })
 router.post(
   '/pr/gifts',
   create,
-  body('partner').isMongoId(),
+  body('partner').optional().isMongoId(),
+  body('partners').optional().isArray({ min: 1, max: 50 }),
+  body('partners.*').isMongoId(),
+  body('partner').custom((v, { req }) => Boolean(v) || (Array.isArray(req.body.partners) && req.body.partners.length > 0)).withMessage('Choose at least one partner'),
   body('items').isArray({ min: 1, max: 10 }),
   body('items.*.product').isMongoId(),
   body('items.*.qty').toInt().isInt({ min: 1, max: 20 }),

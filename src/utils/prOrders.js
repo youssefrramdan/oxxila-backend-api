@@ -117,7 +117,7 @@ export const stockNumbers = async ({ products = null, exclude = null } = {}) => 
     batchIds.size ? PrBatch.find({ _id: { $in: [...batchIds] } }).select('number titleAr').lean() : [],
     campaignIds.size ? PartnerCampaign.find({ _id: { $in: [...campaignIds] } }).select('titleAr').lean() : [],
   ]);
-  const bn = new Map(batchRows.map((b) => [String(b._id), `باتش ${b.number}`]));
+  const bn = new Map(batchRows.map((b) => [String(b._id), `قدّم بفكرة: ${b.titleAr || b.number}`]));
   const cn = new Map(campaignRows.map((c) => [String(c._id), c.titleAr]));
   for (const r of out.values()) {
     r.left = r.allocated - r.sent - r.reserved;
@@ -230,13 +230,13 @@ export const prLabels = async (orders) => {
   if (!withPr.length) return out;
   const ids = (kind) => [...new Set(withPr.filter((o) => o.pr.kind === kind).map((o) => String(o.pr.ref)))];
   const [batches, campaigns] = await Promise.all([
-    ids('batch').length ? PrBatch.find({ _id: { $in: ids('batch') } }).select('number').lean() : [],
+    ids('batch').length ? PrBatch.find({ _id: { $in: ids('batch') } }).select('number titleAr').lean() : [],
     ids('campaign').length ? PartnerCampaign.find({ _id: { $in: ids('campaign') } }).select('titleAr').lean() : [],
   ]);
   for (const o of withPr) {
     const ref = String(o.pr.ref);
     let label = 'هدية';
-    if (o.pr.kind === 'batch') label = `باتش ${batches.find((b) => String(b._id) === ref)?.number ?? ''}`.trim();
+    if (o.pr.kind === 'batch') { const b = batches.find((x) => String(x._id) === ref); label = `قدّم بفكرة: ${b?.titleAr || b?.number || ''}`.trim(); }
     if (o.pr.kind === 'campaign') label = campaigns.find((c) => String(c._id) === ref)?.titleAr || 'حملة';
     out.set(String(o._id), { kind: o.pr.kind, label });
   }

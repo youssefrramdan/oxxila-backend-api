@@ -31,11 +31,11 @@ export const cfg = (settings) => settings?.partnersHub?.content ?? {};
 
 // ── Labels and notices ──
 
-/** "باتش 2 · سيروم فيتامين سي" / the campaign title. */
+/** "قدّم بفكرة: عرض الشتا · سيروم فيتامين سي" / the campaign title. */
 export const taskLabel = async (kind, parent, doc = null) => {
   if (kind === 'campaign') return parent?.titleAr || '';
   const product = doc?.product ? await Product.findById(doc.product).select('nameAr nameEn name').lean() : null;
-  return [`باتش ${parent?.number ?? ''}`.trim(), product?.nameAr || product?.nameEn || product?.name].filter(Boolean).join(' · ');
+  return [`قدّم بفكرة: ${parent?.titleAr || parent?.number || ''}`, product?.nameAr || product?.nameEn || product?.name].filter(Boolean).join(' · ');
 };
 
 const partnerTitle = (label, l) => label || (l === 'en' ? 'your task' : 'المهمة');

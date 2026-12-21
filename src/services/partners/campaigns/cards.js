@@ -54,7 +54,7 @@ export const campaignCard = (c, { lang = 'ar', products, entry = null, taken = 0
 };
 
 /** `campaignCard` for a PR batch. */
-export const batchCard = (b, { lang = 'ar', request = null, taken = 0 } = {}) => {
+export const batchCard = (b, { lang = 'ar', request = null, taken = 0, products = null } = {}) => {
   const now = new Date();
   const units = b.products.reduce((n, l) => n + l.units, 0);
   return {
@@ -69,7 +69,7 @@ export const batchCard = (b, { lang = 'ar', request = null, taken = 0 } = {}) =>
     descAr: b.descAr,
     descEn: b.descEn,
     coverImage: b.coverImage ?? null,
-    reward: { cash: 0, bundle: [], productChoice: b.products.filter((l) => l.units > 0).length },
+    reward: { cash: 0, bundle: products ? b.products.filter((l) => l.units > 0).map((l) => ({ name: productName(products.get(String(l.product)), lang), image: productImage(products.get(String(l.product))), qty: 1 })) : [], productChoice: b.products.filter((l) => l.units > 0).length },
     places: units,
     placesLeft: Math.max(0, units - taken),
     applyUntil: b.closesAt ?? null,

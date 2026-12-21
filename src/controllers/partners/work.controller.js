@@ -174,7 +174,7 @@ export const myCampaigns = asyncHandler(async (req, res) => {
   const products = await loadProducts([...campaigns.flatMap((c) => [...(c.reward?.bundle ?? []).map((b) => b.product), ...(c.boost?.products ?? [])]), ...batches.flatMap((b) => b.products.map((l) => l.product)), ...requests.map((r) => r.product)]);
   const [held, taken, briefs] = await Promise.all([heldCounts(campaigns.map((c) => c._id)), batchTaken(batches.map((b) => b._id)), orderBriefs([...entries.map((e) => e.order), ...requests.map((r) => r.order)])]);
   const cardOf = (c) => campaignCard(c, { lang, products, entry: entryOf.get(String(c._id)), taken: held.get(String(c._id)) ?? 0, settings, user });
-  const bCard = (b) => batchCard(b, { lang, request: requestOf.get(String(b._id)), taken: taken.get(String(b._id)) ?? 0 });
+  const bCard = (b) => batchCard(b, { lang, products, request: requestOf.get(String(b._id)), taken: taken.get(String(b._id)) ?? 0 });
   const freeToJoin = (doc) => !doc || AGAIN.includes(doc.status);
   const live = (doc) => !doc.invite?.reservedUntil || +new Date(doc.invite.reservedUntil) > +now;
 
@@ -311,7 +311,7 @@ const batchDetail = async (req, b) => {
     orderBriefs([request?.order]),
     PrRequest.aggregate([{ $match: { batch: b._id, status: { $in: ['accepted', 'done'] } } }, { $group: { _id: '$product', n: { $sum: 1 } } }]),
   ]);
-  const card = batchCard(b, { lang, request, taken: taken.get(String(b._id)) ?? 0 });
+  const card = batchCard(b, { lang, products, request, taken: taken.get(String(b._id)) ?? 0 });
   const brief = request?.order ? briefs.get(String(request.order)) : null;
   const ideas = (lang === 'en' ? b.ideasEn : b.ideasAr)?.length ? (lang === 'en' ? b.ideasEn : b.ideasAr) : lang === 'en' ? b.ideasAr : b.ideasEn;
   return {
