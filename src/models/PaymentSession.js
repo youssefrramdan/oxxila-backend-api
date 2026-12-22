@@ -64,6 +64,8 @@ const paymentSessionSchema = new mongoose.Schema(
     promotionDiscountAmount: { type: Number, default: null, min: 0 },
     couponSource: { type: String, enum: ['admin', 'referral', 'reward', null], default: null },
     couponOwner: { type: mongoose.Schema.Types.ObjectId, ref: 'User', default: null },
+    /** Where the partner's link was shared (constants/shareSources.js); null = direct. */
+    couponVia: { type: String, default: null },
     provider: { type: String, enum: ['stripe', 'paymob'], required: true },
     providerSessionId: { type: String, required: true, index: true },
     status: {

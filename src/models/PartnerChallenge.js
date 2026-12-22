@@ -47,6 +47,9 @@ const partnerChallengeSchema = new mongoose.Schema(
     endsAt: { type: Date, default: null },
     isActive: { type: Boolean, default: true },
     sortOrder: { type: Number, default: 0 },
+    /** Written by src/scripts/partnerDemo.js: its key there. `demo` while it is only shown to one partner with sample data. */
+    seedKey: { type: String, default: null },
+    demo: { type: Boolean, default: false },
     createdBy: { type: mongoose.Schema.Types.ObjectId, ref: 'User', default: null },
   },
   { timestamps: true }

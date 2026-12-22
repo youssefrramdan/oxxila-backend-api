@@ -19,6 +19,8 @@ const challengeAwardSchema = new mongoose.Schema(
     status: { type: String, enum: ['pending', 'confirmed', 'cancelled'], default: 'pending', index: true },
     confirmedAt: { type: Date, default: null },
     cancelledAt: { type: Date, default: null },
+    /** Sample row of src/scripts/partnerDemo.js. */
+    demo: { type: Boolean, default: false },
   },
   { timestamps: true }
 );

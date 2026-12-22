@@ -15,6 +15,7 @@ import PrRequest from '../../models/PrRequest.js';
 import Shipment from '../../models/Shipment.js';
 import User from '../../models/User.js';
 import { batchCard, campaignCard, fulfillWaiting, inAudience, langOf, loadProducts, mayApply, orderBriefs, placeEntryOrder, placeRequestOrder, releaseOrder, salesWindow } from '../../services/partners/campaigns/index.js';
+import { demoOrdersOf } from '../../services/partners/demo.js';
 import { onReceived } from '../../services/partners/content/delivery.js';
 import { getPartnerSettings, isPartner } from '../../services/partners/program.js';
 import { pickLang, same } from '../../services/partners/shared.js';
@@ -509,9 +510,11 @@ export const remind = asyncHandler(async (req, res) => {
 const itemsView = (items, lang) => items.map((i) => ({ name: pickLang(lang, i.nameAr || i.name, i.nameEn || i.name), image: i.image ?? null, qty: i.quantity }));
 
 const buildRows = async (user, lang, onlyOrderId = null) => {
-  const orders = await Order.find({ 'pr.partner': user._id, orderStatus: { $nin: ['cancelled', 'returned'] }, ...(onlyOrderId ? { _id: onlyOrderId } : {}) })
-    .sort({ createdAt: -1 })
-    .lean();
+  const [real, samples] = await Promise.all([
+    Order.find({ 'pr.partner': user._id, orderStatus: { $nin: ['cancelled', 'returned'] }, ...(onlyOrderId ? { _id: onlyOrderId } : {}) }).sort({ createdAt: -1 }).lean(),
+    demoOrdersOf(user._id, onlyOrderId),
+  ]);
+  const orders = [...real, ...samples];
   const ids = orders.map((o) => o._id);
   const [shipments, entries, requests, gifts] = await Promise.all([
     Shipment.find({ order: { $in: ids } }).select('order trackingNumber assignedAt status').lean(),
@@ -535,7 +538,7 @@ const buildRows = async (user, lang, onlyOrderId = null) => {
         items: itemsView(o.items, lang),
         status: delivered ? 'delivered' : shipped ? 'shipped' : 'preparing',
         shipAt: shipment?.assignedAt ?? src?.shipAt ?? null,
-        trackingNo: shipment?.trackingNumber ?? null,
+        trackingNo: shipment?.trackingNumber ?? o.trackingNumber ?? null,
         expectedAt: null,
         receivedAt: doc?.receivedAt ?? null,
         deliverBy: doc?.deliverBy ?? null,
@@ -590,7 +593,7 @@ export const myProduct = asyncHandler(async (req, res) => {
 
 /** @route POST /api/v1/partners/me/products/:orderId/received — «وصلني». Idempotent. */
 export const markReceived = asyncHandler(async (req, res) => {
-  const order = await Order.findOne({ _id: req.params.orderId, 'pr.partner': req.user._id }).select('_id').lean();
+  const order = (await Order.findOne({ _id: req.params.orderId, 'pr.partner': req.user._id }).select('_id').lean()) ?? (await demoOrdersOf(req.user._id, req.params.orderId))[0];
   if (!order) throw notFound();
   const now = new Date();
   const [entry, request, gift] = await Promise.all([

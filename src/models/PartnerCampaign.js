@@ -80,6 +80,9 @@ const campaignSchema = new Schema(
     openedAt: { type: Date, default: null },
     resultSentAt: { type: Date, default: null },
     doneAt: { type: Date, default: null },
+    /** Written by src/scripts/partnerDemo.js: its key there. `demo` while it is only shown to one partner with sample data: it holds no stock. */
+    seedKey: { type: String, default: null },
+    demo: { type: Boolean, default: false },
     createdBy: { type: Schema.Types.ObjectId, ref: 'User', default: null },
   },
   { timestamps: true }

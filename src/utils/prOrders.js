@@ -87,7 +87,8 @@ export const stockNumbers = async ({ products = null, exclude = null } = {}) => 
     for (const r of waiting) add(r.status === 'invited' ? r.invite?.products?.[0] : r.product, 'batch', r.batch, 1);
   }
 
-  const campaigns = await PartnerCampaign.find({ kind: { $in: ['content', 'sales'] }, status: { $in: ['open', 'closed', 'running', 'done'] }, 'reward.bundle.0': { $exists: true } })
+  // Sample campaigns and gifts (src/scripts/partnerDemo.js) hold nothing.
+  const campaigns = await PartnerCampaign.find({ demo: { $ne: true }, kind: { $in: ['content', 'sales'] }, status: { $in: ['open', 'closed', 'running', 'done'] }, 'reward.bundle.0': { $exists: true } })
     .select('status places reward')
     .lean();
   const idsOf = (...statuses) => campaigns.filter((c) => statuses.includes(c.status)).map((c) => c._id);
@@ -119,7 +120,7 @@ export const stockNumbers = async ({ products = null, exclude = null } = {}) => 
     }
   }
 
-  const gifts = await PartnerGift.find({ status: 'waiting_address' }).select('items').lean();
+  const gifts = await PartnerGift.find({ status: 'waiting_address', demo: { $ne: true } }).select('items').lean();
   for (const g of gifts) for (const line of g.items) add(line.product, 'gift', g._id, line.qty);
 
   // Merge
@@ -345,6 +346,12 @@ export const createPrOrder = async ({ partnerId, items, pr, by = null }) => {
     quantity: merged.get(String(p._id)),
   }));
 
+  // A sample campaign or gift: the partner sees an order on its way, the store sees nothing.
+  const { addDemoOrder, isDemoSource } = await import('../services/partners/demo.js');
+  if (await isDemoSource(pr, partnerId)) {
+    return addDemoOrder({ _id: new mongoose.Types.ObjectId(), pr: { ...pr, partner: oid(partnerId) }, items: orderItems, orderStatus: 'confirmed', deliveredAt: null, trackingNumber: null, shippingAddress: address, createdAt: new Date() });
+  }
+
   const { buildShippingSnapshot, fulfillCheckout } = await import('../controllers/order.controller.js');
   const { shippingAddress } = await buildShippingSnapshot({
     governorateId: address.governorateId,
@@ -382,6 +389,10 @@ export const cancelPrOrder = async (orderId, reason = 'Partner withdrew') => {
     { $set: { orderStatus: 'cancelled', cancelledAt: new Date(), cancellationReason: reason, cancelledBy: 'user', stockReturnedAt: new Date() } },
     { returnDocument: 'after' }
   );
+  if (!order) {
+    const { dropDemoOrder } = await import('../services/partners/demo.js');
+    await dropDemoOrder(orderId);
+  }
   if (order) await Shipment.updateOne({ order: orderId, status: { $in: ['pending_assignment', 'submitted'] } }, { $set: { status: 'cancelled' } });
   return order;
 };

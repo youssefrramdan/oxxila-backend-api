@@ -7,6 +7,7 @@ import WithdrawalRequest from '../../models/WithdrawalRequest.js';
 import { ensureReferralCoupon, inviteLink } from '../../utils/loyalty.js';
 import { levelStatus, monthOf, previousMonthOf, deliveredSalesByPartner } from './levels.js';
 import { unreadMessagesOf } from './messages.js';
+import { customersOf, sourcesOf } from './sources.js';
 import { methodView } from './payouts.js';
 import { OPEN_WITHDRAWAL, challengeBoard, evaluatePartner, getPartnerSettings, isPartner, partnerBalance, roundMoney, activeBoost, baseRateFor, maskName, planRate, tierFor } from './program.js';
 import { DAY, oid, orderRef } from './shared.js';
@@ -49,7 +50,7 @@ export const buildHome = async (user) => {
   const tabsBoard = effectiveTabs(user, settings);
   const { homeExtras } = await import('./campaigns/index.js');
   // Everything is read at once: each wait in a row is one more trip to the database.
-  const [messages, balance, rate, board, coupon, extras, level, months, placed, ordersEver, orders, lastSales] = await Promise.all([
+  const [messages, balance, rate, board, coupon, extras, level, months, placed, ordersEver, orders, lastSales, customers, sources] = await Promise.all([
     unreadMessagesOf(user._id),
     partnerBalance(user._id),
     rateView(user, settings),
@@ -57,7 +58,7 @@ export const buildHome = async (user) => {
     ensureReferralCoupon(user),
     homeExtras(user, user.partner?.locale === 'en' ? 'en' : 'ar'),
     levelStatus(user, settings),
-    monthlyDelivered(user._id),
+    monthlyDelivered(user._id, 6),
     CommissionTransaction.aggregate([
       { $match: { partner: oid(user._id), kind: 'order', createdAt: { $gte: month.start, $lt: month.end } } },
       { $group: { _id: '$status', orders: { $sum: 1 }, sales: { $sum: '$base' }, commission: { $sum: '$amount' } } },
@@ -65,6 +66,8 @@ export const buildHome = async (user) => {
     CommissionTransaction.countDocuments({ partner: user._id, kind: 'order' }),
     recentOrders(user._id, 8),
     deliveredSalesByPartner(lastMonth.start, lastMonth.end, [user._id]),
+    customersOf(user._id, month.start, month.end),
+    sourcesOf(user._id, month.start, month.end),
   ]);
   if (!suspended) recountPrizes(user);
   const delivered = level.monthSales;
@@ -114,10 +117,12 @@ export const buildHome = async (user) => {
       placedSales: roundMoney(live.reduce((n, g) => n + g.sales, 0)),
       orders: live.reduce((n, g) => n + g.orders, 0),
       byState,
+      customers,
       previousSales: previous,
       changePercent: previous > 0 ? Math.round(((delivered - previous) / previous) * 100) : null,
     },
     months,
+    sources,
     level,
     levelUp,
     challenges,
@@ -239,11 +244,11 @@ export const recentOrders = async (partnerId, limit) => {
     .lean();
   return rows.map((row) => ({
     _id: row._id,
-    orderId: row.order?._id ?? row.order ?? null,
-    orderRef: orderRef(row.order?._id ?? row.order),
+    orderId: row.order?._id ?? null,
+    orderRef: orderRef(row.order?._id ?? row.demo?.order),
     createdAt: row.createdAt,
-    deliveredAt: row.order?.deliveredAt ?? null,
-    customer: maskName(row.buyer?.name),
+    deliveredAt: row.order?.deliveredAt ?? row.demo?.deliveredAt ?? null,
+    customer: maskName(row.buyer?.name ?? row.demo?.customer),
     base: row.base,
     rate: row.rate,
     commission: row.amount,
@@ -277,15 +282,15 @@ export const ledgerRow = (row) => ({
   state: rowState(row.status),
   note: row.note || '',
   orderId: row.order?._id ?? null,
-  orderRef: orderRef(row.order?._id),
-  orderState: row.order?.orderStatus ?? null,
-  deliveredAt: row.order?.deliveredAt ?? null,
+  orderRef: orderRef(row.order?._id ?? row.demo?.order),
+  orderState: row.order?.orderStatus ?? row.demo?.orderStatus ?? null,
+  deliveredAt: row.order?.deliveredAt ?? row.demo?.deliveredAt ?? null,
   availableAt: row.availableAt,
   base: row.base,
   rate: row.rate,
   // A boost campaign pays a higher rate on some lines: show the blended rate as rate + extra.
   boost: row.lines?.length && row.base > 0 ? Math.max(0, Math.round((row.amount / row.base * 100 - (row.rate ?? 0)) * 10) / 10) : row.boost,
-  customer: row.buyer ? maskName(row.buyer.name) : null,
+  customer: row.buyer ? maskName(row.buyer.name) : row.demo?.customer ? maskName(row.demo.customer) : null,
   challenge: row.award?.challenge ? { nameAr: row.award.challenge.nameAr, nameEn: row.award.challenge.nameEn } : null,
   reference: null,
   method: null,

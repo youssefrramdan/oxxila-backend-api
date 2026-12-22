@@ -10,6 +10,7 @@ import PrRequest from '../../../models/PrRequest.js';
 import Shipment from '../../../models/Shipment.js';
 import User from '../../../models/User.js';
 import { stockNumbers } from '../../../utils/prOrders.js';
+import { demoOrdersByIds } from '../demo.js';
 import { deliveredSalesByPartner, monthOf } from '../levels.js';
 import { getPartnerSettings } from '../program.js';
 import { orderRef, pickLang, same } from '../shared.js';
@@ -130,14 +131,15 @@ export const partnerRefs = async (ids) => {
 export const orderBriefs = async (ids) => {
   const unique = [...new Set(ids.filter(Boolean).map(String))];
   if (!unique.length) return new Map();
-  const [orders, shipments] = await Promise.all([
+  const [orders, shipments, samples] = await Promise.all([
     Order.find({ _id: { $in: unique } }).select('orderStatus deliveredAt').lean(),
     Shipment.find({ order: { $in: unique } }).select('order trackingNumber').lean(),
+    demoOrdersByIds(unique),
   ]);
   return new Map(
-    orders.map((o) => [
+    [...orders, ...samples].map((o) => [
       String(o._id),
-      { _id: o._id, orderRef: orderRef(o._id), status: o.orderStatus, trackingNo: shipments.find((s) => same(s.order, o._id))?.trackingNumber ?? null, deliveredAt: o.deliveredAt ?? null },
+      { _id: o._id, orderRef: orderRef(o._id), status: o.orderStatus, trackingNo: shipments.find((s) => same(s.order, o._id))?.trackingNumber ?? o.trackingNumber ?? null, deliveredAt: o.deliveredAt ?? null },
     ])
   );
 };

@@ -26,6 +26,8 @@ const withdrawalRequestSchema = new mongoose.Schema(
     approvedAt: { type: Date, default: null },
     paidAt: { type: Date, default: null },
     rejectedAt: { type: Date, default: null },
+    /** Asked for from sample money (src/scripts/partnerDemo.js): nothing should be transferred. */
+    demo: { type: Boolean, default: false },
   },
   { timestamps: true }
 );

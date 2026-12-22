@@ -9,6 +9,7 @@ import ChallengeRound from '../../models/ChallengeRound.js';
 import Order from '../../models/Order.js';
 import PartnerChallenge from '../../models/PartnerChallenge.js';
 import User from '../../models/User.js';
+import { demoSales } from './demo.js';
 import { DELIVERED, commissionBase, getPartnerSettings, measure, periodWindow, roundMoney, LIVE_ORDER } from './program.js';
 import { oid } from './shared.js';
 
@@ -28,9 +29,9 @@ export const measureMany = async (ids, metric, start, end, settings) => {
     for (const [id, n] of counts) out.set(id, { live: n, delivered: n, lastAt: null });
     return out;
   }
-  let orders = await Order.find({ pr: null, couponOwner: { $in: ids.map(oid) }, createdAt: { $gte: start, $lt: end }, ...LIVE_ORDER })
+  let orders = (await Promise.all([Order.find({ pr: null, couponOwner: { $in: ids.map(oid) }, createdAt: { $gte: start, $lt: end }, ...LIVE_ORDER })
     .select('user couponOwner orderStatus subtotal discountAmount createdAt')
-    .lean();
+    .lean(), demoSales(ids, start, end)])).flat();
   if (!settings.partnerSelfCommission) orders = orders.filter((o) => String(o.user) !== String(o.couponOwner));
 
   let counted = orders;

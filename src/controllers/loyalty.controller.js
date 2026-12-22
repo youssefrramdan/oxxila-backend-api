@@ -11,6 +11,7 @@ import ApiError from '../utils/apiError.js';
 import sendResponse from '../utils/apiResponse.js';
 import { recordAdminActivity } from '../utils/adminActivity.js';
 import { applyPartnerDiscount } from '../services/partners/program.js';
+import { recordVisit } from '../services/partners/sources.js';
 import {
   ensureReferralCoupon,
   getPointsSummary,
@@ -240,6 +241,12 @@ export const getInvite = asyncHandler(async (req, res, next) => {
       minOrderAmount: coupon.minOrderAmount ?? 0,
     },
   });
+});
+
+/** @route POST /api/v1/loyalty/invite/:code/visit — someone opened a partner's link. Counted, never identified. */
+export const countInviteVisit = asyncHandler(async (req, res) => {
+  await recordVisit(req.params.code, req.body?.via);
+  sendResponse(res, { message: 'Counted' });
 });
 
 // ── Admin ──

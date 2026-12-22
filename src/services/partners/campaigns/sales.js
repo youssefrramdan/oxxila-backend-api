@@ -4,6 +4,7 @@ import CampaignEntry from '../../../models/CampaignEntry.js';
 import CommissionTransaction from '../../../models/CommissionTransaction.js';
 import Order from '../../../models/Order.js';
 import PartnerCampaign from '../../../models/PartnerCampaign.js';
+import { demoSales } from '../demo.js';
 import { DELIVERED, commissionBase, getPartnerSettings, roundMoney } from '../program.js';
 import { DAY, oid } from '../shared.js';
 import { tell } from './basics.js';
@@ -21,7 +22,8 @@ export const salesWindow = (campaign, at = new Date()) => {
 const salesValue = async (partnerId, campaign, start, end, settings) => {
   const match = { pr: null, couponOwner: oid(partnerId), createdAt: { $gte: start, $lt: end }, orderStatus: { $in: DELIVERED } };
   if (!settings.partnerSelfCommission) match.user = { $ne: oid(partnerId) };
-  const orders = await Order.find(match).select('subtotal discountAmount').lean();
+  const [real, sample] = await Promise.all([Order.find(match).select('subtotal discountAmount').lean(), demoSales([partnerId], start, end)]);
+  const orders = [...real, ...sample.filter((o) => DELIVERED.includes(o.orderStatus))];
   return roundMoney(campaign.sales.metric === 'sales' ? orders.reduce((n, o) => n + commissionBase(o), 0) : orders.length);
 };
 

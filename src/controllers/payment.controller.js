@@ -2,6 +2,7 @@
 import crypto from 'crypto';
 import Stripe from 'stripe';
 import asyncHandler from 'express-async-handler';
+import { orderSource } from '../constants/shareSources.js';
 import PaymentSession from '../models/PaymentSession.js';
 import Order from '../models/Order.js';
 import ApiError from '../utils/apiError.js';
@@ -176,7 +177,7 @@ const refundSoldOutPayment = async (session, paymentReference, cause) => {
 };
 
 /** Shape a new PaymentSession document from prepareCheckoutFromCart output. */
-const buildPaymentSessionDoc = (userId, provider, checkout, locale) => ({
+const buildPaymentSessionDoc = (userId, provider, checkout, locale, ref) => ({
   user: userId,
   locale: locale === 'en' ? 'en' : 'ar',
   items: checkout.orderItems,
@@ -193,6 +194,7 @@ const buildPaymentSessionDoc = (userId, provider, checkout, locale) => ({
   promotionDiscountAmount: checkout.promotionDiscountAmount ?? null,
   couponSource: checkout.couponSource ?? null,
   couponOwner: checkout.couponOwner ?? null,
+  couponVia: orderSource(ref, checkout.couponCode),
   provider,
   providerSessionId: 'pending',
   status: 'pending',
@@ -602,7 +604,7 @@ export const createPaymentSession = asyncHandler(async (req, res, next) => {
   const startProvider = paymentProviders[provider];
   if (!startProvider) return next(new ApiError('Invalid payment provider', 400));
 
-  const paymentSession = await PaymentSession.create(buildPaymentSessionDoc(userId, provider, checkout, locale));
+  const paymentSession = await PaymentSession.create(buildPaymentSessionDoc(userId, provider, checkout, locale, req.body.ref));
 
   // Set the stock aside while the shopper is on the payment page (all lines or none).
   try {

@@ -89,6 +89,8 @@ const contentSchema = new Schema(
     metaCheckedAt: { type: Date, default: null },
     /** The team was told this approved story is about to vanish and has no file yet. */
     vanishRemindedAt: { type: Date, default: null },
+    /** Sample row of src/scripts/partnerDemo.js. */
+    demo: { type: Boolean, default: false },
   },
   { timestamps: true }
 );

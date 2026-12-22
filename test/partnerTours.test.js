@@ -7,8 +7,8 @@ test('a finished tour is added once and unknown ids are left out', () => {
   assert.deepEqual(toursUpdate({ tours: ['main', 'nope'] }), { $addToSet: { 'partner.toursSeen': { $each: ['main'] } } });
 });
 
-test('reset empties the list, so every tour shows again', () => {
-  assert.deepEqual(toursUpdate({ reset: true, tours: ['main'] }), { $set: { 'partner.toursSeen': [] } });
+test('reset brings back the main tour only', () => {
+  assert.deepEqual(toursUpdate({ reset: true, tours: ['main'] }), { $pull: { 'partner.toursSeen': 'main' } });
 });
 
 test('a new partner has seen nothing, and the ids do not repeat', () => {

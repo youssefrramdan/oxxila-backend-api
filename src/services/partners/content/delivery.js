@@ -13,6 +13,7 @@ import PartnerContent from '../../../models/PartnerContent.js';
 import PrBatch from '../../../models/PrBatch.js';
 import PrRequest from '../../../models/PrRequest.js';
 import ApiError from '../../../utils/apiError.js';
+import { demoOrdersByIds } from '../demo.js';
 import { DAY, same } from '../shared.js';
 
 
@@ -482,7 +483,7 @@ export const refreshAll = async ({ now = new Date(), settings, notify }) => {
         if (!parent) continue;
         const task = { kind, doc, parent };
         if (!doc.receivedAt && doc.order && doc.delivery.state === 'waiting_product') {
-          const order = await Order.findById(doc.order).select('orderStatus deliveredAt').lean();
+          const order = (await Order.findById(doc.order).select('orderStatus deliveredAt').lean()) ?? (await demoOrdersByIds([doc.order]))[0];
           if (order?.orderStatus === 'delivered') await onReceived(task, order.deliveredAt ?? now);
         }
         const delivery = await refreshDelivery(task, { now });

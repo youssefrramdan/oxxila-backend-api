@@ -50,6 +50,8 @@ const entrySchema = new Schema(
     doneAt: { type: Date, default: null },
     /** Phase 5: what this task owes and where it stands (set once accepted). */
     delivery: { type: deliverySchema, default: null },
+    /** Sample row of src/scripts/partnerDemo.js. */
+    demo: { type: Boolean, default: false },
   },
   { timestamps: true }
 );

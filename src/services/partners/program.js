@@ -19,6 +19,7 @@ import PartnerChallenge from '../../models/PartnerChallenge.js';
 import ReturnRequest from '../../models/ReturnRequest.js';
 import User from '../../models/User.js';
 import WithdrawalRequest from '../../models/WithdrawalRequest.js';
+import { demoSales, isDemoPartner } from './demo.js';
 import { memo } from './requestMemo.js';
 import { oid } from './shared.js';
 
@@ -182,6 +183,7 @@ export const recordOrderCommission = async (order) => {
         status: 'pending',
         order: order._id,
         buyer: order.user ?? null,
+        via: order.couponVia ?? null,
         base,
         rate,
         boost,
@@ -299,8 +301,8 @@ export const measure = async (partnerId, metric, start, end, settings) => {
   };
   if (!settings.partnerSelfCommission) match.user = { $ne: oid(partnerId) };
   // Read only: the same orders serve every metric counted over the same window in this request.
-  const orders = await memo(`measureOrders|${partnerId}|${+start}|${+end}|${Boolean(settings.partnerSelfCommission)}`, () =>
-    Order.find(match).select('user orderStatus subtotal discountAmount createdAt').lean()
+  const orders = await memo(`measureOrders|${partnerId}|${+start}|${+end}|${Boolean(settings.partnerSelfCommission)}`, async () =>
+    (await Promise.all([Order.find(match).select('user orderStatus subtotal discountAmount createdAt').lean(), demoSales([partnerId], start, end)])).flat()
   );
 
   if (metric === 'sales') {
@@ -342,6 +344,8 @@ const payAward = async (award, settings) => {
       if (error?.code !== 11000) throw error;
     }
   } else if (award.rewardType === 'points' && award.value > 0) {
+    // Points buy real discounts in the store, so sample sales never earn them.
+    if (await isDemoPartner(award.partner)) return;
     const { grantPoints } = await import('../../utils/loyalty.js');
     await grantPoints({ userId: award.partner, points: Math.round(award.value), kind: 'partner_challenge', note: 'Challenge prize' });
   }

@@ -14,6 +14,8 @@ const giftSchema = new mongoose.Schema(
     status: { type: String, enum: ['waiting_address', 'ordered', 'declined', 'cancelled'], default: 'waiting_address', index: true },
     order: { type: mongoose.Schema.Types.ObjectId, ref: 'Order', default: null },
     receivedAt: { type: Date, default: null },
+    /** Sample row of src/scripts/partnerDemo.js. */
+    demo: { type: Boolean, default: false },
     createdBy: { type: mongoose.Schema.Types.ObjectId, ref: 'User', default: null },
   },
   { timestamps: true }

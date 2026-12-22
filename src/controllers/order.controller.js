@@ -29,6 +29,7 @@ import adminNewOrderTemplate from '../utils/emailTemplates/adminNewOrderTemplate
 import logger from '../config/logger.js';
 import { refreshProductOffers, resolveProductPrice } from '../utils/productOffer.js';
 import { applyPromotions } from '../utils/promotions.js';
+import { orderSource } from '../constants/shareSources.js';
 import { couponSnapshot, recordOrderPoints, reconcileOrderPoints } from '../utils/loyalty.js';
 import { mapBostaStateToPhase, normalizeBostaState, loadShipmentsForOrders } from './orderShipping.controller.js';
 import {
@@ -943,6 +944,7 @@ export const fulfillCheckout = async (snapshot, payment, options = {}) => {
     promotionDiscountAmount = null,
     couponSource = null,
     couponOwner = null,
+    couponVia = null,
   } = snapshot;
 
   let coupon = { claimed: false, repeatable: false };
@@ -986,6 +988,7 @@ export const fulfillCheckout = async (snapshot, payment, options = {}) => {
           promotionDiscountAmount,
           couponSource,
           couponOwner,
+          couponVia,
           paymentMethod: payment.method,
           paymentStatus: payment.status,
           paymentProvider: payment.provider ?? null,
@@ -1281,7 +1284,7 @@ export const createOrder = asyncHandler(async (req, res, next) => {
   }
 
   const order = await fulfillCheckout(
-    { ...checkout, userId, locale: locale === 'en' ? 'en' : 'ar' },
+    { ...checkout, userId, locale: locale === 'en' ? 'en' : 'ar', couponVia: orderSource(req.body.ref, checkout.couponCode) },
     { method: 'cod', status: 'pending' }
   );
   await respondWithOrder(res, order, { statusCode: 201, message: 'Order created successfully' });

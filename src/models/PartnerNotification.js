@@ -13,6 +13,8 @@ const partnerNotificationSchema = new mongoose.Schema(
     /** Team messages: who sent it and the group send it belongs to. */
     sentBy: { type: mongoose.Schema.Types.ObjectId, ref: 'User', default: null },
     batch: { type: String, default: null, index: true },
+    /** Sample row of src/scripts/partnerDemo.js. */
+    demo: { type: Boolean, default: false },
   },
   { timestamps: { createdAt: true, updatedAt: false } }
 );

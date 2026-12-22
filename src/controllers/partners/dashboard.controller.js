@@ -8,6 +8,7 @@ import PartnerNotification from '../../models/PartnerNotification.js';
 import User from '../../models/User.js';
 import WithdrawalRequest from '../../models/WithdrawalRequest.js';
 import { buildHome, buildLevels, buildMoney, buildAccount, withdrawalRow } from '../../services/partners/dashboard.js';
+import { isDemoPartner } from '../../services/partners/demo.js';
 import { messageRow } from '../../services/partners/messages.js';
 import { notifyWithdrawalRequested } from '../../services/partners/emails.js';
 import { NEW_METHOD_WAIT_MS } from '../../services/partners/payouts.js';
@@ -100,6 +101,7 @@ export const withdraw = asyncHandler(async (req, res) => {
       partner: fresh._id,
       amount,
       method: { type: method.type, account: method.account, holderName: method.holderName, bankName: method.bankName, provider: method.provider },
+      demo: await isDemoPartner(fresh._id),
     });
     // Two processes at once: the older request wins, the newer one is withdrawn.
     const open = await WithdrawalRequest.find({ partner: fresh._id, status: { $in: OPEN_WITHDRAWAL } }).sort({ createdAt: 1, _id: 1 }).select('_id').lean();

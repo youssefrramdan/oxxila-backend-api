@@ -28,6 +28,10 @@ const commissionTransactionSchema = new mongoose.Schema(
     },
     order: { type: mongoose.Schema.Types.ObjectId, ref: 'Order', default: null },
     buyer: { type: mongoose.Schema.Types.ObjectId, ref: 'User', default: null },
+    /** Order rows: where the partner's link was shared (constants/shareSources.js); null = direct. */
+    via: { type: String, default: null },
+    /** Sample row of src/scripts/partnerDemo.js: there is no such order, so what its row shows is kept here. */
+    demo: { type: new mongoose.Schema({ customer: String, order: mongoose.Schema.Types.ObjectId, orderStatus: String, deliveredAt: Date }, { _id: false }), default: undefined },
     /** Order rows: commission base (after discounts, no shipping) and the % used. */
     base: { type: Number, default: null },
     rate: { type: Number, default: null },

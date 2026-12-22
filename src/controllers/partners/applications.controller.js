@@ -204,7 +204,7 @@ export const finishWelcome = asyncHandler(async (req, res) => {
   sendResponse(res, { message: 'Welcome' });
 });
 
-/** @route POST /api/v1/partners/me/tours — { tours: [ids] } were finished or skipped, or { reset: true } to see them again. */
+/** @route POST /api/v1/partners/me/tours — { tours: [ids] } were shown or skipped, or { reset: true } to see the main one again. */
 export const saveTours = asyncHandler(async (req, res) => {
   if (!isPartner(req.user)) throw new ApiError('This account is not a partner', 403, { code: 'NOT_PARTNER' });
   await User.updateOne({ _id: req.user._id }, toursUpdate(req.body), { timestamps: false });
