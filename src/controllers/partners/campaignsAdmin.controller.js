@@ -52,13 +52,23 @@ const heldFor = (c, left) => {
   return lines.reduce((n, x) => n + x, 0);
 };
 
-/** Map(campaignId → { total, done }): chosen partners, and those who delivered (or reached the target). */
+const NO_TASKS = { total: 0, done: 0, received: 0, review: 0, late: 0, nextBy: null };
+
+/**
+ * Map(campaignId → tasks): chosen partners; those who delivered (or reached the target); got the product;
+ * sent content that waits for a review; are late; and the nearest date someone still has to deliver by.
+ */
 const taskProgress = async (campaigns) => {
   const rows = await CampaignEntry.aggregate([
     { $match: { campaign: { $in: campaigns.map((c) => c._id) }, status: { $in: ['accepted', 'done'] } } },
-    { $group: { _id: '$campaign', total: { $sum: 1 }, done: { $sum: { $cond: [{ $or: [{ $eq: ['$status', 'done'] }, { $eq: ['$delivery.state', 'done'] }] }, 1, 0] } } } },
+    { $group: { _id: '$campaign', total: { $sum: 1 }, done: { $sum: { $cond: [{ $or: [{ $eq: ['$status', 'done'] }, { $eq: ['$delivery.state', 'done'] }] }, 1, 0] } },
+      received: { $sum: { $cond: [{ $ne: [{ $ifNull: ['$receivedAt', null] }, null] }, 1, 0] } },
+      review: { $sum: { $cond: [{ $eq: ['$delivery.state', 'in_review'] }, 1, 0] } },
+      late: { $sum: { $cond: [{ $in: ['$delivery.state', ['late', 'missed']] }, 1, 0] } },
+      nextBy: { $min: { $cond: [{ $in: ['$delivery.state', ['due', 'changes']] }, '$delivery.deliverBy', null] } },
+    } },
   ]);
-  return new Map(rows.map((r) => [String(r._id), { total: r.total, done: r.done }]));
+  return new Map(rows.map(({ _id, ...r }) => [String(_id), r]));
 };
 
 const listItem = (c, { counts, products, left, money, tasks }) => ({
@@ -74,7 +84,7 @@ const listItem = (c, { counts, products, left, money, tasks }) => ({
   reward: { ...(money ? { cash: c.reward?.cash ?? 0 } : {}), bundle: bundleView(c, products, left) },
   need: need(c),
   held: heldFor(c, left),
-  tasks: tasks?.get(String(c._id)) ?? { total: 0, done: 0 },
+  tasks: tasks?.get(String(c._id)) ?? NO_TASKS,
   applyUntil: c.applyUntil ?? null,
   resultAt: c.resultAt ?? null,
   startsAt: c.startsAt ?? null,
