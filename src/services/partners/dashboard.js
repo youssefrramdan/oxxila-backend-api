@@ -1,6 +1,7 @@
 // src/services/partners/dashboard.js — what the partner dashboard pages show (also used by the team's partner page).
 import CommissionTransaction from '../../models/CommissionTransaction.js';
 import PartnerApplication from '../../models/PartnerApplication.js';
+import logger from '../../config/logger.js';
 import User from '../../models/User.js';
 import WithdrawalRequest from '../../models/WithdrawalRequest.js';
 import { ensureReferralCoupon, inviteLink } from '../../utils/loyalty.js';
@@ -26,24 +27,33 @@ export const monthlyDelivered = async (partnerId, count = 5, now = new Date()) =
   return months.map((m) => ({ month: m.key, sales: roundMoney(rows.find((r) => r._id === m.key)?.sales ?? 0) }));
 };
 
+/**
+ * Prizes are counted when an order or a post changes. Opening the home page counts them once more as a safety net,
+ * after the answer has gone out (the page would wait for four extra trips to the database) and at most once a minute.
+ */
+const RECOUNT_EVERY_MS = 60_000;
+const recountedAt = new Map();
+const recountPrizes = (user) => {
+  const id = String(user._id);
+  const now = Date.now();
+  if (now - (recountedAt.get(id) ?? 0) < RECOUNT_EVERY_MS) return;
+  recountedAt.set(id, now);
+  evaluatePartner(user._id, { user }).catch((error) => logger.error(`Prize recount failed for ${id}: ${error.message}`));
+};
+
 export const buildHome = async (user) => {
   const settings = await getPartnerSettings();
   const suspended = !isPartner(user);
   const month = monthOf();
   const lastMonth = previousMonthOf();
   const tabsBoard = effectiveTabs(user, settings);
-  // What a new or paid prize changes: the balance, the boost in the rate, and the challenge cards.
-  const withPrizes = () => Promise.all([
+  const { homeExtras } = await import('./campaigns/index.js');
+  // Everything is read at once: each wait in a row is one more trip to the database.
+  const [messages, balance, rate, board, coupon, extras, level, months, placed, ordersEver, orders, lastSales] = await Promise.all([
+    unreadMessagesOf(user._id),
     partnerBalance(user._id),
     rateView(user, settings),
     tabsBoard.challenges ? challengeBoard(user) : [],
-  ]);
-  const messages = await unreadMessagesOf(user._id);
-  const { homeExtras } = await import('./campaigns/index.js');
-  // Everything is read at once; the prizes part is read again only when the recount changed something.
-  const [changed, prizes, coupon, extras, level, months, placed, ordersEver, orders, lastSales] = await Promise.all([
-    suspended ? false : evaluatePartner(user._id, { user }),
-    withPrizes(),
     ensureReferralCoupon(user),
     homeExtras(user, user.partner?.locale === 'en' ? 'en' : 'ar'),
     levelStatus(user, settings),
@@ -56,7 +66,7 @@ export const buildHome = async (user) => {
     recentOrders(user._id, 8),
     deliveredSalesByPartner(lastMonth.start, lastMonth.end, [user._id]),
   ]);
-  const [balance, rate, board] = changed ? await withPrizes() : prizes;
+  if (!suspended) recountPrizes(user);
   const delivered = level.monthSales;
   const previous = lastSales.get(String(user._id)) ?? 0;
   const challenges = board.slice(0, 3);
@@ -122,9 +132,8 @@ export const buildHome = async (user) => {
 
 export const buildLevels = async (user) => {
   const settings = await getPartnerSettings();
-  const [level, rate] = await Promise.all([levelStatus(user, settings), rateView(user, settings)]);
-  const discount = (await ensureReferralCoupon(user)).discountValue;
-  return { ...level, rate, discount, tabs: effectiveTabs(user, settings) };
+  const [level, rate, coupon] = await Promise.all([levelStatus(user, settings), rateView(user, settings), ensureReferralCoupon(user)]);
+  return { ...level, rate, discount: coupon.discountValue, tabs: effectiveTabs(user, settings) };
 };
 
 export const buildMoney = async (user, { filter = 'all', page = 1, limit = 20 } = {}) => {
@@ -176,9 +185,11 @@ export const buildMoney = async (user, { filter = 'all', page = 1, limit = 20 } 
 };
 
 export const buildAccount = async (user) => {
-  const coupon = await ensureReferralCoupon(user);
-  const fullUser = await User.findById(user._id).select('+password passwordChangedAt name email phone createdAt authProvider').lean();
-  const social = await socialOf(user);
+  const [coupon, fullUser, social] = await Promise.all([
+    ensureReferralCoupon(user),
+    User.findById(user._id).select('+password passwordChangedAt name email phone createdAt authProvider').lean(),
+    socialOf(user),
+  ]);
   return {
     name: fullUser.name,
     email: /@oauth\./i.test(fullUser.email) ? '' : fullUser.email,
