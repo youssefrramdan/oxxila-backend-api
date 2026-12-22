@@ -8,6 +8,7 @@ import Order from '../../models/Order.js';
 import PartnerApplication from '../../models/PartnerApplication.js';
 import PartnerNotification from '../../models/PartnerNotification.js';
 import User from '../../models/User.js';
+import { toursUpdate } from '../../constants/partnerTours.js';
 import { findAccountByEmail, isPlaceholderEmail, onboardingUrl, sendPartnerAccess, setPartnerCode } from '../../services/partners/access.js';
 import { unreadMessagesOf } from '../../services/partners/messages.js';
 import { notifyPartner } from '../../services/partners/notify.js';
@@ -167,6 +168,7 @@ export const getShell = asyncHandler(async (req, res) => {
       email: user.email,
       suspended: !active,
       isNew: !user.partner?.portalActivatedAt,
+      tours: user.partner?.toursSeen ?? [],
       code: coupon.code,
       discount: { type: coupon.discountType, value: coupon.discountValue },
       rate: baseRateFor(user, settings),
@@ -194,6 +196,13 @@ export const finishWelcome = asyncHandler(async (req, res) => {
     { timestamps: false }
   );
   sendResponse(res, { message: 'Welcome' });
+});
+
+/** @route POST /api/v1/partners/me/tours — { tours: [ids] } were finished or skipped, or { reset: true } to see them again. */
+export const saveTours = asyncHandler(async (req, res) => {
+  if (!isPartner(req.user)) throw new ApiError('This account is not a partner', 403, { code: 'NOT_PARTNER' });
+  await User.updateOne({ _id: req.user._id }, toursUpdate(req.body), { timestamps: false });
+  sendResponse(res, { message: 'Saved' });
 });
 
 /** @route GET /api/v1/partners/me/notifications */

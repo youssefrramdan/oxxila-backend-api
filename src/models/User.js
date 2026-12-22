@@ -104,6 +104,8 @@ const userSchema = new Schema(
           tierSeenAt: { type: Date, default: null },
           /** The partner closed the "you won" dialog of challenges at this time. */
           challengeSeenAt: { type: Date, default: null },
+          /** The dashboard tours they finished or skipped (constants/partnerTours.js). */
+          toursSeen: { type: [String], default: () => [] },
           /** Stopped by the team: the code gives no commission, the money stays withdrawable. */
           suspendedAt: { type: Date, default: null },
           suspendReason: { type: String, trim: true, maxlength: 300, default: '' },

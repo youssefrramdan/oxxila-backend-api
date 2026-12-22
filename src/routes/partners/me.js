@@ -9,6 +9,7 @@ import {
   getShell,
   listNotifications,
   readNotifications,
+  saveTours,
 } from '../../controllers/partners/applications.controller.js';
 import {
   markWinSeen,
@@ -73,6 +74,7 @@ import {
 } from '../../controllers/partners/work.controller.js';
 import { rateLimit } from '../../middlewares/rateLimit.middleware.js';
 import validate from '../../middlewares/validate.middleware.js';
+import { PARTNER_TOURS } from '../../constants/partnerTours.js';
 import { HOUR } from '../../services/partners/shared.js';
 import {
   mongoId,
@@ -99,6 +101,14 @@ router.get('/hub', getHubState);
 // Partner
 router.get('/me/shell', getShell);
 router.post('/me/welcome', finishWelcome);
+router.post(
+  '/me/tours',
+  body('reset').optional().isBoolean({ strict: true }),
+  body('tours').default([]).isArray({ max: PARTNER_TOURS.length }),
+  body('tours.*').isIn(PARTNER_TOURS),
+  validate,
+  saveTours
+);
 router.get('/me/messages', requirePartnerOrSuspended, listMessages);
 router.post('/me/messages/:id/read', requirePartnerOrSuspended, mongoId('id'), validate, readMessage);
 router.get('/me/notifications', listNotifications);
