@@ -1,6 +1,5 @@
 // src/services/partners/demo.js — reading sample data next to the real one (src/scripts/partnerDemo.js writes it).
 import CommissionTransaction from '../../models/CommissionTransaction.js';
-import PartnerCampaign from '../../models/PartnerCampaign.js';
 import PartnerDemo from '../../models/PartnerDemo.js';
 import PartnerGift from '../../models/PartnerGift.js';
 import { oid } from './shared.js';
@@ -26,10 +25,10 @@ export const demoOrdersByIds = async (ids) => {
   return docs.flatMap((d) => d.orders).filter((o) => set.has(String(o._id)));
 };
 
-/** Does this product order belong to a sample campaign or gift of a sample partner? Then it must not reach the store. */
+/** A sample partner's product orders from any campaign, and from a sample gift, must not reach the store. */
 export const isDemoSource = async ({ kind, ref }, partnerId) =>
   (await isDemoPartner(partnerId)) &&
-  Boolean(kind === 'campaign' ? await PartnerCampaign.exists({ _id: ref, demo: true }) : kind === 'gift' ? await PartnerGift.exists({ _id: ref, demo: true }) : false);
+  Boolean(kind === 'campaign' ? true : kind === 'gift' ? await PartnerGift.exists({ _id: ref, demo: true }) : false);
 
 export const addDemoOrder = async (order) => {
   await PartnerDemo.updateOne({ partner: order.pr.partner }, { $push: { orders: order } });

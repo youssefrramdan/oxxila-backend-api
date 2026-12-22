@@ -1,11 +1,12 @@
 // src/constants/partnerDemoContent.js — the campaigns, challenges and words src/scripts/partnerDemo.js writes.
-// Campaigns and challenges are real ones the team can open for everybody later. `sun`, `cleanser`, `cream`,
+// Campaigns and challenges are the starter content: real, open to every partner, and the team's to edit.
+// The `sampleOnly` campaigns are seen only by the partner with sample data and go away with it. `sun`, `cleanser`, `cream`,
 // `acne` and `serum` are product keys the script turns into ids.
 const d = (ar, en) => ({ ar, en });
 
 export const CAMPAIGNS = {
   sunscreen: {
-    kind: 'content', status: 'running', places: 10,
+    kind: 'content', status: 'open', places: 10,
     titleAr: 'ريل روتين الواقي الشمسي', titleEn: 'Sunscreen routine reel',
     goalAr: 'الناس تعرف إن الواقي آخر خطوة في روتين الصبح، كل يوم', goalEn: 'Show that sunscreen is the last morning step, every day',
     descAr: 'ريل من روتينك الصبح، والواقي الشمسي آخر خطوة فيه. ورّينا القوام على إيدك وشكله على وشك بعد دقيقة. بنبعتلك المنتج قبل ما تصوّر.',
@@ -46,7 +47,26 @@ export const CAMPAIGNS = {
     boost: { products: ['cleanser'], extraRate: 5, budget: null },
     reward: { cash: 0, bundle: [] },
   },
-  /** Only so the partner has finished work to look at; deleted with the sample data. */
+  acneReel: {
+    sampleOnly: true, kind: 'content', status: 'running', places: 10,
+    titleAr: 'روتين البشرة الدهنية في ريل', titleEn: 'An oily-skin routine in one reel',
+    goalAr: 'روتين بسيط يناسب البشرة الدهنية', goalEn: 'A simple routine that suits oily skin',
+    descAr: 'ريل قصير لروتينك مع كريم البشرة الدهنية. ورّينا القوام وإزاي بتستخدمه.', descEn: 'A short reel of your routine with the acne-prone skin cream. Show the texture and how you use it.',
+    dos: [d('صوّر في نور طبيعي جنب شباك', 'Film in natural light near a window'), d('اكتب كودك في الكابشن وأول كومنت', 'Put your code in the caption and the first comment')],
+    donts: [d('ماتقولش إنه بيعالج الحبوب', "Don't say it treats acne")],
+    content: { types: ['reel'], count: 1, minSeconds: 20, maxSeconds: 60, tag: '@oxxila.pharma', adLabel: true, deliverDays: 7 },
+    reward: { cash: 400, bundle: ['acne'] },
+  },
+  nightInvite: {
+    sampleOnly: true, kind: 'content', status: 'open', places: 6,
+    titleAr: 'روتين بالليل في 3 خطوات', titleEn: 'A night routine in 3 steps',
+    goalAr: 'روتين سهل الناس تقدر تلتزم بيه', goalEn: 'An easy routine people can keep',
+    descAr: 'ورّينا روتينك قبل النوم: غسول، سيروم، وكريم. خطوة بخطوة وبهدوء.', descEn: 'Show your routine before bed: cleanser, serum and cream, step by step.',
+    dos: [d('احكي روتينك خطوة بخطوة', 'Walk through your routine step by step')],
+    donts: [d('ماتوعدش بنتيجة لكل الناس', "Don't promise everyone the same result")],
+    content: { types: ['reel', 'post'], count: 1, minSeconds: 20, maxSeconds: 90, tag: '@oxxila.pharma', adLabel: true, deliverDays: 14 },
+    reward: { cash: 500, bundle: ['cleanser', 'serum'] },
+  },
   creamDone: {
     sampleOnly: true, kind: 'content', status: 'done', places: 6,
     titleAr: 'أول تجربة لكريم الترطيب', titleEn: 'First try of the hydrating cream',

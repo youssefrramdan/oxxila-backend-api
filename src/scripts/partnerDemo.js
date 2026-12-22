@@ -2,14 +2,15 @@
 //
 // Sample data for one partner, to present the partner programme with their account.
 //
+//   node src/scripts/partnerDemo.js starter                 opens the starter campaigns and challenges to every partner, once
 //   node src/scripts/partnerDemo.js dry     --code OXXX22   what would be written, writes nothing
 //   node src/scripts/partnerDemo.js add     --code OXXX22
 //   node src/scripts/partnerDemo.js refresh --code OXXX22   the same data with today's dates (run it on the day)
 //   node src/scripts/partnerDemo.js remove  --code OXXX22
 //
-// Nothing here touches store orders, stock or email. Every row is marked `demo` or belongs to one of the
-// campaigns and challenges below. Removing deletes those rows, puts the partner's level back, and keeps the
-// campaigns and challenges as drafts the team can open for everybody.
+// The sample data touches no store orders, stock or email, and removing it puts the partner's level back. While it is
+// loaded, everything this partner does in campaigns is sample too and is cleared with it. The starter campaigns and
+// challenges are real: they stay, hold stock like any campaign, and once open this script never edits them.
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import mongoose from 'mongoose';
@@ -28,6 +29,7 @@ import PartnerNotification from '../models/PartnerNotification.js';
 import PartnerVisit from '../models/PartnerVisit.js';
 import Product from '../models/Product.js';
 import User from '../models/User.js';
+import { syncPrStock } from '../utils/prOrders.js';
 import WithdrawalRequest from '../models/WithdrawalRequest.js';
 import { endOfNextMonth, monthOf } from '../services/partners/levels.js';
 import { personalize } from '../services/partners/messages.js';
@@ -150,44 +152,36 @@ const loadProducts = async () => {
   return out;
 };
 
+const SAMPLE_KEYS = Object.keys(CAMPAIGNS).filter((k) => CAMPAIGNS[k].sampleOnly);
+
 /** What belongs to the sample data of this partner, as { Model: filter }. The only filters used to delete. */
 const demoFilters = async (partnerId) => {
-  const [campaigns, challenges] = await Promise.all([
-    PartnerCampaign.find({ seedKey: { $in: Object.keys(CAMPAIGNS) }, demo: true }).select('_id').lean(),
-    PartnerChallenge.find({ seedKey: { $in: Object.keys(CHALLENGES) }, demo: true }).select('_id').lean(),
-  ]);
-  const c = campaigns.map((x) => x._id);
-  const h = challenges.map((x) => x._id);
-  // Sample orders also count in the challenges that were already running. Prizes won there since the sample data came
-  // are taken back too; the hourly count gives again any that real orders reached.
+  const c = await PartnerCampaign.find({ seedKey: { $in: SAMPLE_KEYS } }).distinct('_id');
+  // Sample orders count in the real challenges and campaigns too. What was won or joined since the sample data came
+  // is taken back; the hourly count gives again any that real orders reached.
   const since = (await PartnerDemo.findOne({ partner: partnerId }).select('createdAt').lean())?.createdAt;
   const [entries, won] = await Promise.all([
-    CampaignEntry.find({ partner: partnerId, campaign: { $in: c } }).distinct('_id'),
-    ChallengeAward.find({ partner: partnerId, $or: [{ challenge: { $in: h } }, ...(since ? [{ createdAt: { $gte: since } }] : [])] }).select('challenge').lean(),
+    CampaignEntry.find({ partner: partnerId, $or: [{ demo: true }, { campaign: { $in: c } }, ...(since ? [{ createdAt: { $gte: since } }] : [])] }).distinct('_id'),
+    ChallengeAward.find({ partner: partnerId, $or: [{ demo: true }, ...(since ? [{ createdAt: { $gte: since } }] : [])] }).select('challenge').lean(),
   ]);
   const awards = won.map((a) => a._id);
-  const others = won.map((a) => String(a.challenge)).filter((id) => !h.some((x) => String(x) === id));
+  const wonIn = [...new Set(won.map((a) => String(a.challenge)))];
   return [
     [CommissionTransaction, { partner: partnerId, $or: [{ 'demo.order': { $exists: true } }, { entry: { $in: entries } }, { award: { $in: awards } }] }],
     [WithdrawalRequest, { partner: partnerId, demo: true }],
     [PartnerVisit, { partner: partnerId, demo: true }],
     [PartnerContent, { partner: partnerId, $or: [{ demo: true }, { 'task.item': { $in: entries } }] }],
     [PartnerGift, { partner: partnerId, demo: true }],
-    [PartnerNotification, { partner: partnerId, $or: [{ demo: true }, { 'params.campaignId': { $in: c.map(String) } }, { 'params.challengeId': { $in: h.map(String) } }, ...(since ? [{ type: 'challengeWon', 'params.challengeId': { $in: others }, createdAt: { $gte: since } }] : [])] }],
-    [ChallengeRound, { challenge: { $in: h } }],
+    [PartnerNotification, { partner: partnerId, $or: [{ demo: true }, { 'params.campaignId': { $in: c.map(String) } }, ...(since ? [{ type: 'challengeWon', 'params.challengeId': { $in: wonIn }, createdAt: { $gte: since } }] : [])] }],
+    // A finished round this partner is in is written again from the real numbers the next time someone opens it.
+    [ChallengeRound, { 'ranking.partner': partnerId }],
     [ChallengeAward, { _id: { $in: awards } }],
     [CampaignEntry, { _id: { $in: entries } }],
   ];
 };
 
-/** Campaigns or challenges of ours the team opened for real: never touched again. */
-const openedForReal = async () => {
-  const [a, b] = await Promise.all([
-    PartnerCampaign.find({ seedKey: { $in: Object.keys(CAMPAIGNS) }, demo: { $ne: true }, status: { $ne: 'draft' } }).distinct('titleAr'),
-    PartnerChallenge.find({ seedKey: { $in: Object.keys(CHALLENGES) }, demo: { $ne: true }, isActive: true }).distinct('nameAr'),
-  ]);
-  return [...a, ...b];
-};
+/** The starter challenges as they are now (the team may have edited or stopped some). */
+const liveChallenges = () => PartnerChallenge.find({ seedKey: { $in: Object.keys(CHALLENGES) }, isActive: true, archivedAt: null }).sort({ sortOrder: 1 });
 
 // ── Writing ──
 
@@ -207,39 +201,56 @@ const upsertSeed = async (Model, seedKey, fields, createdAt) => {
   return doc;
 };
 
-const writeCampaigns = async (user, products, now) => {
+const campaignFields = ({ sampleOnly: _s, reward, boost, ...rest }, products) => ({
+  ...rest,
+  coverImage: null,
+  minTier: null,
+  reward: { cash: reward.cash, bundle: reward.bundle.map((k) => ({ product: products[k]._id, qty: 1 })) },
+  ...(boost ? { boost: { ...boost, products: boost.products.map((k) => products[k]._id), used: 0 } } : {}),
+});
+
+/** The starter content, open to every partner. One the team already has (open, edited or a draft) is left as it is. */
+export const openStarter = async (now = new Date()) => {
   const at = (days) => new Date(+now + days * DAY);
+  const products = await loadProducts();
   const dates = {
-    sunscreen: { applyUntil: at(-12), resultAt: at(-10), shipAt: at(-8), openedAt: at(-20), resultSentAt: at(-10) },
-    routine: { applyUntil: at(8), resultAt: at(10), shipAt: at(12), openedAt: at(-2) },
-    serumSales: { applyUntil: at(6), resultAt: at(7), openedAt: at(-3) },
-    cleanserBoost: { startsAt: at(-6), endsAt: at(20), openedAt: at(-6) },
-    creamDone: { applyUntil: at(-52), resultAt: at(-50), shipAt: at(-48), openedAt: at(-60), resultSentAt: at(-50), doneAt: at(-34) },
+    sunscreen: { applyUntil: at(21), resultAt: at(23), shipAt: at(25) },
+    routine: { applyUntil: at(28), resultAt: at(30), shipAt: at(32) },
+    serumSales: { applyUntil: at(30), resultAt: at(31) },
+    cleanserBoost: { startsAt: now, endsAt: at(60) },
   };
-  const out = {};
+  const out = { opened: [], leftAlone: [] };
+  const isTheirs = async (Model, seedKey) => Model.exists({ seedKey, demo: { $ne: true } });
+  const everyone = { audience: 'all', partners: [], demo: false };
   for (const [key, c] of Object.entries(CAMPAIGNS)) {
-    const { sampleOnly: _s, reward, boost, ...rest } = c;
-    out[key] = await upsertSeed(
-      PartnerCampaign,
-      key,
-      {
-        ...rest,
-        coverImage: null,
-        reward: { cash: reward.cash, bundle: reward.bundle.map((k) => ({ product: products[k]._id, qty: 1 })) },
-        ...(boost ? { boost: { ...boost, products: boost.products.map((k) => products[k]._id), used: 0 } } : {}),
-        audience: 'some', partners: [user._id], minTier: null, demo: true,
-        ...dates[key],
-      },
-      dates[key].openedAt
-    );
+    if (c.sampleOnly) continue;
+    if (await isTheirs(PartnerCampaign, key)) { out.leftAlone.push(c.titleAr); continue; }
+    await upsertSeed(PartnerCampaign, key, { ...campaignFields(c, products), ...everyone, resultSentAt: null, doneAt: null, openedAt: now, ...dates[key] }, now);
+    out.opened.push(c.titleAr);
   }
+  for (const [i, [key, c]] of Object.entries(CHALLENGES).entries()) {
+    if (await isTheirs(PartnerChallenge, key)) { out.leftAlone.push(c.nameAr); continue; }
+    await upsertSeed(PartnerChallenge, key, { ...c, ...everyone, isActive: true, archivedAt: null, sortOrder: i }, new Date(+now - 70 * DAY));
+    out.opened.push(c.nameAr);
+  }
+  const settings = await LoyaltySettings.getSingleton();
+  const tabs = ['campaigns', 'challenges', 'pr', 'deliveries', 'levels'];
+  await LoyaltySettings.updateOne({ _id: settings._id }, { $set: { 'partnersHub.tiersEnabled': true, ...Object.fromEntries(tabs.map((t) => [`partnersHub.features.${t}`, 'all'])) } });
+  // The products of these campaigns are held from the store stock, like any campaign the team opens.
+  await syncPrStock();
   return out;
 };
 
-const writeChallenges = async (user, now) => {
+const writeCampaigns = async (user, products, now) => {
+  const at = (days) => new Date(+now + days * DAY);
+  const dates = {
+    acneReel: { applyUntil: at(-12), resultAt: at(-10), shipAt: at(-8), openedAt: at(-20), resultSentAt: at(-10) },
+    nightInvite: { applyUntil: at(8), resultAt: at(10), shipAt: at(12), openedAt: at(-2) },
+    creamDone: { applyUntil: at(-52), resultAt: at(-50), shipAt: at(-48), openedAt: at(-60), resultSentAt: at(-50), doneAt: at(-34) },
+  };
   const out = {};
-  for (const [i, [key, c]] of Object.entries(CHALLENGES).entries()) {
-    out[key] = await upsertSeed(PartnerChallenge, key, { ...c, audience: 'some', partners: [user._id], isActive: true, archivedAt: null, sortOrder: i, demo: true }, new Date(+now - 70 * DAY));
+  for (const key of SAMPLE_KEYS) {
+    out[key] = await upsertSeed(PartnerCampaign, key, { ...campaignFields(CAMPAIGNS[key], products), audience: 'some', partners: [user._id], demo: true, ...dates[key] }, dates[key].openedAt);
   }
   return out;
 };
@@ -248,7 +259,7 @@ const writeChallenges = async (user, now) => {
 const writeAwards = async (user, challenges, settings, now) => {
   const awards = [];
   const paid = [];
-  for (const c of Object.values(challenges)) {
+  for (const c of challenges) {
     for (let win = periodWindow(c, now); win && +win.end > +now - 70 * DAY; win = periodWindow(c, new Date(+win.start - 1))) {
       const count = await measure(user._id, c.metric, win.start, win.end, settings);
       c.levels.forEach((lv, level) => {
@@ -280,7 +291,7 @@ const writeWork = async (user, campaigns, products, now) => {
     orders.push(doc);
     return doc._id;
   };
-  const { sunscreen, routine, creamDone } = campaigns;
+  const { acneReel, nightInvite, creamDone } = campaigns;
 
   // Posts. Links open the brand's own pages.
   const post = (n, platform, format, status, days, extra = {}) => ({
@@ -308,14 +319,14 @@ const writeWork = async (user, campaigns, products, now) => {
   const deliver = (state, extra) => ({ anyOf: ['reel'], count: 1, items: [], state, ...extra });
   const entries = [
     {
-      campaign: sunscreen._id, partner, source: 'applied', status: 'accepted', decision: 'accepted', adsConsent: true,
-      pitch: 'هصوّر روتيني الصبح قبل الشغل، وأوري إن الواقي مش بيسيب طبقة بيضا.',
+      campaign: acneReel._id, partner, source: 'applied', status: 'accepted', decision: 'accepted', adsConsent: true,
+      pitch: 'هصوّر روتيني الصبح قبل الشغل، وأوري إن القوام خفيف على البشرة.',
       appliedAt: at(-15), resultSentAt: at(-10), acceptedAt: at(-10), receivedAt: at(-2), deliverBy: at(5),
-      order: order('campaign', sunscreen._id, ['sun'], { deliveredAt: at(-2), createdAt: at(-9), trackingNumber: 'DEMO-1001' }),
+      order: order('campaign', acneReel._id, ['acne'], { deliveredAt: at(-2), createdAt: at(-9), trackingNumber: 'DEMO-1001' }),
       delivery: deliver('due', { deliverBy: at(5), remindedAt: now }), createdAt: at(-15), updatedAt: at(-2), demo: true,
     },
     {
-      campaign: routine._id, partner, source: 'invited', status: 'invited',
+      campaign: nightInvite._id, partner, source: 'invited', status: 'invited',
       invite: { message: 'شوفنا ريل كريم الترطيب بتاعك وعجبنا أسلوبك، وعايزينك معانا في الحملة دي.', reservedUntil: at(4) },
       createdAt: at(-1), updatedAt: at(-1), demo: true,
     },
@@ -365,18 +376,18 @@ const writeNotices = async (user, { campaigns, challenges, awards, work, withdra
   const title = (c) => ({ campaignId: String(c._id), titleAr: c.titleAr, titleEn: c.titleEn });
   const row = (type, createdAt, params, read = true) => ({ partner: user._id, type, params, createdAt, readAt: read ? new Date(+createdAt + 2 * HOUR) : null, demo: true });
   const rows = [
-    row('campaignInvite', ago(1), { ...title(campaigns.routine), reservedUntil: work.entries[1].invite.reservedUntil }, false),
+    row('campaignInvite', ago(1), { ...title(campaigns.nightInvite), reservedUntil: work.entries[1].invite.reservedUntil }, false),
     row('giftSent', ago(1, 1), { giftId: String(work.gifts[0]._id), items: [{ nameAr: 'سيروم النياسيناميد', nameEn: 'Niacinamide serum' }] }, false),
     row('contentChanges', ago(2), { format: work.posts[5].format, note: work.posts[5].review.note }),
     row('productShipped', ago(2, 6), { orderId: String(work.orders[2]._id), trackingNo: 'DEMO-1002' }),
     row('withdrawalPaid', withdrawals[3].paidAt, { amount: withdrawals[3].amount, reference: withdrawals[3].reference }),
     row('contentApproved', work.posts[3].review.at, { format: work.posts[3].format }),
-    row('campaignResult', ago(10), { ...title(campaigns.sunscreen), result: 'accepted' }),
+    row('campaignResult', ago(10), { ...title(campaigns.acneReel), result: 'accepted' }),
     row('campaignPaid', ago(34), { ...title(campaigns.creamDone), amount: campaigns.creamDone.reward.cash }),
   ];
   const last = [...awards].filter((a) => a.rewardType === 'cash').sort((a, b) => +b.createdAt - +a.createdAt)[0];
   if (last) {
-    const c = Object.values(challenges).find((x) => String(x._id) === String(last.challenge));
+    const c = challenges.find((x) => String(x._id) === String(last.challenge));
     rows.push(row('challengeWon', last.createdAt, { challengeId: String(c._id), nameAr: c.nameAr, nameEn: c.nameEn, period: c.period, level: last.level, levelCount: c.levels.length, rewardType: last.rewardType, value: last.value }));
   }
   for (const m of MESSAGES) rows.push(row('message', ago(m.daysAgo, 4), { ...personalize(m, user), button: m.button, important: false }, m.read));
@@ -386,6 +397,7 @@ const writeNotices = async (user, { campaigns, challenges, awards, work, withdra
 
 const TIER_FIELDS = ['tier', 'tierFrom', 'tierSince', 'tierKeptUntil', 'tierWarnedFor', 'tierSeenAt', 'challengeSeenAt'];
 
+/** Only what is still closed, and only for this partner. */
 const openFeatures = async (user) => {
   const settings = await LoyaltySettings.getSingleton();
   const set = { 'partnersHub.tiersEnabled': true };
@@ -397,8 +409,7 @@ const openFeatures = async (user) => {
 const syncDiscount = async (userId) => applyPartnerDiscount(await User.findById(userId).select('partner referralCoupon codeDiscount').lean(), await getPartnerSettings());
 
 export const add = async (code, now = new Date()) => {
-  const [user, products, opened] = await Promise.all([loadPartner(code), loadProducts(), openedForReal()]);
-  if (opened.length) throw new Error(`Already open for real, nothing written: ${opened.join(', ')}`);
+  const [user, products] = await Promise.all([loadPartner(code), loadProducts()]);
   // The first time only: what to put back at the end.
   const p = user.partner.toObject();
   const addMethod = !p.payoutMethods?.length;
@@ -413,7 +424,7 @@ export const add = async (code, now = new Date()) => {
   await PartnerVisit.insertMany(buildVisits({ partnerId: user._id, now }));
   const campaigns = await writeCampaigns(user, products, now);
   const work = await writeWork(user, campaigns, products, now);
-  const challenges = await writeChallenges(user, now);
+  const challenges = await liveChallenges();
   const awards = await writeAwards(user, challenges, settings, now);
   const withdrawals = await writeWithdrawals(user, now);
   const notices = await writeNotices(user, { campaigns, challenges, awards, work, withdrawals }, now);
@@ -436,11 +447,7 @@ export const remove = async (code) => {
   const demo = await PartnerDemo.findOne({ partner: user._id }).lean();
   if (!demo) throw new Error(`${code} has no sample data`);
   const counts = await clearRows(user._id);
-  const sampleOnly = Object.keys(CAMPAIGNS).filter((k) => CAMPAIGNS[k].sampleOnly);
-  await PartnerCampaign.deleteMany({ seedKey: { $in: sampleOnly }, demo: true });
-  const nothing = { openedAt: null, resultSentAt: null, doneAt: null, applyUntil: null, resultAt: null, shipAt: null, startsAt: null, endsAt: null };
-  await PartnerCampaign.updateMany({ seedKey: { $in: Object.keys(CAMPAIGNS) }, demo: true }, { $set: { status: 'draft', audience: 'all', partners: [], demo: false, ...nothing } });
-  await PartnerChallenge.updateMany({ seedKey: { $in: Object.keys(CHALLENGES) }, demo: true }, { $set: { isActive: false, audience: 'all', partners: [], demo: false } });
+  await PartnerCampaign.deleteMany({ seedKey: { $in: SAMPLE_KEYS }, demo: true });
   const { methodAdded, ...tier } = demo.before;
   await User.updateOne(
     { _id: user._id },
@@ -453,7 +460,7 @@ export const remove = async (code) => {
 };
 
 export const dry = async (code, now = new Date()) => {
-  const [user, products, opened, settings, existing] = await Promise.all([loadPartner(code), loadProducts(), openedForReal(), getPartnerSettings(), PartnerDemo.exists({ partner: (await loadPartner(code))._id })]);
+  const [user, products, challenges, settings, existing] = await Promise.all([loadPartner(code), loadProducts(), liveChallenges(), getPartnerSettings(), PartnerDemo.exists({ partner: (await loadPartner(code))._id })]);
   const rows = buildOrders({ partnerId: user._id, prices: Object.values(products).map((x) => x.price), now });
   const month = monthOf(now);
   const mine = rows.filter((r) => r.createdAt >= month.start);
@@ -461,7 +468,7 @@ export const dry = async (code, now = new Date()) => {
   return {
     partner: { code, tier: user.partner.tier, rateMode: user.partner.rateMode, ownRate: user.partner.commissionRate, payoutMethods: user.partner.payoutMethods.length, address: Boolean(user.partner.prAddress) },
     alreadyLoaded: Boolean(existing),
-    openedForReal: opened,
+    challenges: challenges.map((c) => c.nameAr),
     products: Object.fromEntries(Object.entries(products).map(([k, x]) => [k, `${x.nameEn || x.name} (${x.price})`])),
     orders: { all: rows.length, thisMonth: mine.length, deliveredSales: roundMoney(mine.filter((r) => r.status === 'available').reduce((n, r) => n + r.base, 0)) },
     settings: { tiersEnabled: settings.partnersHub?.tiersEnabled, features: settings.partnersHub?.features, tiers: settings.partnerTiers.map((t) => `${t.key} ${t.commissionRate}% from ${t.minMonthlySales}`), minWithdrawal: settings.partnerMinWithdrawal },
@@ -475,8 +482,8 @@ const main = async () => {
   const command = process.argv[2];
   const at = process.argv.indexOf('--code');
   const code = at > 0 ? process.argv[at + 1]?.toUpperCase() : null;
-  const run = { dry, add, refresh: add, remove }[command];
-  if (!run || !code) throw new Error('Use: node src/scripts/partnerDemo.js dry|add|refresh|remove --code CODE');
+  const run = { starter: () => openStarter(), dry, add, refresh: add, remove }[command];
+  if (!run || (!code && command !== 'starter')) throw new Error('Use: node src/scripts/partnerDemo.js starter | dry|add|refresh|remove --code CODE');
   const { default: databaseConnection } = await import('../config/db.js');
   await databaseConnection();
   try {
