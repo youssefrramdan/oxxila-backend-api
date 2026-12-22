@@ -8,6 +8,7 @@ import PartnerNotification from '../../models/PartnerNotification.js';
 import User from '../../models/User.js';
 import WithdrawalRequest from '../../models/WithdrawalRequest.js';
 import { buildHome, buildLevels, buildMoney, buildAccount, withdrawalRow } from '../../services/partners/dashboard.js';
+import { messageRow } from '../../services/partners/messages.js';
 import { notifyWithdrawalRequested } from '../../services/partners/emails.js';
 import { NEW_METHOD_WAIT_MS } from '../../services/partners/payouts.js';
 import { OPEN_WITHDRAWAL, getPartnerSettings, isPartner, partnerBalance, roundMoney } from '../../services/partners/program.js';
@@ -156,6 +157,36 @@ export const getNotification = asyncHandler(async (req, res) => {
   ).lean();
   if (!row) throw new ApiError('Not found', 404);
   sendResponse(res, { message: 'Notification', data: { _id: row._id, type: row.type, params: row.params, read: true, createdAt: row.createdAt } });
+});
+
+/** @route GET /api/v1/partners/me/messages?page — team messages, important unread first, then newest. */
+export const listMessages = asyncHandler(async (req, res) => {
+  const limit = 15;
+  const page = Math.max(1, Math.min(100, Number.parseInt(req.query.page, 10) || 1));
+  const match = { partner: req.user._id, type: 'message' };
+  const [total, unread, rows] = await Promise.all([
+    PartnerNotification.countDocuments(match),
+    PartnerNotification.countDocuments({ ...match, readAt: null }),
+    PartnerNotification.aggregate([
+      { $match: match },
+      { $addFields: { rank: { $cond: [{ $and: [{ $eq: ['$readAt', null] }, { $eq: ['$params.important', true] }] }, 0, 1] } } },
+      { $sort: { rank: 1, createdAt: -1, _id: -1 } },
+      { $skip: (page - 1) * limit },
+      { $limit: limit },
+    ]),
+  ]);
+  sendResponse(res, { message: 'Messages', data: { rows: rows.map(messageRow), unread, page, pages: Math.max(1, Math.ceil(total / limit)) } });
+});
+
+/** @route POST /api/v1/partners/me/messages/:id/read — one team message was opened. */
+export const readMessage = asyncHandler(async (req, res) => {
+  const row = await PartnerNotification.findOneAndUpdate(
+    { _id: req.params.id, partner: req.user._id, type: 'message', readAt: null },
+    { $set: { readAt: new Date() } },
+    { returnDocument: 'after' }
+  ).lean();
+  if (!row && !(await PartnerNotification.exists({ _id: req.params.id, partner: req.user._id, type: 'message' }))) throw new ApiError('Not found', 404);
+  sendResponse(res, { message: 'Read' });
 });
 
 /** @route GET /api/v1/partners/me/notifications/unread — the number on the bell. */

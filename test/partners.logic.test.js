@@ -2,7 +2,7 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import { byRank, rankRound } from '../src/services/partners/challenges.js';
-import { tierForSales, tierIndex } from '../src/services/partners/levels.js';
+import { nearCounts, tierForSales, tierIndex } from '../src/services/partners/levels.js';
 import { baseRateFor, cairoParts, commissionBase, maskName, periodWindow, tierFor } from '../src/services/partners/program.js';
 
 const iso = (d) => d.toISOString();
@@ -106,4 +106,18 @@ test('names on public boards are masked', () => {
   assert.equal(maskName('Sara Ahmed'), 'Sa*** A.');
   assert.equal(maskName('سارة'), 'سا***');
   assert.equal(maskName('  '), '—');
+});
+
+test('"near" counts partners on the level below at 70% or more of the next number', () => {
+  const tiers = [{ key: 'basic', minMonthlySales: 0 }, { key: 'silver', minMonthlySales: 5000 }, { key: 'gold', minMonthlySales: 10000 }];
+  const partners = [
+    { _id: 'a', partner: { tier: 'basic' } },
+    { _id: 'b', partner: { tier: 'basic' } },
+    { _id: 'c', partner: { tier: 'basic' } },
+    { _id: 'd', partner: { tier: 'silver' } },
+    { _id: 'e', partner: {} },
+  ];
+  const sales = new Map([['a', 3500], ['b', 3499], ['c', 5000], ['d', 7000], ['e', 4000]]);
+  // a and e (no tier = basic) are close to silver; c already reached it; d is on silver, 7000 is exactly 70% of gold.
+  assert.deepEqual(nearCounts(tiers, partners, sales), [0, 2, 1]);
 });

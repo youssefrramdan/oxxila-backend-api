@@ -23,6 +23,8 @@ import {
   getLevels,
   getMoney,
   getNotification,
+  listMessages,
+  readMessage,
   markLevelSeen,
   requirePartnerOrSuspended,
   unreadCount,
@@ -97,6 +99,8 @@ router.get('/hub', getHubState);
 // Partner
 router.get('/me/shell', getShell);
 router.post('/me/welcome', finishWelcome);
+router.get('/me/messages', requirePartnerOrSuspended, listMessages);
+router.post('/me/messages/:id/read', requirePartnerOrSuspended, mongoId('id'), validate, readMessage);
 router.get('/me/notifications', listNotifications);
 router.post('/me/notifications/read', readNotifications);
 router.get('/me/notifications/unread', unreadCount);

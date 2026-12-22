@@ -18,12 +18,14 @@ import { overviewContent } from '../../services/partners/content/counts.js';
 import { ownPostsMany } from '../../services/partners/content/challengeMetric.js';
 import { commitment, commitmentMany, recentTasks } from '../../services/partners/content/delivery.js';
 import { buildAccount, buildHome, buildLevels, buildMoney, monthlyDelivered } from '../../services/partners/dashboard.js';
-import { deliveredSalesByPartner, endOfNextMonth, evaluateTier, levelStatus, monthOf, previousMonthOf, sortedTiers, tierForSales, tierIndex } from '../../services/partners/levels.js';
+import { deliveredSalesByPartner, endOfNextMonth, evaluateTier, levelStatus, monthOf, nearCounts, previousMonthOf, sortedTiers, tierForSales, tierIndex } from '../../services/partners/levels.js';
+import { DEFAULT_BUTTON_LABEL, messageRow, normalizeButton, personalize } from '../../services/partners/messages.js';
 import { notifyPartner } from '../../services/partners/notify.js';
 import { methodView } from '../../services/partners/payouts.js';
 import { canSeePartnerContent, canSeePartnerMoney } from '../../services/partners/permissions.js';
 import { OPEN_WITHDRAWAL, applyPartnerDiscount, baseRateFor, cairoMidnight, cairoParts, getPartnerSettings, isPartner, partnerBalance, roundMoney } from '../../services/partners/program.js';
 import { DAY, escapeRegex, oid, orderRef } from '../../services/partners/shared.js';
+import { SEGMENTS, countSegments, inSegment, segmentFacts, segmentsOf } from '../../services/partners/segments.js';
 import { effectiveTabs, ownTabChoices } from '../../services/partners/view.js';
 import { recordAdminActivity } from '../../utils/adminActivity.js';
 import ApiError from '../../utils/apiError.js';
@@ -166,9 +168,9 @@ export const getOverview = asyncHandler(async (req, res) => {
 
 const SORTS = ['sales', 'name', 'since', 'level', 'active'];
 
-/** @route GET /api/v1/partners/directory?status=active|suspended|all&q&sort=sales|name|since|level&page&limit */
+/** @route GET /api/v1/partners/directory?status=active|suspended|all&q&sort=sales|name|since|level&tier=<key>&page&limit */
 export const listDirectory = asyncHandler(async (req, res) => {
-  const status = ['active', 'suspended', 'all'].includes(req.query.status) ? req.query.status : 'active';
+  const requested = ['active', 'suspended', 'all'].includes(req.query.status) ? req.query.status : 'active';
   const sort = SORTS.includes(req.query.sort) ? req.query.sort : 'sales';
   const page = Math.max(1, Number.parseInt(req.query.page, 10) || 1);
   const limit = Math.max(5, Math.min(100, Number.parseInt(req.query.limit, 10) || 25));
@@ -176,16 +178,29 @@ export const listDirectory = asyncHandler(async (req, res) => {
   const settings = await getPartnerSettings();
   const tiers = sortedTiers(settings);
 
+  const segment = SEGMENTS.includes(req.query.segment) ? req.query.segment : 'all';
+  // A group decides which partners are listed: "suspended" is the stopped ones, the others are active partners.
+  const status = segment === 'all' ? requested : segment === 'suspended' ? 'suspended' : 'active';
   const filter = status === 'active' ? ACTIVE : status === 'suspended' ? { 'partner.status': 'suspended', 'partner.isPartner': false } : { $or: [ACTIVE, { 'partner.status': 'suspended' }] };
   const q = String(req.query.q || '').trim();
   const search = q ? { $or: ['name', 'email', 'phone', 'referralCode'].map((f) => ({ [f]: { $regex: escapeRegex(q), $options: 'i' } })) } : null;
-  const [users, counts] = await Promise.all([
+  const [users, counts, everyone] = await Promise.all([
     User.find(search ? { $and: [filter, search] } : filter)
       .select('name email phone referralCode lastActiveAt partner.isPartner partner.status partner.since partner.tier partner.view partner.tabs partner.commissionRate partner.discountValue partner.portalActivatedAt partner.suspendReason partner.suspendedAt partner.tierKeptUntil')
       .lean(),
     User.aggregate([{ $match: { $or: [ACTIVE, { 'partner.status': 'suspended' }] } }, { $group: { _id: '$partner.isPartner', count: { $sum: 1 } } }]),
+    User.find({ $or: [ACTIVE, { 'partner.status': 'suspended' }] }).select('_id partner.isPartner').lean(),
   ]);
-  const ids = users.map((u) => u._id);
+  // Groups for every partner (the counts above the list ignore the search), computed once.
+  const now = new Date();
+  const facts = await segmentFacts(everyone.filter(isPartner).map((u) => u._id), settings.partnerPayoutDays ?? 3, now);
+  const groupsOf = (u) =>
+    segmentsOf({ active: isPartner(u), lastSaleAt: facts.lastSale.get(String(u._id)), lateWithdrawal: facts.lateWithdrawal.has(String(u._id)), lateContent: facts.lateContent.has(String(u._id)), now });
+  const segmentCounts = countSegments(everyone.map(groupsOf));
+  const tierKey = String(req.query.tier || '').trim().toLowerCase();
+  const bySegment = segment === 'all' ? users : users.filter((u) => inSegment(groupsOf(u), segment));
+  const listed = tierKey ? bySegment.filter((u) => (u.partner?.tier || 'basic') === tierKey) : bySegment;
+  const ids = listed.map((u) => u._id);
   const month = monthOf();
   const [placed, delivered, open, lastOrders, ownPosts] = await Promise.all([
     CommissionTransaction.aggregate([
@@ -199,7 +214,7 @@ export const listDirectory = asyncHandler(async (req, res) => {
   ]);
   const balances = money ? new Map(await Promise.all(ids.map(async (id) => [String(id), await partnerBalance(id)]))) : null;
 
-  let rows = users.map((u) => {
+  let rows = listed.map((u) => {
     const id = String(u._id);
     const p = placed.find((r) => String(r._id) === id);
     const tier = tiers.find((t) => t.key === (u.partner?.tier || 'basic'));
@@ -221,6 +236,10 @@ export const listDirectory = asyncHandler(async (req, res) => {
       /** Delivered this month: what level progress counts. */
       monthDelivered: delivered.get(id) ?? 0,
       lastOrderAt: lastOrders.find((r) => String(r._id) === id)?.at ?? null,
+      /** The last sale made with their code that was not cancelled. */
+      lastSaleAt: facts.lastSale.get(id) ?? null,
+      /** Why this partner needs a call: 'withdrawal' (waiting too long) and/or 'lateContent'. */
+      followUp: groupsOf(u).reasons,
       /** Approved posts on their own in the last 90 days. */
       ownPosts: ownPosts.get(id) ?? 0,
       view: u.partner?.view || 'full',
@@ -245,7 +264,8 @@ export const listDirectory = asyncHandler(async (req, res) => {
     message: 'Partners',
     data: {
       rows,
-      counts: { active: counts.find((c) => c._id === true)?.count ?? 0, suspended: counts.find((c) => c._id === false)?.count ?? 0 },
+      counts: { active: counts.find((c) => c._id === true)?.count ?? 0, suspended: counts.find((c) => c._id === false)?.count ?? 0, ...segmentCounts },
+      tier: tierKey ? tierView(tiers.find((x) => x.key === tierKey)) ?? { key: tierKey, nameAr: tierKey, nameEn: tierKey } : null,
       total,
       page,
       limit,
@@ -505,14 +525,21 @@ const checkTiers = (list) => {
 /** @route GET /api/v1/partners/levels — the levels, the switch and how many partners are on each. */
 export const getLevelsSettings = asyncHandler(async (req, res) => {
   const settings = await getPartnerSettings();
-  const byTier = await User.aggregate([{ $match: ACTIVE }, { $group: { _id: { $ifNull: ['$partner.tier', 'basic'] }, count: { $sum: 1 } } }]);
+  const month = monthOf();
+  const [byTier, partners] = await Promise.all([
+    User.aggregate([{ $match: ACTIVE }, { $group: { _id: { $ifNull: ['$partner.tier', 'basic'] }, count: { $sum: 1 } } }]),
+    User.find(ACTIVE).select('partner.tier').lean(),
+  ]);
+  const sales = await deliveredSalesByPartner(month.start, month.end, partners.map((p) => p._id));
+  const sorted = sortedTiers(settings);
+  const near = nearCounts(sorted, partners, sales);
   sendResponse(res, {
     message: 'Levels',
     data: {
       enabled: Boolean(settings.partnersHub?.tiersEnabled),
       defaultRate: settings.partnerCommissionRate,
       referralDiscount: { type: settings.referralDiscountType, value: settings.referralDiscountValue },
-      tiers: sortedTiers(settings).map((t) => ({ ...t.toObject(), partners: byTier.find((b) => b._id === t.key)?.count ?? 0 })),
+      tiers: sorted.map((t, i) => ({ ...t.toObject(), partners: byTier.find((b) => b._id === t.key)?.count ?? 0, near: near[i] })),
       /** Partners on a level key that is not in the list (should be 0). */
       orphans: byTier.filter((b) => !settings.partnerTiers.some((t) => t.key === b._id)).reduce((s, b) => s + b.count, 0),
     },
@@ -670,10 +697,12 @@ export const saveLevels = asyncHandler(async (req, res) => {
 
 const viewSnapshot = async (settings) => {
   const hub = settings.partnersHub;
-  const [counts, customs, pilot] = await Promise.all([
+  const customFilter = { ...ACTIVE, 'partner.tabs': { $exists: true, $ne: {} } };
+  const [counts, customs, pilot, customList] = await Promise.all([
     User.aggregate([{ $match: ACTIVE }, { $group: { _id: { $ifNull: ['$partner.view', 'full'] }, count: { $sum: 1 } } }]),
-    User.countDocuments({ ...ACTIVE, 'partner.tabs': { $exists: true, $ne: {} } }),
+    User.countDocuments(customFilter),
     User.find({ _id: { $in: hub.pilotPartners ?? [] } }).select('name referralCode').lean(),
+    User.find(customFilter).select('name referralCode').sort({ name: 1 }).limit(50).lean(),
   ]);
   const features = Object.fromEntries(HUB_FEATURES.map((f) => [f, hub.features?.[f]]));
   const templates = Object.fromEntries(['full', 'sales'].map((v) => [v, Object.fromEntries(HUB_FEATURES.map((f) => [f, Boolean(hub.templates?.[v]?.[f])]))]));
@@ -684,6 +713,7 @@ const viewSnapshot = async (settings) => {
     defaultView: hub.defaultView || 'full',
     counts: { full: counts.find((c) => c._id === 'full')?.count ?? 0, sales: counts.find((c) => c._id === 'sales')?.count ?? 0, custom: customs },
     pilot: pilot.map((u) => ({ _id: u._id, name: u.name, code: u.referralCode ?? '' })),
+    customList: customList.map((u) => ({ _id: u._id, name: u.name, code: u.referralCode ?? '' })),
   };
 };
 
@@ -758,40 +788,74 @@ export const bulkSetView = asyncHandler(async (req, res) => {
 
 // ── Messages ──
 
-/** The partners an audience means. Everyone and level groups: active partners. A hand-picked list may include stopped ones. */
+/** The partners an audience means. Everyone, level groups and selling/sleeping: active partners. A hand-picked list may include stopped ones. */
+const PICK = 'name email partner referralCode avatar';
 const audienceUsers = async (audience) => {
   if (audience.type === 'ids') {
-    return User.find({ _id: { $in: (audience.ids ?? []).map(oid) }, $or: [ACTIVE, { 'partner.status': 'suspended' }] }).select('name email partner referralCode');
+    return User.find({ _id: { $in: (audience.ids ?? []).map(oid) }, $or: [ACTIVE, { 'partner.status': 'suspended' }] }).select(PICK);
   }
-  if (audience.type === 'tiers') return User.find({ ...ACTIVE, 'partner.tier': { $in: audience.tiers ?? [] } }).select('name email partner referralCode');
-  return User.find(ACTIVE).select('name email partner referralCode');
+  if (audience.type === 'tiers') return User.find({ ...ACTIVE, 'partner.tier': { $in: audience.tiers ?? [] } }).select(PICK);
+  const active = await User.find(ACTIVE).select(PICK);
+  if (audience.type === 'segment') {
+    const settings = await getPartnerSettings();
+    const now = new Date();
+    const facts = await segmentFacts(active.map((u) => u._id), settings.partnerPayoutDays ?? 3, now);
+    return active.filter((u) =>
+      inSegment(segmentsOf({ active: true, lastSaleAt: facts.lastSale.get(String(u._id)), lateWithdrawal: facts.lateWithdrawal.has(String(u._id)), lateContent: facts.lateContent.has(String(u._id)), now }), audience.segment)
+    );
+  }
+  return active;
 };
 
 /** @route POST /api/v1/partners/messages/preview { audience } */
 export const previewMessage = asyncHandler(async (req, res) => {
   const users = await audienceUsers(req.body.audience);
-  sendResponse(res, { message: 'Audience', data: { count: users.length, sample: users.slice(0, 8).map((u) => ({ _id: u._id, name: u.name })) } });
+  const card = (u) => ({ _id: u._id, name: u.name, avatar: u.avatar || '' });
+  sendResponse(res, {
+    message: 'Audience',
+    data: {
+      count: users.length,
+      names: users.slice(0, 8).map((u) => u.name),
+      sample: users.slice(0, 5).map(card),
+      recipients: users.slice(0, 500).map((u) => ({ _id: u._id, name: u.name, code: u.referralCode ?? '' })),
+    },
+  });
 });
 
-/** @route POST /api/v1/partners/messages { audience, title, body, link?, email? } */
+/** Writes one message to each of these partners (bell, and email when asked). Returns how many emails went. */
+const deliver = async ({ users, title, body, button, important, email, sentBy, batch }) => {
+  const hasMarks = /\{\s*(?:الاسم|name|الكود|code)\s*\}/i.test(`${title} ${body}`);
+  let emailed = 0;
+  for (const user of users) {
+    const text = personalize({ title, body }, user);
+    const to = email ? await contactEmail(user) : '';
+    const ok = await notifyPartner('message', {
+      userId: user._id,
+      to,
+      params: { ...text, ...(button ? { button } : {}), ...(important ? { important: true } : {}), ...(hasMarks ? { template: { title, body } } : {}) },
+      extra: { sentBy, batch },
+      mail: email ? { locale: user.partner?.locale || 'ar', name: user.name, ...text, button } : {},
+    });
+    if (email && to && ok) emailed += 1;
+  }
+  return emailed;
+};
+
+const buttonOf = (body) => {
+  try {
+    return normalizeButton({ button: body.button, link: body.link });
+  } catch (error) {
+    throw new ApiError(error.message, 400);
+  }
+};
+
+/** @route POST /api/v1/partners/messages { audience, title, body, button?: {label,to}, link?, important?, email? } */
 export const sendMessage = asyncHandler(async (req, res) => {
   const users = await audienceUsers(req.body.audience);
   if (!users.length) throw new ApiError('No partners match this audience', 400, { code: 'NO_AUDIENCE' });
   const batch = crypto.randomUUID();
-  const { title, body, link } = req.body;
-  let emailed = 0;
-  for (const user of users) {
-    const wantsEmail = req.body.email === true;
-    const to = wantsEmail ? await contactEmail(user) : '';
-    const ok = await notifyPartner('message', {
-      userId: user._id,
-      to,
-      params: { title, body, ...(link ? { link } : {}) },
-      extra: { sentBy: req.user._id, batch },
-      mail: wantsEmail ? { locale: user.partner?.locale || 'ar', name: user.name, title, body } : {},
-    });
-    if (wantsEmail && to && ok) emailed += 1;
-  }
+  const { title, body } = req.body;
+  const emailed = await deliver({ users, title, body, button: buttonOf(req.body), important: req.body.important === true, email: req.body.email === true, sentBy: req.user._id, batch });
   recordAdminActivity(req, {
     tab: 'partners',
     action: 'create',
@@ -811,8 +875,11 @@ export const listMessages = asyncHandler(async (req, res) => {
     {
       $group: {
         _id: '$batch',
-        title: { $first: '$params.title' },
-        body: { $first: '$params.body' },
+        title: { $first: { $ifNull: ['$params.template.title', '$params.title'] } },
+        body: { $first: { $ifNull: ['$params.template.body', '$params.body'] } },
+        button: { $first: '$params.button' },
+        link: { $first: '$params.link' },
+        important: { $first: '$params.important' },
         sentAt: { $first: '$createdAt' },
         sentBy: { $first: '$sentBy' },
         recipients: { $sum: 1 },
@@ -825,6 +892,70 @@ export const listMessages = asyncHandler(async (req, res) => {
   const senders = await User.find({ _id: { $in: rows.map((r) => r.sentBy).filter(Boolean) } }).select('name').lean();
   sendResponse(res, {
     message: 'Messages',
-    data: rows.map((r) => ({ batch: r._id, title: r.title, body: r.body, sentAt: r.sentAt, sentBy: senders.find((s) => String(s._id) === String(r.sentBy))?.name ?? null, recipients: r.recipients, read: r.read })),
+    data: rows.map((r) => ({
+      batch: r._id,
+      title: r.title,
+      body: r.body,
+      button: r.button ?? (r.link ? { label: DEFAULT_BUTTON_LABEL, to: r.link } : null),
+      important: Boolean(r.important),
+      sentAt: r.sentAt,
+      sentBy: senders.find((s) => String(s._id) === String(r.sentBy))?.name ?? null,
+      recipients: r.recipients,
+      read: r.read,
+    })),
   });
+});
+
+/** @route GET /api/v1/partners/messages/:batch — one send with who read it. */
+export const getMessage = asyncHandler(async (req, res) => {
+  const rows = await PartnerNotification.find({ type: 'message', batch: req.params.batch }).sort({ createdAt: 1 }).lean();
+  if (!rows.length) throw new ApiError('Not found', 404);
+  const first = rows[0];
+  const [users, sender] = await Promise.all([
+    User.find({ _id: { $in: rows.map((r) => r.partner) } }).select('name referralCode').lean(),
+    first.sentBy ? User.findById(first.sentBy).select('name').lean() : null,
+  ]);
+  const byId = new Map(users.map((u) => [String(u._id), u]));
+  sendResponse(res, {
+    message: 'Message',
+    data: {
+      batch: req.params.batch,
+      title: first.params?.template?.title ?? first.params?.title ?? '',
+      body: first.params?.template?.body ?? first.params?.body ?? '',
+      button: messageRow(first).button,
+      important: Boolean(first.params?.important),
+      sentAt: first.createdAt,
+      sentBy: sender?.name ?? null,
+      recipients: rows.map((r) => ({ _id: r.partner, name: byId.get(String(r.partner))?.name ?? '', code: byId.get(String(r.partner))?.referralCode ?? '', readAt: r.readAt ?? null })),
+    },
+  });
+});
+
+/** @route POST /api/v1/partners/messages/:batch/resend-unread { email? } — a fresh copy for those who have not read it. */
+export const resendUnread = asyncHandler(async (req, res) => {
+  const rows = await PartnerNotification.find({ type: 'message', batch: req.params.batch, readAt: null }).lean();
+  if (!rows.length) throw new ApiError('Everyone has read this message', 400, { code: 'NO_UNREAD' });
+  const users = await User.find({ _id: { $in: rows.map((r) => r.partner) } }).select(PICK);
+  const params = rows[0].params ?? {};
+  const template = params.template ?? { title: params.title, body: params.body };
+  const batch = crypto.randomUUID();
+  const emailed = await deliver({
+    users,
+    title: template.title,
+    body: template.body,
+    button: messageRow(rows[0]).button,
+    important: Boolean(params.important),
+    email: req.body?.email === true,
+    sentBy: req.user._id,
+    batch,
+  });
+  recordAdminActivity(req, {
+    tab: 'partners',
+    action: 'create',
+    resourceType: 'partnerMessage',
+    resourceId: req.user._id,
+    resourceLabel: template.title,
+    summary: `Sent a message again to ${users.length} partners who had not read it${emailed ? ` (${emailed} by email too)` : ''}`,
+  });
+  sendResponse(res, { statusCode: 201, message: 'Message sent', data: { batch, recipients: users.length, emailed } });
 });

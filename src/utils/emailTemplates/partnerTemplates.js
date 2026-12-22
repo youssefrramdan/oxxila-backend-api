@@ -190,14 +190,14 @@ export const partnerReactivatedEmail = ({ locale = 'ar', name, code }) => {
 };
 
 /** A message the team wrote (sent by email only when the team ticks it). */
-export const teamMessageEmail = ({ locale = 'ar', name, title, body }) => {
+export const teamMessageEmail = ({ locale = 'ar', name, title, body, button: action = null }) => {
   const en = locale === 'en';
   const who = esc(firstName(name));
   const paragraphs = String(body || '').split(/\n+/).filter(Boolean).map((line) => p(esc(line))).join('');
   return mail(title, {
     locale,
     foot: FOOT.ask[locale],
-    body: `${h1(esc(title))}${p(en ? `Hi ${who},` : `أهلاً ${who}،`)}${paragraphs}${button(en ? 'Open your dashboard' : 'افتح لوحتك', dashUrl('/notifications'))}`,
+    body: `${h1(esc(title))}${p(en ? `Hi ${who},` : `أهلاً ${who}،`)}${paragraphs}${action ? button(esc(action.label), `${clientUrl()}${action.to}`) : button(en ? 'Open your dashboard' : 'افتح لوحتك', dashUrl('/messages'))}`,
   });
 };
 

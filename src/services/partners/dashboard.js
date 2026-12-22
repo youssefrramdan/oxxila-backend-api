@@ -5,6 +5,7 @@ import User from '../../models/User.js';
 import WithdrawalRequest from '../../models/WithdrawalRequest.js';
 import { ensureReferralCoupon, inviteLink } from '../../utils/loyalty.js';
 import { levelStatus, monthOf, previousMonthOf, deliveredSalesByPartner } from './levels.js';
+import { unreadMessagesOf } from './messages.js';
 import { methodView } from './payouts.js';
 import { OPEN_WITHDRAWAL, challengeBoard, evaluatePartner, getPartnerSettings, isPartner, partnerBalance, roundMoney, activeBoost, baseRateFor, maskName, tierFor } from './program.js';
 import { DAY, oid, orderRef } from './shared.js';
@@ -37,6 +38,7 @@ export const buildHome = async (user) => {
     rateView(user, settings),
     tabsBoard.challenges ? challengeBoard(user) : [],
   ]);
+  const messages = await unreadMessagesOf(user._id);
   const { homeExtras } = await import('./campaigns/index.js');
   // Everything is read at once; the prizes part is read again only when the recount changed something.
   const [changed, prizes, coupon, extras, level, months, placed, ordersEver, orders, lastSales] = await Promise.all([
@@ -110,6 +112,7 @@ export const buildHome = async (user) => {
     levelUp,
     challenges,
     todo: extras.todo,
+    ...messages,
     banner: extras.banner,
     recentOrders: orders,
     tabs: tabsBoard,

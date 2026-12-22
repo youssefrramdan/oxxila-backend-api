@@ -49,6 +49,26 @@ export const deliveredSales = async (partnerId, start, end) => (await deliveredS
 /** Index of the partner's tier inside the sorted list (0 when the key is unknown). */
 export const tierIndex = (tiers, key) => Math.max(0, tiers.findIndex((t) => t.key === (key || 'basic')));
 
+/** Share of a level's number that counts as "close": partners on the level below at 70% or more. */
+export const NEAR_SHARE = 0.7;
+
+/**
+ * For each level (after the first): how many partners on the level just below have delivered at least
+ * 70% of this level's number this month, but not all of it. `partners` are { tier } and `sales` is a
+ * Map partnerId → delivered sales. Returns an array in the order of `tiers` (the first is always 0).
+ */
+export const nearCounts = (tiers, partners, sales) =>
+  tiers.map((tier, i) => {
+    if (i === 0) return 0;
+    const below = tiers[i - 1].key;
+    const min = tier.minMonthlySales;
+    return partners.filter((p) => {
+      if ((p.partner?.tier || 'basic') !== below) return false;
+      const got = sales.get(String(p._id)) ?? 0;
+      return min > 0 && got >= min * NEAR_SHARE && got < min;
+    }).length;
+  });
+
 /** The highest tier whose number `sales` reaches. */
 export const tierForSales = (tiers, sales) => {
   let hit = 0;

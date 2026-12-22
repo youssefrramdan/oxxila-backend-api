@@ -9,6 +9,8 @@ import {
   getViewSettings,
   listDirectory,
   listMessages,
+  getMessage,
+  resendUnread,
   previewAsPartner,
   previewLevels,
   previewMessage,
@@ -20,12 +22,14 @@ import {
   suspendPartner,
 } from '../../controllers/partners/admin.controller.js';
 import {
+  addManyPartners,
   addPartner,
   approveApplication,
   countApplications,
   inviteAllPartners,
   invitePartner,
   listApplications,
+  listCandidates,
   lookupAccount,
   rejectApplication,
 } from '../../controllers/partners/applications.controller.js';
@@ -98,6 +102,26 @@ router.post(
   validate,
   addPartner
 );
+router.get(
+  '/candidates',
+  requirePermission('partners', 'create'),
+  query('q').optional().isString().trim().isLength({ max: 160 }),
+  query('filter').optional().isIn(['all', 'buyers', 'applied']),
+  query('page').optional().isInt({ min: 1 }).toInt(),
+  query('limit').optional().isInt({ min: 1, max: 100 }).toInt(),
+  validate,
+  listCandidates
+);
+router.post(
+  '/add-many',
+  requirePermission('partners', 'create'),
+  body('userIds').isArray({ min: 1, max: 50 }).withMessage('Choose 1 to 50 accounts'),
+  body('userIds.*').isMongoId(),
+  body('sendEmail').optional().isBoolean().toBoolean(),
+  termsValidator,
+  validate,
+  addManyPartners
+);
 router.post('/users/:id/invite', update, mongoId('id'), body('send').optional().isBoolean().toBoolean(), validate, invitePartner);
 router.post('/invites', update, inviteAllPartners);
 
@@ -110,6 +134,7 @@ router.get(
   read,
   query('status').optional().isIn(['active', 'suspended', 'all']),
   query('sort').optional().isIn(['sales', 'name', 'since', 'level', 'active']),
+  query('segment').optional().isIn(['all', 'selling', 'followUp', 'sleeping', 'suspended']),
   validate,
   listDirectory
 );
@@ -163,6 +188,8 @@ router.post(
 router.get('/messages', read, listMessages);
 router.post('/messages/preview', requirePermission('partners', 'create'), audienceRules, validate, previewMessage);
 router.post('/messages', requirePermission('partners', 'create'), messageValidator, sendMessage);
+router.get('/messages/:batch', read, param('batch').isUUID().withMessage('Invalid message'), validate, getMessage);
+router.post('/messages/:batch/resend-unread', requirePermission('partners', 'create'), param('batch').isUUID().withMessage('Invalid message'), body('email').optional().isBoolean().toBoolean(), validate, resendUnread);
 
 router.get('/users/:id', requirePermission('customers', 'read'), idParam, getPartnerSummary);
 router.put('/users/:id', update, partnerValidator, updatePartner);

@@ -3,6 +3,7 @@ import { body, param } from 'express-validator';
 import validate from '../middlewares/validate.middleware.js';
 import { APPLICATION_INTERESTS, APPLICATION_FOLLOWERS } from '../models/PartnerApplication.js';
 import { CHALLENGE_METRICS, CHALLENGE_PERIODS, CHALLENGE_REWARDS } from '../models/PartnerChallenge.js';
+import { isButtonPath } from '../services/partners/messages.js';
 import { normalizePhone } from '../utils/phoneNumber.js';
 
 export const mongoId = (name) => param(name).isMongoId().withMessage(`Invalid ${name}`);
@@ -113,7 +114,8 @@ export const levelsBody = [
 export const viewTemplate = body('view').isIn(['full', 'sales']).withMessage('Pick a template');
 export const audienceRules = [
   body('audience').isObject().withMessage('Choose who gets it'),
-  body('audience.type').isIn(['all', 'tiers', 'ids']).withMessage('Choose who gets it'),
+  body('audience.type').isIn(['all', 'tiers', 'ids', 'segment']).withMessage('Choose who gets it'),
+  body('audience.segment').if(body('audience.type').equals('segment')).isIn(['selling', 'sleeping']).withMessage('Choose selling or sleeping'),
   body('audience.tiers').optional().isArray({ max: 8 }),
   body('audience.tiers.*').optional().isString().trim().isLength({ max: 30 }),
   body('audience.ids').optional().isArray({ max: 500 }),
@@ -124,6 +126,10 @@ export const messageValidator = [
   body('title').isString().trim().isLength({ min: 2, max: 120 }).withMessage('Write a title (2-120 characters)'),
   body('body').isString().trim().isLength({ min: 2, max: 2000 }).withMessage('Write the message (up to 2000 characters)'),
   body('link').optional({ values: 'falsy' }).isString().trim().matches(/^\/(?!\/)[^\s]{0,200}$/).withMessage('The link must be a page on the site, like /partners/app/money'),
+  body('button').optional({ values: 'null' }).isObject().withMessage('Invalid button'),
+  body('button.label').if(body('button').isObject()).isString().trim().isLength({ min: 1, max: 30 }).withMessage('The button text must be 1 to 30 characters'),
+  body('button.to').if(body('button').isObject()).isString().trim().custom(isButtonPath).withMessage('The button must open a page inside /partners/app'),
+  body('important').optional().isBoolean().toBoolean(),
   body('email').optional().isBoolean().toBoolean(),
   validate,
 ];

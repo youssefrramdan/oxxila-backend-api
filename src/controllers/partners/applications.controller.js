@@ -9,9 +9,10 @@ import PartnerApplication from '../../models/PartnerApplication.js';
 import PartnerNotification from '../../models/PartnerNotification.js';
 import User from '../../models/User.js';
 import { findAccountByEmail, isPlaceholderEmail, onboardingUrl, sendPartnerAccess, setPartnerCode } from '../../services/partners/access.js';
+import { unreadMessagesOf } from '../../services/partners/messages.js';
 import { notifyPartner } from '../../services/partners/notify.js';
-import { baseRateFor, getPartnerSettings, isPartner } from '../../services/partners/program.js';
-import { DAY, pick } from '../../services/partners/shared.js';
+import { LIVE_ORDER, baseRateFor, getPartnerSettings, isPartner } from '../../services/partners/program.js';
+import { DAY, escapeRegex, pick } from '../../services/partners/shared.js';
 import { savePartnerTerms } from '../../services/partners/terms.js';
 import { effectiveTabs } from '../../services/partners/view.js';
 import { recordAdminActivity } from '../../utils/adminActivity.js';
@@ -150,12 +151,13 @@ export const getShell = asyncHandler(async (req, res) => {
   if (!active && user.partner?.status !== 'suspended') throw new ApiError('This account is not a partner', 403, { code: 'NOT_PARTNER' });
   const { shellCounts } = await import('../../services/partners/campaigns/index.js');
   const reading = getPartnerSettings();
-  const [settings, coupon, unread, application, counts] = await Promise.all([
+  const [settings, coupon, unread, application, counts, messages] = await Promise.all([
     reading,
     ensureReferralCoupon(user),
     PartnerNotification.countDocuments({ partner: user._id, readAt: null }),
     PartnerApplication.findOne({ user: user._id, status: 'approved' }).sort({ createdAt: -1 }).select('instagram facebook').lean(),
     reading.then((s) => shellCounts(user, s)),
+    unreadMessagesOf(user._id),
   ]);
   const tier = settings.partnersHub?.tiersEnabled ? settings.partnerTiers.find((t) => t.key === (user.partner?.tier || 'basic')) : null;
   sendResponse(res, {
@@ -177,6 +179,7 @@ export const getShell = asyncHandler(async (req, res) => {
       payoutDays: settings.partnerPayoutDays ?? 3,
       social: { instagram: application?.instagram || '', facebook: application?.facebook || '' },
       unread,
+      ...messages,
       counts,
     },
   });
@@ -291,12 +294,17 @@ export const countApplications = asyncHandler(async (req, res) => {
 });
 
 /** Turn an account into a partner with the terms the team chose, then email them the way in. */
-const admitPartner = async (req, user, { source, locale }) => {
+const admitPartner = async (req, user, { source, locale, sendEmail = true, body = req.body }) => {
   if (user.role !== 'user') throw new ApiError('Admin accounts cannot be partners', 400, { code: 'ADMIN_ACCOUNT' });
   if (!user.active) throw new ApiError('This account is deactivated', 400, { code: 'INACTIVE' });
-  const terms = pick(req.body, TERMS);
+  const terms = pick(body, TERMS);
   await savePartnerTerms(user, { ...terms, isPartner: true, ...(locale ? { locale } : {}) }, { source });
-  if (req.body.code) await setPartnerCode(user, req.body.code);
+  if (body.code) await setPartnerCode(user, body.code);
+  // Without the email the code is still made (the account gets its referral coupon) but nothing is sent.
+  if (!sendEmail) {
+    await ensureReferralCoupon(user);
+    return false;
+  }
   return sendPartnerAccess(user._id, { first: true });
 };
 
@@ -389,13 +397,12 @@ export const lookupAccount = asyncHandler(async (req, res) => {
   });
 });
 
-/** @route POST /api/v1/partners/users { userId } + terms — add a partner directly. */
-export const addPartner = asyncHandler(async (req, res) => {
-  const user = await User.findById(req.body.userId);
-  if (!user) throw noAccount();
-  if (isPartner(user)) throw new ApiError('This account is already a partner', 409, { code: 'ALREADY_PARTNER' });
-  await checkTerms(req.body, user);
-  const emailed = await admitPartner(req, user, { source: 'admin' });
+/**
+ * The one way a partner is added by hand: terms, code, email, their waiting application answered.
+ * Shared by adding one account and adding many. Returns whether the email was sent.
+ */
+const addPartnerAccount = async (req, user, { sendEmail = true, body } = {}) => {
+  const emailed = await admitPartner(req, user, { source: 'admin', sendEmail, body });
   // Their own request, if one was waiting, is answered by this.
   await PartnerApplication.updateMany(
     { status: 'pending', $or: [{ user: user._id }, { emailKey: user.email }] },
@@ -409,7 +416,134 @@ export const addPartner = asyncHandler(async (req, res) => {
     resourceLabel: user.name || user.email,
     summary: 'Added a partner',
   });
+  return emailed;
+};
+
+/** @route POST /api/v1/partners/users { userId } + terms — add a partner directly. */
+export const addPartner = asyncHandler(async (req, res) => {
+  const user = await User.findById(req.body.userId);
+  if (!user) throw noAccount();
+  if (isPartner(user)) throw new ApiError('This account is already a partner', 409, { code: 'ALREADY_PARTNER' });
+  await checkTerms(req.body, user);
+  const emailed = await addPartnerAccount(req, user);
   sendResponse(res, { statusCode: 201, message: 'Partner added', data: { userId: user._id, emailed, url: onboardingUrl() } });
+});
+
+/** Why an account cannot be added, or null when it can. */
+export const skipReason = (user) => {
+  if (!user) return 'NOT_FOUND';
+  if (isPartner(user)) return 'ALREADY_PARTNER';
+  // A stopped partner comes back from their own page (with its history), not as a new partner.
+  if (user.partner?.status === 'suspended') return 'SUSPENDED';
+  if (user.role !== 'user') return 'ADMIN_ACCOUNT';
+  if (user.active === false) return 'INACTIVE';
+  return null;
+};
+
+/** @route POST /api/v1/partners/add-many { userIds, sendEmail?, ...terms } — several accounts, the same terms. */
+export const addManyPartners = asyncHandler(async (req, res) => {
+  const ids = [...new Set(req.body.userIds.map(String))];
+  // The terms are checked once (an unknown level fails everything). A custom code makes no sense for many people.
+  await checkTerms({ tier: req.body.tier }, null);
+  const users = await User.find({ _id: { $in: ids } });
+  const byId = new Map(users.map((u) => [String(u._id), u]));
+  const added = [];
+  const skipped = [];
+  for (const id of ids) {
+    const user = byId.get(id);
+    const reason = skipReason(user);
+    if (reason) {
+      skipped.push({ userId: id, name: user?.name ?? '', reason });
+      continue;
+    }
+    // No code is passed: each partner gets their own generated code.
+    await addPartnerAccount(req, user, { sendEmail: req.body.sendEmail !== false, body: { ...req.body, code: undefined } });
+    added.push({ userId: user._id, name: user.name, code: (await ensureReferralCoupon(user))?.code ?? '' });
+  }
+  sendResponse(res, { statusCode: 201, message: 'Partners added', data: { added, skipped, url: onboardingUrl() } });
+});
+
+/** @route GET /api/v1/partners/candidates?q&filter=all|buyers|applied&page&limit — store accounts that could become partners. */
+export const listCandidates = asyncHandler(async (req, res) => {
+  const filter = ['all', 'buyers', 'applied'].includes(req.query.filter) ? req.query.filter : 'all';
+  const page = Math.max(1, Number.parseInt(req.query.page, 10) || 1);
+  const limit = Math.max(5, Math.min(100, Number.parseInt(req.query.limit, 10) || 20));
+  const q = String(req.query.q || '').trim();
+
+  const match = { role: 'user', active: { $ne: false } };
+  if (q) {
+    const phone = q.includes('@') ? '' : normalizePhone(q);
+    const rx = { $regex: escapeRegex(q), $options: 'i' };
+    match.$or = [{ name: rx }, { email: rx }, { phone: rx }, ...(phone ? [{ phone }, { phones: phone }] : [])];
+  }
+  const matchApplied = async () => {
+    const [users, keys] = await Promise.all([PartnerApplication.distinct('user', { user: { $ne: null } }), PartnerApplication.distinct('emailKey', {})]);
+    return { $and: [match, { 'partner.isPartner': { $ne: true } }, { $or: [{ _id: { $in: users } }, { email: { $in: keys.filter(Boolean) } }] }] };
+  };
+
+  const fields = { name: 1, email: 1, phone: 1, avatar: 1, role: 1, 'partner.isPartner': 1, 'partner.status': 1 };
+  let users;
+  let total;
+  const stats = new Map();
+  if (filter === 'buyers') {
+    // Most orders first: ranked in one aggregate over the orders, then the page's accounts are read.
+    const [result] = await Order.aggregate([
+      { $match: { ...LIVE_ORDER, pr: null, user: { $ne: null } } },
+      { $group: { _id: '$user', orders: { $sum: 1 }, spent: { $sum: '$totalPrice' }, lastOrderAt: { $max: '$createdAt' } } },
+      { $lookup: { from: User.collection.name, let: { id: '$_id' }, pipeline: [{ $match: { $and: [match, { $expr: { $eq: ['$_id', '$$id'] } }] } }, { $project: fields }], as: 'u' } },
+      { $unwind: '$u' },
+      { $sort: { orders: -1, lastOrderAt: -1 } },
+      { $facet: { rows: [{ $skip: (page - 1) * limit }, { $limit: limit }], total: [{ $count: 'n' }] } },
+    ]);
+    users = result.rows.map((r) => r.u);
+    total = result.total[0]?.n ?? 0;
+    for (const r of result.rows) stats.set(String(r._id), r);
+  } else {
+    const where = filter === 'applied' ? await matchApplied() : match;
+    [users, total] = await Promise.all([
+      User.find(where).select('name email phone avatar role partner.isPartner partner.status').sort({ lastActiveAt: -1, createdAt: -1 }).skip((page - 1) * limit).limit(limit).lean(),
+      User.countDocuments(where),
+    ]);
+    const ids = users.map((u) => u._id);
+    if (ids.length) {
+      const rows = await Order.aggregate([
+        { $match: { ...LIVE_ORDER, pr: null, user: { $in: ids } } },
+        { $group: { _id: '$user', orders: { $sum: 1 }, spent: { $sum: '$totalPrice' }, lastOrderAt: { $max: '$createdAt' } } },
+      ]);
+      for (const r of rows) stats.set(String(r._id), r);
+    }
+  }
+
+  const ids = users.map((u) => u._id);
+  const emails = users.map((u) => u.email).filter(Boolean);
+  const applications = ids.length ? await PartnerApplication.find({ $or: [{ user: { $in: ids } }, { emailKey: { $in: emails } }] }).select('user emailKey').lean() : [];
+  const appliedUsers = new Set(applications.map((a) => String(a.user)));
+  const appliedEmails = new Set(applications.map((a) => a.emailKey));
+
+  sendResponse(res, {
+    message: 'Candidates',
+    data: {
+      rows: users.map((u) => {
+        const st = stats.get(String(u._id));
+        return {
+          _id: u._id,
+          name: u.name,
+          email: isPlaceholderEmail(u.email) ? '' : u.email,
+          phone: u.phone || '',
+          avatar: u.avatar ?? null,
+          suspended: !isPartner(u) && u.partner?.status === 'suspended',
+          orders: st?.orders ?? 0,
+          spent: Math.round((st?.spent ?? 0) * 100) / 100,
+          lastOrderAt: st?.lastOrderAt ?? null,
+          isPartner: isPartner(u),
+          applied: appliedUsers.has(String(u._id)) || appliedEmails.has(u.email),
+        };
+      }),
+      total,
+      page,
+      pages: Math.max(1, Math.ceil(total / limit)),
+    },
+  });
 });
 
 /** @route POST /api/v1/partners/users/:id/invite { send } — the dashboard link; emails it when `send`. */
