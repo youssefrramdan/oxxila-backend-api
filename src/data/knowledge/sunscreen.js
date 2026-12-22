@@ -1,0 +1,72 @@
+import { askDoctor, eyes, ing, l, packFirst, patchTest, q, t } from './build.js';
+
+export default {
+  slug: 'oxxila-ultimate-bright-cream-gel-sunscreen-50gm',
+  guide: {
+    nameAr: 'واقي الشمس SPF 50+',
+    nameEn: 'SPF 50+ Sunscreen',
+    taglineAr: 'واقي شمس SPF 50+ بقوام كريم جل، للبشرة الدهنية والمختلطة',
+    taglineEn: 'SPF 50+ cream-gel sunscreen for oily and combination skin',
+    summaryAr: 'واقي شمس واسع المدى بيحمي من أشعة UVA وUVB. قوامه كريم جل، ومعمول للبشرة الدهنية والمختلطة، ومايسدّش المسام. فيه كمان نياسيناميد وجلسرين. ده آخر خطوة في روتين الصبح، كل يوم، صيف وشتا.',
+    summaryEn: 'A broad-spectrum sunscreen that protects from UVA and UVB. It is a cream-gel made for oily and combination skin and is non-comedogenic. It also has niacinamide and glycerin. It is the last step of the morning routine, every day, summer and winter.',
+    routineAr: 'الصبح: غسول ← سيروم ← مرطب ← واقي الشمس ← المكياج.',
+    routineEn: 'Morning: cleanser, serum, moisturizer, sunscreen, then makeup.',
+    forWho: [
+      l('البشرة الدهنية والمختلطة.', 'Oily and combination skin.'),
+      l('اللي بيستخدم سيروم أو كريم فيه أحماض أو ريتينال، ومحتاج حماية بالنهار.', 'Anyone using a serum or cream with acids or retinal, who needs protection by day.'),
+      l('اللي بيدوّر على واقي شمس خالي من البارابين.', 'Anyone looking for a paraben-free sunscreen.'),
+    ],
+    notFor: [
+      l('اللي عنده حساسية من أي مكوّن في القايمة.', 'Anyone allergic to something on the ingredient list.'),
+      l('الجلد المجروح أو الملتهب: اسأل الدكتور الأول.', 'Broken or inflamed skin: ask a doctor first.'),
+      l('الأطفال: اسأل دكتور الأطفال على واقي مناسب لسنهم.', 'Children: ask a pediatrician for one that suits their age.'),
+    ],
+    steps: [
+      l('حطّه آخر خطوة، بعد ما المرطب ينشف.', 'Put it on last, after the moisturizer has dried.'),
+      l('استخدم كمية كفاية: خطين على طول صباعين للوش والرقبة.', 'Use enough: two lines along two fingers for the face and neck.'),
+      l('وزّعه على الوش والودان والرقبة، قبل ما تنزل بربع ساعة.', 'Spread it on the face, ears and neck 15 minutes before you go out.'),
+      l('جدّده كل ساعتين وانت في الشمس، وبعد العوم أو العرق الكتير.', 'Put it on again every two hours in the sun, and after swimming or heavy sweating.'),
+      l('آخر اليوم اغسل وشك كويس عشان تشيله.', 'Wash your face well at the end of the day to take it off.'),
+    ],
+    cautions: [
+      l('مفيش واقي شمس بيمنع الشمس 100%. الضل والكاب والنضارة مهمين معاه.', 'No sunscreen blocks the sun 100%. Shade, a cap and sunglasses matter too.'),
+      patchTest, eyes, askDoctor, packFirst,
+    ],
+    say: [
+      l('«SPF 50+ وبيحمي من UVA وUVB.»', '"SPF 50+, protects from UVA and UVB."'),
+      l('«قوامه كريم جل، ومعمول للبشرة الدهنية والمختلطة.»', '"A cream-gel made for oily and combination skin."'),
+      l('«جدّده كل ساعتين وانت بره.»', '"Put it on again every two hours outdoors."'),
+    ],
+    dontSay: [
+      l('«حماية كاملة» أو «يوم كامل بمرة واحدة».', '"Total protection" or "all day with one layer".'),
+      l('«بيعالج الكلف» أو «بيبيّض البشرة».', '"Treats melasma" or "whitens the skin".'),
+      l('«ضد المية»، إلا لو مكتوب على العلبة.', '"Waterproof", unless the pack says so.'),
+    ],
+    ingredients: [
+      ing('فلاتر الشمس', 'UV filters', 'خمس فلاتر عضوية ومعدنية بتشتغل مع بعض ضد UVA وUVB، منهم أفوبنزون وأوكتوكريلين وتيتانيوم ديوكسايد وزنك أوكسايد.', 'Organic and mineral filters working together against UVA and UVB, including avobenzone, octocrylene, titanium dioxide and zinc oxide.'),
+      ing('نياسيناميد', 'Niacinamide', 'فيتامين ب3. بيدعم حاجز البشرة، وبيساعد على مظهر أكتر توحّد ولمعة أقل.', 'Vitamin B3. Supports the skin barrier and helps the skin look more even and less shiny.'),
+      ing('جلسرين', 'Glycerin', 'بيشد المية للجلد وبيحافظ على الترطيب.', 'Draws water to the skin and keeps it hydrated.'),
+      ing('حمض اللاكتيك', 'Lactic acid', 'موجود طبيعي في الجلد. في منتج زي ده دوره غالبًا ظبط درجة الحموضة.', 'Naturally found in skin. In a product like this it is usually there to set the pH.'),
+    ],
+    keywords: ['صن بلوك', 'واقي شمس', 'sunscreen', 'spf 50', 'حماية من الشمس', 'كريم جل'],
+  },
+  entries: [
+    q('sun-who', 'products', ['واقي الشمس مناسب لأنهي بشرة؟', 'معمول للبشرة الدهنية والمختلطة: قوامه كريم جل ومايسدّش المسام. البشرة الجافة تقدر تستخدمه فوق مرطب.'], ['Which skin type is the sunscreen for?', 'It is made for oily and combination skin: a cream-gel that is non-comedogenic. Dry skin can use it over a moisturizer.'], 'نوع البشرة, دهنية, مختلطة, جافة', true),
+    q('sun-reapply', 'usage', ['أجدّد واقي الشمس كل قد إيه؟', 'كل ساعتين طول ما انت في الشمس، وعلى طول بعد العوم أو العرق الكتير. لو قاعد جوه بعيد عن الشباك، المرة بتاعة الصبح غالبًا كفاية لحد ما تنزل.'], ['How often should I put sunscreen on again?', 'Every two hours while you are in the sun, and right after swimming or heavy sweating. If you stay indoors away from windows, the morning layer is usually enough until you go out.'], 'تجديد, اعادة, ساعتين, مرة', true),
+    q('sun-amount', 'usage', ['أحط قد إيه من واقي الشمس؟', 'خطين على طول صباعين للوش والرقبة. الكمية القليلة بتقلل الحماية كتير، حتى لو الـ SPF عالي.'], ['How much sunscreen should I use?', 'Two lines along two fingers for the face and neck. Too little cuts the protection a lot, even with a high SPF.'], 'كمية, صباعين'),
+    q('sun-makeup', 'usage', ['ينفع أحط مكياج فوق واقي الشمس؟', 'أيوه. استنى كام دقيقة لحد ما يثبت، وبعدها حط المكياج بالطبطبة مش بالدعك عشان ماتشيلوش.'], ['Can I wear makeup over it?', 'Yes. Give it a few minutes to set, then pat the makeup on instead of rubbing so you do not lift it.'], 'ميكاب, فاونديشن, مكياج'),
+    q('sun-indoor', 'usage', ['محتاج واقي شمس في البيت أو في الشتا؟', 'لو بتقعد جنب شباك أو بتنزل حتى مشوار صغير، أيوه. أشعة UVA بتعدّي من الإزاز وموجودة طول السنة، حتى والجو مغيّم.'], ['Do I need it at home or in winter?', 'If you sit near a window or go out even briefly, yes. UVA passes through glass and is there all year, even on cloudy days.'], 'شتا, غيم, البيت, شباك'),
+    q('sun-white', 'products', ['بيسيب طبقة بيضا على الوش؟', 'فيه تيتانيوم ديوكسايد وزنك أوكسايد، ودول ممكن يبانوا فاتحين شوية أول ما يتحط، خصوصًا على البشرة الغامقة. وزّعه على طبقتين خفاف واستنى يثبت. ولو هتتكلم عنه، صوّر النتيجة على بشرتك زي ما هي.'], ['Does it leave a white cast?', 'It has titanium dioxide and zinc oxide, which can look a little light at first, especially on deeper skin. Use two thin layers and let it set. If you talk about it, show how it really looks on your skin.'], 'ابيض, طبقة بيضا, white cast, بيبيض'),
+    q('sun-acne', 'safety', ['بيطلّع حبوب؟', 'مصمم إنه مايسدّش المسام. بس كل بشرة بتختلف، فجرّبه على حتة صغيرة الأول، واغسل وشك كويس بالليل عشان مايفضلش عليه.'], ['Does it cause breakouts?', 'It is made to be non-comedogenic. Every skin is different though, so patch test first, and wash your face well at night so none is left.'], 'حبوب, يسد المسام, كوميدوجينيك'),
+    q('sun-pregnant', 'safety', ['ينفع للحامل؟', 'اسألي الدكتور ووريه قايمة المكونات. فيه فلاتر كيميائية ومعدنية مع بعض، وفيه دكاترة بيفضّلوا المعدنية بس في الحمل. ماتدّيش رد أكيد لحد من عندك.'], ['Is it OK during pregnancy?', 'Ask the doctor and show them the ingredient list. It mixes chemical and mineral filters, and some doctors prefer mineral-only in pregnancy. Do not give anyone a firm answer yourself.'], 'حمل, حامل, رضاعة'),
+    q('sun-water', 'products', ['بيستحمل المية والبحر؟', 'مش مكتوب في بيانات المنتج إنه مقاوم للمية، فماتقولش كده. على البحر جدّده بعد كل مرة تطلع من المية، وعلى الأكتر كل ساعتين.'], ['Is it water resistant?', 'The product details do not say it is, so do not claim it. At the beach, put it on again every time you leave the water, and at least every two hours.'], 'بحر, عوم, سباحة, waterproof'),
+    q('sun-spf', 'products', ['يعني إيه SPF 50+ وUVA وUVB؟', 'الـ SPF بيقيس الحماية من UVB، وهي الأشعة اللي بتحرق الجلد. و50+ من أعلى الدرجات. أما UVA فبتدخل أعمق وليها علاقة بالتجاعيد والتصبغات. المنتج بيحمي من الاتنين.'], ['What do SPF 50+, UVA and UVB mean?', 'SPF measures protection from UVB, the rays that burn. 50+ is among the highest grades. UVA goes deeper and is linked to wrinkles and dark spots. This product covers both.'], 'درجة الحماية, اشعة'),
+    q('sun-size', 'products', ['حجم العبوة كام؟', 'العبوة 50 مل. ممكن تلاقي في اسم المنتج على المتجر «50GM»، وده نفس المنتج.'], ['What size is the pack?', 'It is 50 ml. The store name may say "50GM"; it is the same product.'], 'مقاس, وزن, مل, جرام'),
+    t('sun-post-why', 'post', ['بوست: ليه واقي الشمس كل يوم', 'أكتر خطوة بنكسّل فيها هي أهم واحدة ☀️\n\nأشعة الشمس بتعدّي من شباك الأوضة وشباك العربية، يعني حتى في يومك العادي بشرتك بتتعرض لها.\n\nأنا بستخدم واقي شمس أوكسيلا SPF 50+: قوام كريم جل، ومعمول للبشرة الدهنية والمختلطة، وبيحمي من UVA وUVB.\n\nالقاعدة سهلة: خطين على صباعين، وجدّده كل ساعتين وانت بره.\n\nالكود {الكود} بيديك خصم على موقع أوكسيلا (وليا عمولة عليه).\n#اوكسيلا #واقي_شمس #عناية_بالبشرة'], ['Post: why sunscreen every day', 'The step we skip most is the one that matters most ☀️\n\nSun gets through your window and your car glass, so your skin sees it even on a normal day.\n\nI use Oxxila SPF 50+ sunscreen: a cream-gel made for oily and combination skin, covering UVA and UVB.\n\nThe rule is simple: two finger lines, and again every two hours outdoors.\n\nCode {code} gets you a discount on the Oxxila site (I earn a commission).\n#Oxxila #sunscreen #skincare'], 'كابشن, توعية', true),
+    t('sun-post-oily', 'post', ['بوست: بشرتي دهنية وبكره واقي الشمس', 'لو بشرتك دهنية، غالبًا جرّبت واقي شمس وسيبته بعد يومين 😅\n\nاللي بيفرق هو القوام: كريم جل، ومايسدّش المسام. ده اللي أوكسيلا عاملاه في واقي الشمس SPF 50+.\n\nرأيي بعد التجربة: [اكتب رأيك الحقيقي هنا في سطرين]\n\nالكود {الكود} ليك خصم بيه (وليا عمولة عليه).\n#بشرة_دهنية #واقي_شمس #اوكسيلا'], ['Post: oily skin that hates sunscreen', 'If your skin is oily, you probably tried a sunscreen and dropped it two days later 😅\n\nTexture makes the difference: a cream-gel that is non-comedogenic. That is what Oxxila SPF 50+ is.\n\nMy take after trying it: [write your honest opinion in two lines]\n\nUse code {code} for a discount (I earn a commission).\n#oilyskin #sunscreen #Oxxila'], 'دهنية'),
+    t('sun-reel-mistakes', 'reel', ['ريل: 3 غلطات في واقي الشمس', '⏱ 25 ثانية\n\nالمشهد 1 (0-3 ث) — وشك قريب من الكاميرا:\n«لو بتحط واقي الشمس كده، كأنك ماحطتوش.»\n\nالمشهد 2 (3-9 ث) — نقطة صغيرة على صباعك:\n«الغلطة الأولى: الكمية. المفروض خطين على صباعين.»\n\nالمشهد 3 (9-15 ث) — بتحطه وبعده سيروم:\n«التانية: الترتيب. ده آخر خطوة قبل المكياج.»\n\nالمشهد 4 (15-21 ث) — ساعة أو موبايل:\n«التالتة: مرة واحدة في اليوم. وانت بره جدّده كل ساعتين.»\n\nالمشهد 5 (21-25 ث) — العبوة في إيدك:\n«ده أوكسيلا SPF 50+، والكود {الكود} بخصم.»\n\nعلى الشاشة: الكود بيديني عمولة.'], ['Reel: 3 sunscreen mistakes', '⏱ 25 seconds\n\nScene 1 (0-3s) — face close to camera:\n"If you put sunscreen on like this, you may as well skip it."\n\nScene 2 (3-9s) — a tiny dot on your finger:\n"One: the amount. It should be two finger lines."\n\nScene 3 (9-15s) — sunscreen, then serum:\n"Two: the order. It goes last, before makeup."\n\nScene 4 (15-21s) — a clock or phone:\n"Three: once a day. Outdoors it is every two hours."\n\nScene 5 (21-25s) — the pack in your hand:\n"This is Oxxila SPF 50+, and code {code} gets you a discount."\n\nOn screen: I earn a commission on this code.'], 'سكريبت, اخطاء', true),
+    t('sun-reel-texture', 'reel', ['ريل: القوام على الجلد', '⏱ 15 ثانية، من غير كلام، وموسيقى هادية\n\nالمشهد 1 (0-4 ث): خط من المنتج على ضهر إيدك، في نور شباك.\nالمشهد 2 (4-9 ث): بتوزعه ببطء. سيب اللقطة كاملة من غير قص، عشان الناس تشوف شكله الحقيقي.\nالمشهد 3 (9-12 ث): إيد عليها المنتج جنب إيد من غيره.\nالمشهد 4 (12-15 ث): العبوة، وعليها «SPF 50+ · كود {الكود}».\n\nعلى الشاشة: الكود بيديني عمولة.'], ['Reel: texture on skin', '⏱ 15 seconds, no talking, calm music\n\nScene 1 (0-4s): a line of product on the back of your hand, in window light.\nScene 2 (4-9s): spread it slowly. Keep the shot uncut so people see how it really looks.\nScene 3 (9-12s): the hand with it next to the one without.\nScene 4 (12-15s): the pack, with "SPF 50+ · code {code}".\n\nOn screen: I earn a commission on this code.'], 'قوام, تكستشر'),
+    t('sun-story', 'story', ['ستوري: سؤال وتفاعل', 'ستوري 1: صورتك في الشمس + استطلاع: «حطيت واقي شمس النهارده؟» (أيوه / نسيت 🙈)\n\nستوري 2: «اللي نسي: خطين على صباعين، وآخر خطوة قبل ما تنزل.»\n\nستوري 3: صورة العبوة + «أوكسيلا SPF 50+، والكود {الكود} بخصم» + اللينك.\nاكتب: ليا عمولة على الكود.'], ['Story: a question and a poll', 'Story 1: you in the sun + poll: "Did you put sunscreen on today?" (Yes / Forgot 🙈)\n\nStory 2: "If you forgot: two finger lines, last step before you go out."\n\nStory 3: the pack + "Oxxila SPF 50+, code {code} for a discount" + the link.\nWrite: I earn a commission on this code.'], 'استطلاع, poll'),
+    t('sun-idea', 'idea', ['فكرة: يوم كامل مع واقي الشمس', 'صوّر يومك من الصبح للمغرب، وكل ما تجدّد واقي الشمس اكتب الساعة على الشاشة.\n\nليه بتشتغل: بتعلّم الناس التجديد من غير ما تقول نصيحة مباشرة، وبتوري شكل المنتج في النور الطبيعي على مدار اليوم.\n\nمحتاج: موبايل، ونور نهار، و4 لقطات كل واحدة 3 ثواني.'], ['Idea: a full day with sunscreen', 'Film your day from morning to sunset, and each time you put sunscreen on again, write the time on screen.\n\nWhy it works: it teaches people to reapply without lecturing, and shows the product in natural light through the day.\n\nYou need: a phone, daylight, and four 3-second shots.'], 'فلوج, vlog'),
+  ],
+};

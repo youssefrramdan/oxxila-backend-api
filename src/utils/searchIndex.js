@@ -3,7 +3,7 @@ import Product from '../models/Product.js';
 import { refreshProductOffers } from './productOffer.js';
 
 /** Arabic + English labels for the `concerns` enum so "حب الشباب" finds acne products. */
-const CONCERN_LABELS = {
+export const CONCERN_LABELS = {
   acne: ['acne', 'حب الشباب', 'حبوب'],
   pigmentation: ['pigmentation', 'dark spots', 'تصبغات', 'تصبغ', 'كلف'],
   'sensitive-skin': ['sensitive skin', 'بشرة حساسة', 'حساسية'],
@@ -31,10 +31,10 @@ export const normalizeText = (value) =>
     .replace(/\s+/g, ' ')
     .trim();
 
-const words = (text) => normalizeText(text).split(' ').filter(Boolean);
+export const words = (text) => normalizeText(text).split(' ').filter(Boolean);
 
 /** Bounded Levenshtein: returns max+1 as soon as the distance can't be within `max`. */
-const editDistance = (a, b, max) => {
+export const editDistance = (a, b, max) => {
   if (Math.abs(a.length - b.length) > max) return max + 1;
   let prev = Array.from({ length: b.length + 1 }, (_, i) => i);
   for (let i = 1; i <= a.length; i++) {

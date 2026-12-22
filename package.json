@@ -8,6 +8,8 @@
     "dev": "node --watch src/server.js",
     "seed:content-pages": "node scripts/seed-content-pages.js",
     "seed:utility-bar": "node scripts/seed-utility-bar.js",
+    "seed:knowledge": "node scripts/seed-knowledge.js",
+    "seed:knowledge:dry": "node scripts/seed-knowledge.js --dry-run",
     "seed:website-content": "node scripts/seed-website-content.js",
     "seed:website-content:dry": "node scripts/seed-website-content.js --dry-run",
     "backfill:admin-audit": "node scripts/backfill-admin-audit.js",
