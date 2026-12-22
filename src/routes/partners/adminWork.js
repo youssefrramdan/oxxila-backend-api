@@ -69,7 +69,7 @@ const router = Router();
 router.get('/challenge-hub', read, hubList);
 router.post('/challenge-hub', requirePermission('partners', 'create'), hubChallengeValidator(false), hubCreate);
 router.get('/challenge-hub/ranking', read, query('period').optional().isIn(CHALLENGE_PERIODS), query('challenge').optional().isMongoId(), validate, hubRanking);
-router.get('/challenge-hub/rounds', read, query('challenge').optional().isMongoId(), query('period').optional().isIn(CHALLENGE_PERIODS), validate, hubRounds);
+router.get('/challenge-hub/rounds', read, query('challenge').optional().isMongoId(), query('empty').optional().isBoolean(), validate, hubRounds);
 router.get('/challenge-hub/rounds/:id', read, idParam, hubRoundDetail);
 router.get('/challenge-hub/rounds/:id/export', read, idParam, hubRoundExport);
 router.put('/challenge-hub/:id', update, idParam, hubChallengeValidator(true), hubUpdate);

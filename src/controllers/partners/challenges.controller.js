@@ -9,7 +9,7 @@ import ChallengeAward from '../../models/ChallengeAward.js';
 import ChallengeRound from '../../models/ChallengeRound.js';
 import PartnerChallenge from '../../models/PartnerChallenge.js';
 import User from '../../models/User.js';
-import { ensureRounds, partnerItem, partnerPool, eligiblePartners, rankRound, roundRewards, winNotice, wonHistory } from '../../services/partners/challenges.js';
+import { ensureRounds, partnerItem, partnerPool, eligiblePartners, rankRound, rankingWithAwards, roundRewards, winNotice, wonHistory } from '../../services/partners/challenges.js';
 import { addSheet } from '../../services/partners/excel.js';
 import { canSeePartnerMoney } from '../../services/partners/permissions.js';
 import { challengesFor, evaluatePartner, getPartnerSettings, isPartner, periodWindow, roundMoney } from '../../services/partners/program.js';
@@ -208,27 +208,40 @@ const roundSummary = (r, rewards) => ({
   rewards: rewards.get(r.challenge, r.periodKey),
 });
 
-/** @route GET /api/v1/partners/challenge-hub/rounds?challenge=&period=&page=1&limit=20 */
+/** Every challenge that has a finished round, the latest first. A removed one keeps its history, so it stays in the list. */
+const roundChallenges = async () => {
+  const [list, kept] = await Promise.all([
+    ChallengeRound.aggregate([
+      { $sort: { periodEnd: -1 } },
+      { $group: { _id: '$challenge', nameAr: { $first: '$name.ar' }, nameEn: { $first: '$name.en' }, period: { $first: '$period' }, last: { $first: '$periodEnd' } } },
+      { $sort: { last: -1, _id: 1 } },
+    ]),
+    PartnerChallenge.distinct('_id', { archivedAt: null }),
+  ]);
+  const live = new Set(kept.map(String));
+  return list.map(({ _id, nameAr, nameEn, period }) => ({ _id, nameAr, nameEn, period, removed: !live.has(String(_id)) }));
+};
+
+/** @route GET /api/v1/partners/challenge-hub/rounds?challenge=&empty=&page=1&limit=20 — rounds someone joined, or with `empty=true` the ones nobody did. */
 export const hubRounds = asyncHandler(async (req, res) => {
   const money = canSeePartnerMoney(req);
   const page = Math.max(1, Number(req.query.page) || 1);
   const limit = Math.min(100, Math.max(1, Number(req.query.limit) || 20));
-  const filter = {};
-  const toEnsure = await PartnerChallenge.find({ archivedAt: null, ...(req.query.challenge ? { _id: req.query.challenge } : {}), ...(req.query.period ? { period: req.query.period } : {}) });
-  for (const c of toEnsure) if (c.isActive) await ensureRounds(c, { source: 'lazy' });
-  if (req.query.challenge) filter.challenge = oid(req.query.challenge);
-  if (req.query.period) filter.period = req.query.period;
+  const toEnsure = await PartnerChallenge.find({ archivedAt: null, isActive: true, ...(req.query.challenge ? { _id: req.query.challenge } : {}) });
+  for (const c of toEnsure) await ensureRounds(c, { source: 'lazy' });
+  const scope = req.query.challenge ? { challenge: oid(req.query.challenge) } : {};
+  const filter = { ...scope, joined: req.query.empty === 'true' ? 0 : { $gt: 0 } };
 
-  const [rows, total, recent] = await Promise.all([
-    ChallengeRound.find(filter).select('-ranking').sort({ periodEnd: -1 }).skip((page - 1) * limit).limit(limit).lean(),
+  const [rows, total, empty, challenges] = await Promise.all([
+    ChallengeRound.find(filter).select('-ranking').sort({ periodEnd: -1, _id: 1 }).skip((page - 1) * limit).limit(limit).lean(),
     ChallengeRound.countDocuments(filter),
-    ChallengeRound.find(filter).select('joined reached').sort({ periodEnd: -1 }).limit(10).lean(),
+    ChallengeRound.countDocuments({ ...scope, joined: 0 }),
+    roundChallenges(),
   ]);
   const rewards = await roundRewards([...new Set(rows.map((r) => String(r.challenge)))], [...new Set(rows.map((r) => r.periodKey))], { money });
-  const avg = (key) => (recent.length ? Math.round((recent.reduce((n, r) => n + r[key], 0) / recent.length) * 10) / 10 : 0);
   sendResponse(res, {
     message: 'Past rounds',
-    data: { money, rows: rows.map((r) => roundSummary(r, rewards)), summary: { rounds: recent.length, avgJoined: avg('joined'), avgReached: avg('reached') } },
+    data: { money, rows: rows.map((r) => roundSummary(r, rewards)), challenges, empty },
     pagination: { page, limit, total, pages: Math.max(1, Math.ceil(total / limit)) },
   });
 });
@@ -239,14 +252,33 @@ const loadRound = async (id) => {
   return round;
 };
 
-/** @route GET /api/v1/partners/challenge-hub/rounds/:id */
+/** The round of the same challenge before or after this one, skipping those nobody joined. */
+const neighbour = (round, after) =>
+  ChallengeRound.findOne({ challenge: round.challenge, joined: { $gt: 0 }, periodStart: after ? { $gt: round.periodStart } : { $lt: round.periodStart } })
+    .sort({ periodStart: after ? 1 : -1 })
+    .select('_id')
+    .lean();
+
+/** @route GET /api/v1/partners/challenge-hub/rounds/:id — the final ranking, with what each partner got and where it stands. */
 export const hubRoundDetail = asyncHandler(async (req, res) => {
   const money = canSeePartnerMoney(req);
   const round = await loadRound(req.params.id);
-  const rewards = await roundRewards([round.challenge], [round.periodKey], { money });
+  const [rewards, awards, previous, next] = await Promise.all([
+    roundRewards([round.challenge], [round.periodKey], { money }),
+    ChallengeAward.find({ challenge: round.challenge, periodKey: round.periodKey }).select('partner level rewardType value status').sort({ level: 1 }).lean(),
+    neighbour(round, false),
+    neighbour(round, true),
+  ]);
   sendResponse(res, {
     message: 'Round',
-    data: { money, ...roundSummary(round, rewards), levels: round.levels, ranking: withTierNames(round.ranking, await getPartnerSettings()).map((r) => ({ ...r, percent: Math.min(100, Math.round((r.value / r.goal) * 100)) })) },
+    data: {
+      money,
+      ...roundSummary(round, rewards),
+      levels: round.levels,
+      ranking: rankingWithAwards(round.ranking, awards, { money }),
+      previous: previous?._id ?? null,
+      next: next?._id ?? null,
+    },
   });
 });
 
@@ -296,8 +328,9 @@ export const hubRoundExport = asyncHandler(async (req, res) => {
       { k: 'قرّبوا', v: round.close },
       { k: 'ما بدأوش', v: round.notStarted },
       { k: 'الأول', v: round.first ? `${round.first.name} (${round.first.value})` : '—' },
-      { k: 'مكافآت اتمنحت', v: rewards.awards },
-      ...(money ? [{ k: 'فلوس اتمنحت (ج.م)', v: rewards.cash }, { k: 'نقاط اتمنحت', v: rewards.points }] : []),
+      { k: 'مكافآت اتسجلت', v: rewards.awards },
+      { k: 'منها مستنية التوصيل', v: rewards.pending },
+      ...(money ? [{ k: 'فلوس اتسجلت (ج.م)', v: rewards.cash }, { k: 'نقاط اتسجلت', v: rewards.points }] : []),
     ]
   );
   const name = `challenge-${round.periodKey}-${String(round.challenge).slice(-5)}.xlsx`;

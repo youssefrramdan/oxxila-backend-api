@@ -164,6 +164,17 @@ export const roundRewards = async (challengeIds, periodKeys, { money = false } =
 
 // ── Finished rounds ──
 
+/** A finished round's ranking, with what each partner got. Amounts only with `money`; a cancelled reward stays, marked. */
+export const rankingWithAwards = (ranking, awards, { money = false } = {}) => {
+  const byPartner = new Map();
+  for (const a of awards) byPartner.set(String(a.partner), [...(byPartner.get(String(a.partner)) ?? []), a]);
+  return ranking.map((r) => ({
+    ...r,
+    percent: Math.min(100, Math.round((r.value / r.goal) * 100)),
+    awards: (byPartner.get(String(r.partner)) ?? []).map((a) => ({ level: a.level, rewardType: a.rewardType, status: a.status, ...(money ? { value: a.value } : {}) })),
+  }));
+};
+
 /** Store the snapshot of one finished round. Safe to call twice (the first one stays). */
 export const snapshotRound = async (challenge, win, { source = 'job', settings } = {}) => {
   const { rows, stats } = await rankRound(challenge, win, { settings });

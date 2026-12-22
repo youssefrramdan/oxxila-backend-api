@@ -135,3 +135,17 @@ test('"near" counts partners on the level below at 70% or more of the next numbe
   // a and e (no tier = basic) are close to silver; c already reached it; d is on silver, 7000 is exactly 70% of gold.
   assert.deepEqual(nearCounts(tiers, partners, sales), [0, 2, 1]);
 });
+
+test('a finished round shows what each partner got, and amounts only to those who may see money', async () => {
+  const { rankingWithAwards } = await import('../src/services/partners/challenges.js');
+  const ranking = [{ partner: 'a', value: 12, goal: 10 }, { partner: 'b', value: 7, goal: 10 }];
+  const awards = [
+    { partner: 'a', level: 0, rewardType: 'points', value: 30, status: 'confirmed' },
+    { partner: 'a', level: 1, rewardType: 'cash', value: 250, status: 'cancelled' },
+  ];
+  const [a, b] = rankingWithAwards(ranking, awards, { money: true });
+  assert.deepEqual(a.awards.map((x) => [x.value, x.status]), [[30, 'confirmed'], [250, 'cancelled']]);
+  assert.equal(a.percent, 100);
+  assert.deepEqual([b.percent, b.awards], [70, []]);
+  assert.ok(rankingWithAwards(ranking, awards)[0].awards.every((x) => !('value' in x)));
+});
