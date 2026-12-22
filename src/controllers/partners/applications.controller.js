@@ -8,8 +8,10 @@ import Order from '../../models/Order.js';
 import PartnerApplication from '../../models/PartnerApplication.js';
 import PartnerNotification from '../../models/PartnerNotification.js';
 import User from '../../models/User.js';
+import { topicsFor } from '../../constants/howTopics.js';
 import { toursUpdate } from '../../constants/partnerTours.js';
 import { findAccountByEmail, isPlaceholderEmail, onboardingUrl, sendPartnerAccess, setPartnerCode } from '../../services/partners/access.js';
+import { howTopics } from '../../services/partners/knowledge/library.js';
 import { unreadMessagesOf } from '../../services/partners/messages.js';
 import { notifyPartner } from '../../services/partners/notify.js';
 import { LIVE_ORDER, baseRateFor, getPartnerSettings, isPartner } from '../../services/partners/program.js';
@@ -152,15 +154,17 @@ export const getShell = asyncHandler(async (req, res) => {
   if (!active && user.partner?.status !== 'suspended') throw new ApiError('This account is not a partner', 403, { code: 'NOT_PARTNER' });
   const { shellCounts } = await import('../../services/partners/campaigns/index.js');
   const reading = getPartnerSettings();
-  const [settings, coupon, unread, application, counts, messages] = await Promise.all([
+  const [settings, coupon, unread, application, counts, messages, topics] = await Promise.all([
     reading,
     ensureReferralCoupon(user),
     PartnerNotification.countDocuments({ partner: user._id, readAt: null }),
     PartnerApplication.findOne({ user: user._id, status: 'approved' }).sort({ createdAt: -1 }).select('instagram facebook').lean(),
     reading.then((s) => shellCounts(user, s)),
     unreadMessagesOf(user._id),
+    active ? howTopics().catch(() => []) : [],
   ]);
   const tier = settings.partnersHub?.tiersEnabled ? settings.partnerTiers.find((t) => t.key === (user.partner?.tier || 'basic')) : null;
+  const tabs = effectiveTabs(user, settings);
   sendResponse(res, {
     message: 'Partner',
     data: {
@@ -175,7 +179,9 @@ export const getShell = asyncHandler(async (req, res) => {
       tier: tier ? { key: tier.key, nameAr: tier.nameAr, nameEn: tier.nameEn } : null,
       view: user.partner?.view || 'full',
       /** Which dashboard tabs this partner sees (home, money and account are always there). */
-      tabs: effectiveTabs(user, settings),
+      tabs,
+      /** The «how it works» guides they can open: a «؟» shows only where there is one. */
+      how: topicsFor(topics, tabs, counts),
       suspension: active ? null : { reason: user.partner?.suspendReason ?? '', at: user.partner?.suspendedAt ?? null },
       minWithdrawal: settings.partnerMinWithdrawal,
       payoutDays: settings.partnerPayoutDays ?? 3,

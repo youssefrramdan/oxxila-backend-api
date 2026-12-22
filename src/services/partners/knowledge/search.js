@@ -11,8 +11,9 @@ const STOP = new Set(
     `هل ينفع نفع ممكن ايه اي هو هي في فيه فيها من عن على علي مع و او ولا لا مش ما ده دي دا انا انت احنا هم اللي الذي التي
      عايز عاوز عايزه محتاج اقدر يقدر نقدر لو اذا لما كل كام ازاي كيف ليه لماذا امتي متي فين اين بعد قبل يا طب يعني بس كمان برضه جدا
      بتاع بتاعه بتاعت حاجه حد سؤال عندي عندك عنده ليا ليك له لها انه ان كان يكون بيكون الي ب ل
+     بتمشي بيمشي يمشي تمشي بتشتغل بيشتغل يشتغل تشتغل نظام شرح لسه
      ياخد بياخد باخد اعمل يعمل بيعمل استخدم يستخدم استخدمه بستخدم احط بحط حط
-     can i use the a an is it this that of for to in on with and or how what when where why do does my your me be are if not you there`
+     can i use the a an is it this that of for to in on with and or how what when where why do does my your me be are if not you there works work working does system`
   )
 );
 
@@ -35,7 +36,7 @@ const SAME = [
   ['dark spots', 'pigmentation', 'brightening', 'تصبغات', 'تصبغ', 'تفتيح', 'بقع', 'اثار حبوب', 'كلف', 'نضاره'],
   ['pregnant', 'pregnancy', 'حامل', 'حمل', 'للحامل'],
   ['breastfeeding', 'nursing', 'رضاعه', 'مرضعه', 'مرضع', 'بترضع'],
-  ['return', 'returns', 'refund', 'exchange', 'استرجاع', 'ارجاع', 'مرتجع', 'مرتجعات', 'ارجع', 'يرجع', 'ترجيع', 'استرداد', 'استبدال'],
+  ['return', 'returns', 'refund', 'exchange', 'استرجاع', 'ارجاع', 'مرتجع', 'مرتجعات', 'ارجع', 'يرجع', 'بيرجع', 'ترجع', 'بترجع', 'ترجيع', 'استرداد', 'استبدال'],
   ['shipping', 'delivery', 'شحن', 'توصيل', 'يوصل', 'بيوصل', 'توصل', 'التوصيل'],
   ['commission', 'عموله', 'عمولتي', 'نسبتي', 'نسبه'],
   ['withdraw', 'withdrawal', 'payout', 'cash out', 'سحب', 'اسحب', 'فلوس', 'فلوسي', 'تحويل'],

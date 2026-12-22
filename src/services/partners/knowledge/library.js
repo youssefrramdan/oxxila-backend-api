@@ -2,12 +2,15 @@
 //
 // Reads the knowledge center for one kind of reader. A partner only ever gets what is marked «partners» and
 // belongs to a product still on sale; the team also gets «team». Hidden things show only on the management pages.
+import HowGuide from '../../../models/HowGuide.js';
 import KnowledgeEntry from '../../../models/KnowledgeEntry.js';
 import KnowledgeMedia from '../../../models/KnowledgeMedia.js';
 import Product from '../../../models/Product.js';
 import ProductGuide from '../../../models/ProductGuide.js';
 import { getLivePriceAfterDiscount } from '../../../utils/productOffer.js';
 import { CONCERN_LABELS } from '../../../utils/searchIndex.js';
+import { getPartnerSettings } from '../program.js';
+import { filler } from './fill.js';
 import { rankDocs, toDoc } from './search.js';
 
 const CACHE_MS = 30_000;
@@ -52,12 +55,15 @@ export const filterFor = (reader, { products, guides, entries, media }) => {
 
 const build = async (reader) => {
   const where = { archivedAt: null, visibility: { $in: visibleTo(reader) } };
-  const [products, guides, entries, media] = await Promise.all([
+  const [products, guides, entries, media, hows, settings] = await Promise.all([
     Product.find({ isActive: true }).select(PRODUCT_FIELDS).sort({ createdAt: 1 }).lean(),
     ProductGuide.find(where).lean(),
     KnowledgeEntry.find(where).sort(ORDER).lean(),
     KnowledgeMedia.find(where).sort(ORDER).lean(),
+    HowGuide.find(where).sort(ORDER).lean(),
+    getPartnerSettings(),
   ]);
+  const fill = filler(settings);
   const seen = filterFor(reader, { products, guides, entries, media });
   const guideOf = new Map(seen.guides.map((g) => [String(g.product), plain(g)]));
   const productOf = new Map(products.map((p) => [String(p._id), p]));
@@ -71,9 +77,21 @@ const build = async (reader) => {
     .map((p) => ({ raw: p, guide: guideOf.get(String(p._id)) }))
     .sort((a, b) => a.guide.order - b.guide.order)
     .map(({ raw, guide }) => ({ raw, guide, card: { ...productCard(raw, guide), taglineAr: guide.taglineAr, taglineEn: guide.taglineEn } }));
-  const library = { cards, entries: seen.entries.map(withProduct), media: seen.media.map(withProduct) };
+  const library = { cards, entries: seen.entries.map((e) => withProduct({ ...e, ...fill({ bodyAr: e.bodyAr, bodyEn: e.bodyEn }) })), media: seen.media.map(withProduct) };
+  library.how = hows.map(plain).map((g) => ({
+    ...g,
+    ...fill({ introAr: g.introAr, introEn: g.introEn, steps: g.steps, exampleAr: g.exampleAr, exampleEn: g.exampleEn, mistakes: g.mistakes }),
+    questions: library.entries.filter((e) => e.kind === 'faq' && e.topic === g.topic),
+  }));
   const names = (p) => (p ? [p.nameEn, p.nameAr] : []);
   library.docs = [
+    ...library.how.map(({ questions, ...g }) =>
+      toDoc({ topic: g.topic, titleAr: g.titleAr, titleEn: g.titleEn, introAr: g.introAr, introEn: g.introEn, visibility: g.visibility }, 'how', [
+        [[g.titleAr, g.titleEn, ...g.keywords], 1],
+        [g.steps.flatMap((s) => [s.titleAr, s.titleEn]), 0.8],
+        [[g.introAr, g.introEn, ...g.steps.flatMap((s) => [s.textAr, s.textEn])], 0.4],
+      ])
+    ),
     ...cards.map(({ raw, guide, card }) =>
       toDoc(card, 'product', [
         [[raw.nameEn, raw.name, raw.nameAr, card.nameAr, card.nameEn, ...guide.keywords], 1],
@@ -118,11 +136,12 @@ export const spread = (list, count) => {
 const isProduct = (slug) => (x) => x.product?.slug === slug;
 
 export const overview = async (reader) => {
-  const { cards, entries, media } = await getLibrary(reader);
+  const { cards, entries, media, how } = await getLibrary(reader);
   const faqs = entries.filter((e) => e.kind === 'faq');
   const templates = entries.filter((e) => e.kind === 'template');
   return {
     products: cards.map((c) => c.card),
+    how: how.map(({ topic, titleAr, titleEn, introAr, introEn, steps, visibility }) => ({ topic, titleAr, titleEn, introAr, introEn, steps: steps.length, visibility })),
     faqs: spread(faqs, 6),
     templates: spread(templates, 4),
     media: media.slice(0, 8),
@@ -146,13 +165,17 @@ export const productPage = async (reader, slug) => {
 };
 
 export const listEntries = async (reader, kind) => (await getLibrary(reader)).entries.filter((e) => e.kind === kind);
+/** Every «how it works» guide in full, with its questions. */
+export const listHow = async (reader) => (await getLibrary(reader)).how;
+/** The topics that have a guide partners can open. */
+export const howTopics = async () => (await listHow('partner')).map((g) => g.topic);
 export const listMedia = async (reader) => (await getLibrary(reader)).media;
 
-const LIMITS = { faq: 12, product: 5, media: 8, template: 6 };
+const LIMITS = { how: 3, faq: 12, product: 5, media: 8, template: 6 };
 
 /** Search results by kind. */
 export const search = async (reader, query) => {
   const ranked = rankDocs((await getLibrary(reader)).docs, query);
   const of = (type) => ranked.filter((r) => r.type === type).slice(0, LIMITS[type]).map((r) => r.item);
-  return { faqs: of('faq'), products: of('product'), media: of('media'), templates: of('template') };
+  return { how: of('how'), faqs: of('faq'), products: of('product'), media: of('media'), templates: of('template') };
 };

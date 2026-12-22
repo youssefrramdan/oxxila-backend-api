@@ -2,11 +2,12 @@
 import { Router } from 'express';
 import { body, param, query } from 'express-validator';
 import {
-  createEntry, getFaqs, getMedia, getOverview, getProductPage, getSearch, getTemplates, manageEntries, manageGuides, manageMedia,
-  readAs, removeOne, reorder, saveGuide, updateEntry, updateMedia, uploadMedia,
+  createEntry, getFaqs, getHow, getMedia, getOverview, getProductPage, getSearch, getTemplates, manageEntries, manageGuides, manageHow, manageMedia,
+  readAs, removeOne, reorder, saveGuide, saveHow, updateEntry, updateMedia, uploadHowPicture, uploadMedia,
 } from '../../controllers/partners/knowledge.controller.js';
 import { requirePartnerOrSuspended } from '../../controllers/partners/dashboard.controller.js';
 import { requireActivePartner } from '../../controllers/partners/work.controller.js';
+import { HOW_TOPICS } from '../../constants/howTopics.js';
 import createUploader from '../../middlewares/cloudnairyMiddleware.js';
 import { requirePermission } from '../../middlewares/permission.middleware.js';
 import validate from '../../middlewares/validate.middleware.js';
@@ -18,6 +19,7 @@ const reading = (router, base, guards) => {
   router.get(base, guards, getOverview);
   router.get(`${base}/faqs`, guards, getFaqs);
   router.get(`${base}/templates`, guards, getTemplates);
+  router.get(`${base}/how`, guards, getHow);
   router.get(`${base}/media`, guards, getMedia);
   router.get(`${base}/search`, guards, query('q').isString().trim().isLength({ min: 1, max: 200 }), validate, getSearch);
   router.get(`${base}/products/:slug`, guards, param('slug').isString().isLength({ max: 250 }), validate, getProductPage);
@@ -45,6 +47,7 @@ const entryRules = (isNew) => [
   body('format').if(body('kind').equals('template')).isIn(TEMPLATE_FORMATS),
   body('section').optional({ values: 'null' }).isIn(KNOWLEDGE_SECTIONS),
   body('format').optional({ values: 'null' }).isIn(TEMPLATE_FORMATS),
+  body('topic').optional({ values: 'null' }).isIn(HOW_TOPICS),
   product,
   text('titleAr', 200, { required: isNew }),
   text('titleEn', 200),
@@ -81,7 +84,37 @@ adminKnowledge.put(
   saveGuide
 );
 
-const pictures = createUploader('oxxila/knowledge', { allowedFormats: ['jpeg', 'jpg', 'png', 'webp'], maxFileSizeMB: 10 }).array('images', 10);
+const PICTURE_TYPES = ['jpeg', 'jpg', 'png', 'webp'];
+adminKnowledge.get('/knowledge/how', may('read'), manageHow);
+adminKnowledge.post('/knowledge/how/reorder', may('update'), ids, reorder('how'));
+adminKnowledge.post('/knowledge/how/picture', may('update'), createUploader('oxxila/knowledge/how', { allowedFormats: PICTURE_TYPES, maxFileSizeMB: 10 }).single('image'), uploadHowPicture);
+const stepPicture = (name) => [
+  body(`steps.*.${name}`).optional({ values: 'null' }).isObject(),
+  // Only pictures uploaded here: the address is shown to every partner.
+  body(`steps.*.${name}.url`).optional().isURL({ protocols: ['https'], require_protocol: true, host_whitelist: ['res.cloudinary.com'] }),
+  ...['width', 'height'].map((k) => body(`steps.*.${name}.${k}`).optional({ values: 'null' }).isInt({ min: 1, max: 30000 })),
+];
+adminKnowledge.put(
+  '/knowledge/how/:id',
+  may('update'),
+  idParam,
+  body('titleAr').optional().isString().trim().isLength({ min: 2, max: 120 }),
+  text('titleEn', 120), text('introAr', 600), text('introEn', 600), text('exampleAr', 900), text('exampleEn', 900),
+  body('steps').optional().isArray({ max: 15 }),
+  body('steps.*.key').optional().isString().isLength({ max: 40 }),
+  ...['titleAr', 'titleEn'].map((k) => body(`steps.*.${k}`).optional().isString().isLength({ max: 120 })),
+  ...['textAr', 'textEn'].map((k) => body(`steps.*.${k}`).optional().isString().isLength({ max: 700 })),
+  ...stepPicture('imageAr'),
+  ...stepPicture('imageEn'),
+  body('mistakes').optional().isArray({ max: 12 }),
+  ...['ar', 'en'].map((k) => body(`mistakes.*.${k}`).optional().isString().isLength({ max: 400 })),
+  ...keywords,
+  visibility,
+  validate,
+  saveHow
+);
+
+const pictures = createUploader('oxxila/knowledge', { allowedFormats: PICTURE_TYPES, maxFileSizeMB: 10 }).array('images', 10);
 adminKnowledge.get('/knowledge/media', may('read'), manageMedia);
 adminKnowledge.post(
   '/knowledge/media',

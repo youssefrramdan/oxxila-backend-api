@@ -1,10 +1,11 @@
 // src/controllers/partners/knowledge.controller.js — the knowledge center: reading it, and the team's editing.
 import asyncHandler from 'express-async-handler';
+import HowGuide from '../../models/HowGuide.js';
 import KnowledgeEntry from '../../models/KnowledgeEntry.js';
 import KnowledgeMedia from '../../models/KnowledgeMedia.js';
 import Product from '../../models/Product.js';
 import ProductGuide, { GUIDE_LISTS } from '../../models/ProductGuide.js';
-import { forgetLibrary, listEntries, listMedia, overview, productCard, productPage, search } from '../../services/partners/knowledge/library.js';
+import { forgetLibrary, listEntries, listHow, listMedia, overview, productCard, productPage, search } from '../../services/partners/knowledge/library.js';
 import { pick } from '../../services/partners/shared.js';
 import { logAdminCreate, logAdminDelete, logAdminUpdate, stampAuditFields } from '../../utils/adminActivity.js';
 import ApiError from '../../utils/apiError.js';
@@ -12,7 +13,7 @@ import sendResponse from '../../utils/apiResponse.js';
 
 const notFound = () => new ApiError('Not found', 404, { code: 'NOT_FOUND' });
 
-// ── Reading (the same five answers for a partner and for the team) ──
+// ── Reading (the same answers for a partner and for the team) ──
 
 /** Who is reading is decided by the route, never by the request. */
 export const readAs = (reader) => (req, res, next) => {
@@ -28,14 +29,15 @@ export const getProductPage = asyncHandler(async (req, res) => {
 });
 export const getFaqs = asyncHandler(async (req, res) => sendResponse(res, { message: 'Questions', data: await listEntries(req.knowledgeReader, 'faq') }));
 export const getTemplates = asyncHandler(async (req, res) => sendResponse(res, { message: 'Templates', data: await listEntries(req.knowledgeReader, 'template') }));
+export const getHow = asyncHandler(async (req, res) => sendResponse(res, { message: 'How it works', data: await listHow(req.knowledgeReader) }));
 export const getMedia = asyncHandler(async (req, res) => sendResponse(res, { message: 'Media', data: await listMedia(req.knowledgeReader) }));
 export const getSearch = asyncHandler(async (req, res) => sendResponse(res, { message: 'Search', data: await search(req.knowledgeReader, req.query.q) }));
 
 // ── Managing ──
 
-const MODELS = { entries: KnowledgeEntry, media: KnowledgeMedia, guides: ProductGuide };
+const MODELS = { entries: KnowledgeEntry, media: KnowledgeMedia, guides: ProductGuide, how: HowGuide };
 const ORDER = { order: 1, createdAt: 1, _id: 1 };
-const LOG = { entries: { tab: 'knowledge', resourceType: 'knowledge entry' }, media: { tab: 'knowledge', resourceType: 'knowledge picture' }, guides: { tab: 'knowledge', resourceType: 'product guide' } };
+const LOG = { entries: { tab: 'knowledge', resourceType: 'knowledge entry' }, media: { tab: 'knowledge', resourceType: 'knowledge picture' }, guides: { tab: 'knowledge', resourceType: 'product guide' }, how: { tab: 'knowledge', resourceType: 'how it works guide' } };
 const title = (doc) => doc.titleAr || doc.titleEn;
 
 const assertProduct = async (id) => {
@@ -50,7 +52,7 @@ export const manageEntries = asyncHandler(async (req, res) => {
   sendResponse(res, { message: 'Entries', data: rows });
 });
 
-const ENTRY_FIELDS = ['section', 'format', 'product', 'titleAr', 'titleEn', 'bodyAr', 'bodyEn', 'keywords', 'featured', 'visibility'];
+const ENTRY_FIELDS = ['section', 'topic', 'format', 'product', 'titleAr', 'titleEn', 'bodyAr', 'bodyEn', 'keywords', 'featured', 'visibility'];
 
 export const createEntry = asyncHandler(async (req, res) => {
   const { kind } = req.body;
@@ -95,7 +97,7 @@ export const newPlaces = (rows, ids) => {
   return known.map((id, i) => ({ id, order: places[i] }));
 };
 
-/** @route POST /partners/knowledge/{entries|media|guides}/reorder { ids } */
+/** @route POST /partners/knowledge/{entries|media|guides|how}/reorder { ids } */
 export const reorder = (what) =>
   asyncHandler(async (req, res) => {
     const Model = MODELS[what];
@@ -180,4 +182,28 @@ export const updateMedia = asyncHandler(async (req, res) => {
   forgetLibrary();
   logAdminUpdate(req, { ...LOG.media, doc, resourceLabel: title(doc) });
   sendResponse(res, { message: 'Saved', data: doc });
+});
+
+// ── «How it works» guides: a fixed set of topics, so they are edited, hidden and moved, never added or deleted ──
+
+export const manageHow = asyncHandler(async (req, res) => {
+  sendResponse(res, { message: 'How it works', data: await HowGuide.find({ archivedAt: null }).sort(ORDER).lean() });
+});
+
+const HOW_FIELDS = ['titleAr', 'titleEn', 'introAr', 'introEn', 'steps', 'exampleAr', 'exampleEn', 'mistakes', 'keywords', 'visibility'];
+export const saveHow = asyncHandler(async (req, res) => {
+  const guide = await HowGuide.findOne({ _id: req.params.id, archivedAt: null });
+  if (!guide) throw notFound();
+  guide.set(pick(req.body, HOW_FIELDS));
+  stampAuditFields(guide, req);
+  await guide.save();
+  forgetLibrary();
+  logAdminUpdate(req, { ...LOG.how, doc: guide, resourceLabel: title(guide) });
+  sendResponse(res, { message: 'Saved', data: guide });
+});
+
+/** @route POST /partners/knowledge/how/picture (multipart: image) — the address of a step's picture, saved with the guide. */
+export const uploadHowPicture = asyncHandler(async (req, res) => {
+  if (!req.file) throw new ApiError('Choose a picture', 400, { code: 'NO_FILE' });
+  sendResponse(res, { statusCode: 201, message: 'Uploaded', data: { url: req.file.path } });
 });

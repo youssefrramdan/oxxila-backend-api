@@ -3,6 +3,7 @@
 // One piece of the knowledge center: a question with its answer (`faq`) or a ready text to copy (`template`).
 // Not the store's product questions: those are the FAQ model.
 import mongoose from 'mongoose';
+import { HOW_TOPICS } from '../constants/howTopics.js';
 
 const { Schema } = mongoose;
 
@@ -28,6 +29,8 @@ const knowledgeEntrySchema = new Schema(
     kind: { type: String, enum: ['faq', 'template'], required: true },
     /** Questions only. */
     section: { type: String, enum: [...KNOWLEDGE_SECTIONS, null], default: null },
+    /** Questions only: also shown under this «how it works» guide. */
+    topic: { type: String, enum: [...HOW_TOPICS, null], default: null },
     /** Ready texts only. */
     format: { type: String, enum: [...TEMPLATE_FORMATS, null], default: null },
     /** null = about the brand or the programme, not one product. */
