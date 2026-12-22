@@ -105,6 +105,8 @@ export const buildHome = async (user) => {
       inWithdrawal: balance.inWithdrawal,
       earned: balance.earned,
     },
+    /** Store points, apart from the commission money. */
+    points: user.pointsBalance ?? 0,
     minWithdrawal: settings.partnerMinWithdrawal,
     payoutDays: settings.partnerPayoutDays ?? 3,
     month: {

@@ -96,7 +96,7 @@ export const CHALLENGES = {
     rules: [d('كل درجة بتوصلها بتاخد جايزتها، مش آخر درجة بس', 'Every step you reach pays, not only the last one'), DELIVERED_RULE],
   },
   content: {
-    period: 'month', metric: 'content', levels: [cash(4, 250)],
+    period: 'month', metric: 'content', levels: [{ target: 4, rewardType: 'points', value: 300 }],
     nameAr: '4 بوستات من نفسك', nameEn: 'Four posts of your own', descAr: 'نزّل 4 بوستات أو ريلز عن أوكسيلا من غير حملة، والفريق يقبلهم.', descEn: 'Share four posts or reels about Oxxila outside campaigns, and get them approved.',
     rules: [d('بوستات الحملات مش بتتحسب هنا', 'Campaign posts do not count here'), d('لازم البوست يتقبل من الفريق', 'The team has to approve the post')],
   },
