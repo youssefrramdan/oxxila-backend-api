@@ -133,7 +133,7 @@ export const getPartnerSummary = asyncHandler(async (req, res) => {
   });
 });
 
-/** @route PUT /api/v1/partners/users/:id { commissionRate, discountValue, notes, tier } */
+/** @route PUT /api/v1/partners/users/:id { rateMode, rateBonus | commissionRate, discountValue, notes, tier } */
 export const updatePartner = asyncHandler(async (req, res) => {
   const user = await User.findById(req.params.id).select('name email role partner referralCode referralCoupon');
   if (!user) throw new ApiError('User not found', 404);
@@ -143,7 +143,7 @@ export const updatePartner = asyncHandler(async (req, res) => {
     const keys = ((await getPartnerSettings()).partnerTiers ?? []).map((t) => t.key);
     if (!keys.includes(String(req.body.tier))) throw new ApiError('Unknown level', 400);
   }
-  await savePartnerTerms(user, pick(req.body, ['commissionRate', 'discountValue', 'notes']));
+  await savePartnerTerms(user, pick(req.body, ['rateMode', 'rateBonus', 'commissionRate', 'discountValue', 'notes']));
   if (wantsTier) {
     if (!isPartner(user)) throw new ApiError('Levels apply to active partners only', 400);
     const { setTierByHand } = await import('../../services/partners/levels.js');
@@ -296,7 +296,7 @@ const buildReport = async (query) => {
   const onlyPartner = query.partner && mongoose.isValidObjectId(query.partner) ? oid(query.partner) : null;
   const settings = await getPartnerSettings();
   const partners = await User.find(onlyPartner ? { _id: onlyPartner } : { 'partner.isPartner': true })
-    .select('name email phone referralCode partner.since partner.commissionRate')
+    .select('name email phone referralCode partner.since partner.tier partner.rateMode partner.rateBonus partner.commissionRate')
     .lean();
   const ids = partners.map((p) => p._id);
   const range = { createdAt: { $gte: start, $lte: end } };

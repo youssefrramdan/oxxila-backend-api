@@ -24,7 +24,7 @@ import { normalizePhone } from '../../utils/phoneNumber.js';
 const APPLICATION_FIELDS = ['name', 'email', 'emailKey', 'whatsapp', 'governorate', 'instagram', 'facebook', 'bestContent', 'interests', 'area', 'tiktok', 'followers', 'contentType', 'ideas', 'locale'];
 /** What the applicant can see and change while the team has not answered yet. */
 const EDITABLE_FIELDS = ['name', 'whatsapp', 'governorate', 'instagram', 'facebook', 'bestContent', 'interests', 'area', 'tiktok', 'followers', 'contentType', 'ideas', 'locale'];
-const TERMS = ['tier', 'commissionRate', 'discountValue', 'view', 'notes'];
+const TERMS = ['tier', 'rateMode', 'rateBonus', 'commissionRate', 'discountValue', 'view', 'notes'];
 
 const isPilot = (settings, userId) =>
   Boolean(userId) && (settings.partnersHub?.pilotPartners ?? []).some((id) => String(id) === String(userId));

@@ -14,6 +14,7 @@ import {
   listRewards,
   markTourSeen,
   redeemMyReward,
+  setCodeDiscount,
   updateReward,
   updateSettings,
 } from '../controllers/loyalty.controller.js';
@@ -81,6 +82,14 @@ router.post('/rewards', requirePermission('loyalty', 'create'), rewardValidator(
 router.put('/rewards/:id', requirePermission('loyalty', 'update'), idParam, rewardValidator(true), updateReward);
 router.delete('/rewards/:id', requirePermission('loyalty', 'delete'), idParam, deleteReward);
 router.get('/users/:id', requirePermission('customers', 'read'), idParam, getUserLoyalty);
+router.put(
+  '/users/:id/code-discount',
+  requirePermission('loyalty', 'update'),
+  param('id').isMongoId().withMessage('Invalid id'),
+  body('value').optional({ values: 'null' }).toFloat().isFloat({ min: 1, max: 100 }).withMessage('Write a number from 1 to 100'),
+  validate,
+  setCodeDiscount
+);
 router.post('/users/:id/adjust', requirePermission('loyalty', 'update'), idParam, adjustUserPoints);
 
 export default router;

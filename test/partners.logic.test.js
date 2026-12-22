@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import { byRank, rankRound } from '../src/services/partners/challenges.js';
 import { nearCounts, tierForSales, tierIndex } from '../src/services/partners/levels.js';
-import { baseRateFor, cairoParts, commissionBase, maskName, periodWindow, tierFor } from '../src/services/partners/program.js';
+import { baseRateFor, cairoParts, commissionBase, maskName, periodWindow, planRate, tierFor } from '../src/services/partners/program.js';
 
 const iso = (d) => d.toISOString();
 
@@ -64,6 +64,20 @@ test('commission rate: with levels off, the own rate, then the program rate, the
   assert.equal(baseRateFor({ partner: { tier: 'gold', commissionRate: 12 } }, off), 12);
   assert.equal(baseRateFor({ partner: { tier: 'gold' } }, off), 15);
   assert.equal(baseRateFor({ partner: {} }, { partnersHub: {} }), 20);
+});
+
+test('commission rate plans: level, extra over the level, fixed', () => {
+  const on = { partnersHub: { tiersEnabled: true }, partnerTiers: tiers, partnerCommissionRate: 15 };
+  const off = { ...on, partnersHub: { tiersEnabled: false } };
+  const ladder = (partner) => tiers.map((t) => baseRateFor({ partner: { ...partner, tier: t.key } }, on));
+  assert.deepEqual(ladder({ rateMode: 'level', commissionRate: 40 }), [20, 22, 25], 'an old number is ignored');
+  assert.deepEqual(ladder({ rateMode: 'bonus', rateBonus: 3 }), [23, 25, 28], 'the extra stays on every level');
+  assert.deepEqual(ladder({ rateMode: 'fixed', commissionRate: 21 }), [21, 21, 21], 'fixed even below the level');
+  assert.equal(baseRateFor({ partner: { rateMode: 'bonus', rateBonus: 3 } }, off), 18);
+  assert.equal(baseRateFor({ partner: { rateMode: 'level' } }, off), 15);
+  assert.equal(planRate({ rateMode: 'fixed', commissionRate: 0 }, 25), 0);
+  assert.equal(planRate({ rateMode: 'bonus', rateBonus: 90 }, 25), 100, 'never over 100');
+  assert.equal(planRate({ rateMode: 'bonus', rateBonus: 0.1 }, 20.2), 20.3);
 });
 
 test('commission is paid on the subtotal after the discount, never below zero', () => {

@@ -98,14 +98,25 @@ export const tierFor = (user, settings) =>
   settings.partnerTiers?.find((t) => t.key === (user?.partner?.tier || 'basic')) ?? null;
 
 /**
- * With tiers on: the higher of the tier rate and the partner's own rate, so moving up never pays
- * less. With tiers off: the partner's own rate, else the program default.
+ * The rate a partner's plan gives on a level that pays `levelRate` (null = levels are off).
+ *  - fixed: their own number, whatever the level.
+ *  - bonus: the level's rate (or the program default) plus their extra, up to 100.
+ *  - level: the level's rate, nothing of their own.
+ *  - no mode (set before the modes): the higher of the level's rate and their own number.
  */
+export const planRate = (partner, levelRate, fallback = 20) => {
+  const own = partner?.commissionRate ?? null;
+  const normal = levelRate ?? fallback;
+  if (partner?.rateMode === 'level') return normal;
+  if (partner?.rateMode === 'bonus') return roundMoney(Math.min(100, normal + (partner.rateBonus ?? 0)));
+  if (partner?.rateMode === 'fixed') return own ?? normal;
+  return levelRate != null ? Math.max(levelRate, own ?? 0) : own ?? fallback;
+};
+
+/** What the partner earns now, before challenge boosts. */
 export const baseRateFor = (user, settings) => {
-  const own = user?.partner?.commissionRate;
   const tier = settings.partnersHub?.tiersEnabled ? tierFor(user, settings) : null;
-  if (tier) return Math.max(tier.commissionRate, own ?? 0);
-  return own ?? settings.partnerCommissionRate ?? 20;
+  return planRate(user?.partner, tier?.commissionRate ?? null, settings.partnerCommissionRate ?? 20);
 };
 
 /** Extra % won from challenge boosts that is active at `at`. */
@@ -521,6 +532,7 @@ export const maskName = (name) => {
 /**
  * Keep a partner's referral coupon discount in line with their terms: their own override first,
  * then the level's customer discount (when levels are on), then the shared invite discount.
+ * Someone who is not a partner may have a discount of their own too (`codeDiscount`).
  */
 export const applyPartnerDiscount = async (user, settings) => {
   if (!user?.referralCoupon) return;
@@ -529,6 +541,7 @@ export const applyPartnerDiscount = async (user, settings) => {
   let next;
   if (own) next = { discountType: 'percentage', discountValue: user.partner.discountValue };
   else if (tier) next = { discountType: 'percentage', discountValue: tier.customerDiscount };
+  else if (!user.partner?.isPartner && user.codeDiscount != null) next = { discountType: 'percentage', discountValue: user.codeDiscount };
   else next = { discountType: settings.referralDiscountType, discountValue: settings.referralDiscountValue };
   await Coupon.updateOne({ _id: user.referralCoupon }, { $set: next });
 };

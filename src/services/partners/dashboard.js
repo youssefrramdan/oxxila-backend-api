@@ -7,7 +7,7 @@ import { ensureReferralCoupon, inviteLink } from '../../utils/loyalty.js';
 import { levelStatus, monthOf, previousMonthOf, deliveredSalesByPartner } from './levels.js';
 import { unreadMessagesOf } from './messages.js';
 import { methodView } from './payouts.js';
-import { OPEN_WITHDRAWAL, challengeBoard, evaluatePartner, getPartnerSettings, isPartner, partnerBalance, roundMoney, activeBoost, baseRateFor, maskName, tierFor } from './program.js';
+import { OPEN_WITHDRAWAL, challengeBoard, evaluatePartner, getPartnerSettings, isPartner, partnerBalance, roundMoney, activeBoost, baseRateFor, maskName, planRate, tierFor } from './program.js';
 import { DAY, oid, orderRef } from './shared.js';
 import { effectiveTabs } from './view.js';
 
@@ -203,17 +203,19 @@ export const rateView = async (user, settings) => {
   const boost = await activeBoost(user._id);
   const tierOn = Boolean(settings.partnersHub?.tiersEnabled);
   const tier = tierOn ? tierFor(user, settings) : null;
-  const personal = user.partner?.commissionRate ?? null;
   const base = baseRateFor(user, settings);
+  const normal = tier?.commissionRate ?? settings.partnerCommissionRate ?? 20;
   return {
     base,
     boost: boost.boost,
     boostUntil: boost.until,
     total: roundMoney(base + boost.boost),
     levelRate: tier?.commissionRate ?? null,
-    personal,
-    /** What the base rate comes from: the level, the partner's own number, or the programme default. */
-    source: personal != null && (!tier || personal > tier.commissionRate) ? 'personal' : tier ? 'level' : 'default',
+    normal,
+    plan: user.partner?.rateMode ?? null,
+    bonus: user.partner?.rateMode === 'bonus' ? user.partner.rateBonus ?? 0 : 0,
+    /** What the base rate comes from: a deal better than the normal rate, the level, or the programme default. */
+    source: base > normal ? 'personal' : tier ? 'level' : 'default',
   };
 };
 
@@ -249,8 +251,8 @@ export const levelUpNotice = (user, settings) => {
   const to = settings.partnerTiers.find((t) => t.key === tier);
   if (!from || !to || to.minMonthlySales <= from.minMonthlySales) return null;
   return {
-    from: { key: from.key, nameAr: from.nameAr, nameEn: from.nameEn, commissionRate: from.commissionRate },
-    to: { key: to.key, nameAr: to.nameAr, nameEn: to.nameEn, commissionRate: to.commissionRate },
+    from: { key: from.key, nameAr: from.nameAr, nameEn: from.nameEn, commissionRate: planRate(user.partner, from.commissionRate) },
+    to: { key: to.key, nameAr: to.nameAr, nameEn: to.nameEn, commissionRate: planRate(user.partner, to.commissionRate) },
     at: tierSince,
     keptUntil: user.partner.tierKeptUntil ?? null,
   };

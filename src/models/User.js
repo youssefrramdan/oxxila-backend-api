@@ -71,6 +71,8 @@ const userSchema = new Schema(
     },
 
     // --- Certified partner (commission on orders placed with their code) ---
+    /** Not a partner: the % off their own invite code gives. null = the shared invite discount. */
+    codeDiscount: { type: Number, min: 0, max: 100, default: null },
     partner: {
       type: new Schema(
         {
@@ -137,7 +139,13 @@ const userSchema = new Schema(
             type: new Schema({ campaigns: { type: Date, default: null }, batch: { type: Date, default: null } }, { _id: false }),
             default: () => ({}),
           },
-          /** null = use the program default (LoyaltySettings.partnerCommissionRate). */
+          /**
+           * How their rate is worked out (program.js planRate): level = the level's rate; bonus = the level's
+           * rate + `rateBonus`; fixed = always `commissionRate`. null = set before the modes existed: the
+           * higher of the level's rate and `commissionRate`.
+           */
+          rateMode: { type: String, enum: ['level', 'bonus', 'fixed', null], default: null },
+          rateBonus: { type: Number, min: 0, max: 100, default: null },
           commissionRate: { type: Number, min: 0, max: 100, default: null },
           /** null = the normal invite discount; a number = this partner's code gives this % off. */
           discountValue: { type: Number, min: 0, max: 100, default: null },

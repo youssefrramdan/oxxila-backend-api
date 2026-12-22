@@ -137,7 +137,9 @@ export const syncReferralCouponTerms = async (settings) => {
   const own = await User.find({ 'partner.isPartner': true, 'partner.discountValue': { $ne: null } })
     .select('referralCoupon')
     .lean();
-  const ownIds = own.map((u) => u.referralCoupon).filter(Boolean);
+  // So does someone who is not a partner and was given a discount for their code.
+  const customers = await User.find({ 'partner.isPartner': { $ne: true }, codeDiscount: { $ne: null } }).select('referralCoupon').lean();
+  const ownIds = [...own, ...customers].map((u) => u.referralCoupon).filter(Boolean);
   await Coupon.updateMany({ _id: { $in: ownIds } }, { $set: { minOrderAmount: settings.referralMinOrder } });
   return Coupon.updateMany(
     { source: 'referral', _id: { $nin: ownIds } },

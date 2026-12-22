@@ -20,7 +20,12 @@ export async function savePartnerTerms(user, next, { source = 'admin' } = {}) {
       user.partner.suspendReason = '';
     } else if (wasPartner) user.partner.status = 'suspended';
   }
-  if (next.commissionRate !== undefined) user.partner.commissionRate = next.commissionRate === null ? null : Number(next.commissionRate);
+  if (next.rateMode) {
+    // One number per mode; the other is cleared, so a later switch never brings an old number back.
+    user.partner.rateMode = next.rateMode;
+    user.partner.rateBonus = next.rateMode === 'bonus' ? Number(next.rateBonus) : null;
+    user.partner.commissionRate = next.rateMode === 'fixed' ? Number(next.commissionRate) : null;
+  } else if (next.commissionRate !== undefined) user.partner.commissionRate = next.commissionRate === null ? null : Number(next.commissionRate);
   if (next.discountValue !== undefined) user.partner.discountValue = next.discountValue === null ? null : Number(next.discountValue);
   if (next.notes !== undefined) user.partner.notes = String(next.notes);
   if (next.tier !== undefined) user.partner.tier = next.tier;
@@ -29,6 +34,6 @@ export async function savePartnerTerms(user, next, { source = 'admin' } = {}) {
   await user.save();
   await ensureReferralCoupon(user);
   if (next.isPartner) await Coupon.updateOne({ _id: user.referralCoupon }, { $set: { isActive: true } });
-  const fresh = await User.findById(user._id).select('partner referralCoupon').lean();
+  const fresh = await User.findById(user._id).select('partner referralCoupon codeDiscount').lean();
   await applyPartnerDiscount(fresh, await getPartnerSettings());
 }

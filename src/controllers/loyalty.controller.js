@@ -10,6 +10,7 @@ import User from '../models/User.js';
 import ApiError from '../utils/apiError.js';
 import sendResponse from '../utils/apiResponse.js';
 import { recordAdminActivity } from '../utils/adminActivity.js';
+import { applyPartnerDiscount } from '../services/partners/program.js';
 import {
   ensureReferralCoupon,
   getPointsSummary,
@@ -337,7 +338,8 @@ export const deleteReward = asyncHandler(async (req, res, next) => {
 
 /** @route GET /api/v1/loyalty/users/:id — customer drawer: points, invite coupon, coupons used. */
 export const getUserLoyalty = asyncHandler(async (req, res, next) => {
-  const user = await User.findById(req.params.id).select('name referralCode referralCoupon referredBy');
+  const user = await User.findById(req.params.id).select('name referralCode referralCoupon referredBy codeDiscount partner.isPartner partner.status');
+  const settings = await LoyaltySettings.getSingleton();
   if (!user) return next(new ApiError('User not found', 404));
   await reconcilePendingPoints({ userId: user._id });
 
@@ -372,6 +374,10 @@ export const getUserLoyalty = asyncHandler(async (req, res, next) => {
             discountValue: coupon.discountValue,
             usageCount: coupon.usageCount ?? 0,
             stats,
+            /** Their own discount (null = the shared one). A partner's is set on the partner page instead. */
+            ownDiscount: user.partner?.isPartner ? null : user.codeDiscount ?? null,
+            sharedDiscount: { type: settings.referralDiscountType, value: settings.referralDiscountValue },
+            managedByPartner: Boolean(user.partner?.isPartner || user.partner?.status === 'suspended'),
           }
         : null,
       referredBy: referredBy ? { _id: referredBy._id, name: referredBy.name } : null,
@@ -387,6 +393,28 @@ export const getUserLoyalty = asyncHandler(async (req, res, next) => {
       })),
     },
   });
+});
+
+/** @route PUT /api/v1/loyalty/users/:id/code-discount { value: 1-100 | null } — someone who is not a partner. */
+export const setCodeDiscount = asyncHandler(async (req, res, next) => {
+  const user = await User.findById(req.params.id).select('name email role referralCode referralCoupon codeDiscount partner');
+  if (!user) return next(new ApiError('User not found', 404));
+  if (user.role !== 'user') return next(new ApiError('Only customer accounts have an invite code', 400));
+  if (user.partner?.isPartner || user.partner?.status === 'suspended') return next(new ApiError('Change a partner\'s code from the partner page', 409, { code: 'IS_PARTNER' }));
+  const before = user.codeDiscount ?? null;
+  const value = req.body.value ?? null;
+  const coupon = await ensureReferralCoupon(user);
+  await User.updateOne({ _id: user._id }, { $set: { codeDiscount: value } });
+  await applyPartnerDiscount({ _id: user._id, codeDiscount: value, referralCoupon: coupon._id }, await LoyaltySettings.getSingleton());
+  recordAdminActivity(req, {
+    tab: 'customers',
+    action: 'update',
+    resourceType: 'user',
+    resourceId: user._id,
+    resourceLabel: user.name || user.email,
+    summary: value === null ? `Code ${coupon.code} is back to the shared discount` : `Code ${coupon.code} now gives ${value}% off (was ${before === null ? 'the shared discount' : `${before}%`})`,
+  });
+  sendResponse(res, { message: 'Code discount saved', data: { value } });
 });
 
 /** @route POST /api/v1/loyalty/users/:id/adjust — manual ± points with a reason. */

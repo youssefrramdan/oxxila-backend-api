@@ -13,7 +13,7 @@ import logger from '../../config/logger.js';
 import CommissionTransaction from '../../models/CommissionTransaction.js';
 import User from '../../models/User.js';
 import { notifyPartner } from './notify.js';
-import { applyPartnerDiscount, baseRateFor, getPartnerSettings, isPartner, periodWindow, roundMoney } from './program.js';
+import { applyPartnerDiscount, baseRateFor, getPartnerSettings, isPartner, periodWindow, planRate, roundMoney } from './program.js';
 import { DAY, oid } from './shared.js';
 
 export const WARN_DAYS = 7;
@@ -285,9 +285,20 @@ export const levelStatus = async (user, settings, { now = new Date() } = {}) => 
   const month = monthOf(now);
   const sales = await deliveredSales(user._id, month.start, month.end);
   const daysLeft = Math.max(0, Math.ceil((+month.end - +now) / DAY));
-  const view = (t) => ({ key: t.key, nameAr: t.nameAr, nameEn: t.nameEn, minMonthlySales: t.minMonthlySales, commissionRate: t.commissionRate, customerDiscount: t.customerDiscount });
+  // `commissionRate` is what THIS partner earns on the level (their plan included); `levelRate` is the level's own.
+  const view = (t) => ({
+    key: t.key,
+    nameAr: t.nameAr,
+    nameEn: t.nameEn,
+    minMonthlySales: t.minMonthlySales,
+    commissionRate: planRate(user.partner, t.commissionRate),
+    levelRate: t.commissionRate,
+    customerDiscount: user.partner?.discountValue ?? t.customerDiscount,
+    levelDiscount: t.customerDiscount,
+  });
+  const plan = { mode: user.partner?.rateMode ?? null, bonus: user.partner?.rateBonus ?? null, rate: user.partner?.commissionRate ?? null };
   if (!on || !tiers.length) {
-    return { enabled: false, tiers: [], current: null, next: null, monthSales: sales, daysLeft, monthEnd: month.end, keptUntil: null, warning: null, personalRate: user.partner?.commissionRate ?? null };
+    return { enabled: false, tiers: [], current: null, next: null, monthSales: sales, daysLeft, monthEnd: month.end, keptUntil: null, warning: null, plan };
   }
   const idx = tierIndex(tiers, user.partner?.tier);
   const next = tiers[idx + 1] ?? null;
@@ -316,6 +327,6 @@ export const levelStatus = async (user, settings, { now = new Date() } = {}) => 
     monthEnd: month.end,
     keptUntil: idx > 0 ? keptUntil : null,
     warning,
-    personalRate: user.partner?.commissionRate ?? null,
+    plan,
   };
 };

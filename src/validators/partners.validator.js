@@ -39,9 +39,23 @@ export const settingsValidator = [
   validate,
 ];
 
+/** How the rate is worked out, with the number its mode needs. */
+const ratePlan = [
+  body('commissionRate').optional({ values: 'null' }).toFloat().isFloat({ min: 0, max: 100 }),
+  body('rateBonus').optional({ values: 'null' }).toFloat().isFloat({ gt: 0, max: 100 }),
+  body('rateMode')
+    .optional()
+    .isIn(['level', 'bonus', 'fixed'])
+    .custom((mode, { req }) => {
+      if (mode === 'bonus' && !(req.body.rateBonus > 0)) throw new Error('Write how much to add to the level');
+      if (mode === 'fixed' && !(req.body.commissionRate >= 0 && req.body.commissionRate !== null)) throw new Error('Write the fixed rate');
+      return true;
+    }),
+];
+
 export const partnerValidator = [
   mongoId('id'),
-  body('commissionRate').optional({ values: 'null' }).toFloat().isFloat({ min: 0, max: 100 }),
+  ...ratePlan,
   body('discountValue').optional({ values: 'null' }).toFloat().isFloat({ min: 0, max: 100 }),
   body('notes').optional().isString().isLength({ max: 1000 }),
   validate,
@@ -87,7 +101,7 @@ export const applicationValidator = [
 
 export const termsValidator = [
   body('tier').optional().isString().trim().isLength({ max: 30 }),
-  body('commissionRate').optional({ values: 'null' }).toFloat().isFloat({ min: 0, max: 100 }),
+  ...ratePlan,
   body('discountValue').optional({ values: 'null' }).toFloat().isFloat({ min: 0, max: 100 }),
   body('code').optional({ values: 'falsy' }).trim().toUpperCase().matches(/^[A-Z0-9]{3,20}$/).withMessage('The code must be 3-20 English letters or numbers'),
   body('view').optional().isIn(['full', 'sales']),

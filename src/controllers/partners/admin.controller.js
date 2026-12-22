@@ -23,7 +23,7 @@ import { DEFAULT_BUTTON_LABEL, messageRow, normalizeButton, personalize } from '
 import { notifyPartner } from '../../services/partners/notify.js';
 import { methodView } from '../../services/partners/payouts.js';
 import { canSeePartnerContent, canSeePartnerMoney } from '../../services/partners/permissions.js';
-import { OPEN_WITHDRAWAL, applyPartnerDiscount, baseRateFor, cairoMidnight, cairoParts, getPartnerSettings, isPartner, partnerBalance, roundMoney } from '../../services/partners/program.js';
+import { OPEN_WITHDRAWAL, applyPartnerDiscount, baseRateFor, cairoMidnight, cairoParts, getPartnerSettings, isPartner, partnerBalance, planRate, roundMoney } from '../../services/partners/program.js';
 import { DAY, escapeRegex, oid, orderRef } from '../../services/partners/shared.js';
 import { SEGMENTS, countSegments, inSegment, segmentFacts, segmentsOf } from '../../services/partners/segments.js';
 import { effectiveTabs, ownTabChoices } from '../../services/partners/view.js';
@@ -186,7 +186,7 @@ export const listDirectory = asyncHandler(async (req, res) => {
   const search = q ? { $or: ['name', 'email', 'phone', 'referralCode'].map((f) => ({ [f]: { $regex: escapeRegex(q), $options: 'i' } })) } : null;
   const [users, counts, everyone] = await Promise.all([
     User.find(search ? { $and: [filter, search] } : filter)
-      .select('name email phone referralCode lastActiveAt partner.isPartner partner.status partner.since partner.tier partner.view partner.tabs partner.commissionRate partner.discountValue partner.portalActivatedAt partner.suspendReason partner.suspendedAt partner.tierKeptUntil')
+      .select('name email phone referralCode lastActiveAt partner.isPartner partner.status partner.since partner.tier partner.view partner.tabs partner.rateMode partner.rateBonus partner.commissionRate partner.discountValue partner.portalActivatedAt partner.suspendReason partner.suspendedAt partner.tierKeptUntil')
       .lean(),
     User.aggregate([{ $match: { $or: [ACTIVE, { 'partner.status': 'suspended' }] } }, { $group: { _id: '$partner.isPartner', count: { $sum: 1 } } }]),
     User.find({ $or: [ACTIVE, { 'partner.status': 'suspended' }] }).select('_id partner.isPartner').lean(),
@@ -340,9 +340,12 @@ export const getPartnerPage = asyncHandler(async (req, res) => {
     tasks: canSeePartnerContent(req) ? await recentTasks(user._id) : null,
     terms: {
       tier: user.partner.tier || 'basic',
+      rateMode: user.partner.rateMode ?? null,
+      rateBonus: user.partner.rateBonus ?? null,
       commissionRate: user.partner.commissionRate ?? null,
       discountValue: user.partner.discountValue ?? null,
       rate: baseRateFor(user, settings),
+      normalRate: baseRateFor({ partner: { tier: user.partner.tier, rateMode: 'level' } }, settings),
     },
     level,
     sales: {
@@ -546,10 +549,7 @@ export const getLevelsSettings = asyncHandler(async (req, res) => {
   });
 });
 
-const rateWith = (enabled, tiers, key, own, fallback) => {
-  const tier = enabled ? tiers.find((t) => t.key === key) : null;
-  return tier ? Math.max(tier.commissionRate, own ?? 0) : own ?? fallback;
-};
+const rateWith = (enabled, tiers, key, partner, fallback) => planRate(partner, (enabled ? tiers.find((t) => t.key === key) : null)?.commissionRate ?? null, fallback);
 const discountWith = (enabled, tiers, key, own, settings) => {
   if (own != null) return own;
   const tier = enabled ? tiers.find((t) => t.key === key) : null;
@@ -559,7 +559,6 @@ const discountWith = (enabled, tiers, key, own, settings) => {
 /** Where a partner ends up if the list becomes `newTiers`. */
 const simulate = ({ partner, sales, oldTiers, newTiers, oldEnabled, newEnabled, settings }) => {
   const key = partner.partner?.tier || 'basic';
-  const own = partner.partner?.commissionRate ?? null;
   const ownDiscount = partner.partner?.discountValue ?? null;
   let nextKey = key;
   let forcedDown = false;
@@ -577,8 +576,8 @@ const simulate = ({ partner, sales, oldTiers, newTiers, oldEnabled, newEnabled, 
       up = true;
     }
   }
-  const before = rateWith(oldEnabled, oldTiers, key, own, settings.partnerCommissionRate);
-  const after = rateWith(newEnabled, newTiers, nextKey, own, settings.partnerCommissionRate);
+  const before = rateWith(oldEnabled, oldTiers, key, partner.partner, settings.partnerCommissionRate);
+  const after = rateWith(newEnabled, newTiers, nextKey, partner.partner, settings.partnerCommissionRate);
   return {
     key,
     nextKey,
@@ -598,7 +597,7 @@ const levelImpact = async (settings, { tiers, enabled }) => {
   const newTiers = tiers ? checkTiers(tiers) : oldTiers.map((t) => t.toObject());
   const newEnabled = enabled ?? oldEnabled;
   const month = monthOf();
-  const partners = await User.find(ACTIVE).select('name referralCode partner.tier partner.commissionRate partner.discountValue').lean();
+  const partners = await User.find(ACTIVE).select('name referralCode partner.tier partner.rateMode partner.rateBonus partner.commissionRate partner.discountValue').lean();
   const sales = await deliveredSalesByPartner(month.start, month.end, partners.map((p) => p._id));
   const cap = (list) => list.slice(0, 100);
   const buckets = { up: [], down: [], rateRises: [], rateDrops: [], discountChanges: [] };
