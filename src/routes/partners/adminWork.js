@@ -38,7 +38,6 @@ import {
   deleteBatch,
   finishBatch,
   getBatch,
-  getGiven,
   getStock,
   inviteToBatch,
   listBatches,
@@ -127,7 +126,6 @@ router.put(
 );
 router.get('/pr/stock', read, getStock);
 router.get('/pr/stock/products', read, searchStockProducts);
-router.get('/pr/given', read, query('page').optional().toInt().isInt({ min: 1 }), query('limit').optional().toInt().isInt({ min: 1, max: 100 }), query('source').optional().isIn(['batch', 'campaign', 'gift']), validate, getGiven);
 router.post(
   '/pr/gifts',
   create,

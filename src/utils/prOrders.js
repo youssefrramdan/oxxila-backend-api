@@ -165,6 +165,25 @@ export const stockNumbers = async ({ products = null, exclude = null } = {}) => 
   return out;
 };
 
+/**
+ * The same numbers turned around: one row per campaign, batch or gift, with the products it holds or sent.
+ * [{ kind, ref, held, sent, lines: [{ product, held, sent }] }], the ones still holding units first.
+ */
+export const stockByUse = (numbers) => {
+  const out = new Map();
+  for (const [product, n] of numbers) {
+    for (const u of n.usedBy) {
+      const key = `${u.kind}:${u.ref}`;
+      if (!out.has(key)) out.set(key, { kind: u.kind, ref: String(u.ref), held: 0, sent: 0, lines: [] });
+      const row = out.get(key);
+      row.held += u.reserved;
+      row.sent += u.sent;
+      row.lines.push({ product: String(product), held: u.reserved, sent: u.sent });
+    }
+  }
+  return [...out.values()].sort((a, b) => Number(b.held > 0) - Number(a.held > 0));
+};
+
 const throwShort = async (short) => {
   const names = await Product.find({ _id: { $in: short.map((s) => s.product) } }).select('nameAr nameEn name').lean();
   for (const s of short) {

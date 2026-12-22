@@ -1,11 +1,10 @@
 // src/controllers/partners/pr.controller.js
 //
-// Phase 4, the team's PR side: batches and their requests, PR stock (held by itself), who got what, gifts.
+// Phase 4, the team's PR side: batches and their requests, PR stock (held by itself), gifts.
 // Money fields are only for admins who can read `partnerPayouts` (none here: PR is free product).
 import asyncHandler from 'express-async-handler';
-import CampaignEntry from '../../models/CampaignEntry.js';
 import ChallengeAward from '../../models/ChallengeAward.js';
-import Order from '../../models/Order.js';
+import PartnerCampaign from '../../models/PartnerCampaign.js';
 import PartnerGift from '../../models/PartnerGift.js';
 import PrBatch from '../../models/PrBatch.js';
 import PrRequest from '../../models/PrRequest.js';
@@ -18,7 +17,7 @@ import { pick, same } from '../../services/partners/shared.js';
 import { recordAdminActivity } from '../../utils/adminActivity.js';
 import ApiError from '../../utils/apiError.js';
 import sendResponse from '../../utils/apiResponse.js';
-import { assertPrStock, createPrOrder, holdPrStock, prLabels, syncPrStock } from '../../utils/prOrders.js';
+import { assertPrStock, createPrOrder, holdPrStock, stockByUse } from '../../utils/prOrders.js';
 
 const BATCH_FIELDS = ['titleAr', 'titleEn', 'descAr', 'descEn', 'ideasAr', 'ideasEn', 'coverImage', 'products', 'content', 'closesAt', 'resultAt', 'shipAt'];
 const log = (req, action, type, id, label, summary) => recordAdminActivity(req, { tab: 'partners', action, resourceType: type, resourceId: id, resourceLabel: label, summary });
@@ -388,25 +387,56 @@ export const inviteToBatch = asyncHandler(async (req, res) => {
 
 // ── Stock ──
 
-/** Every product that is sent or held for partners now, with what the store still has. */
-const stockRows = async () => {
+/**
+ * What partners hold or were sent, by where it went: campaigns, "pitch an idea" batches, gifts; and by product,
+ * with what the store still has.
+ */
+const stockView = async () => {
   const numbers = await stockNumbers();
-  const ids = [...numbers].filter(([, n]) => n.sent > 0 || n.reserved > 0).map(([id]) => id);
-  const products = await loadProducts(ids);
-  return ids
-    .filter((id) => products.has(id))
-    .map((id) => {
-      const n = numbers.get(id);
-      const product = productRef(products.get(id), numbers);
-      return { product, sent: n.sent, reserved: n.reserved, store: product.prLeft, usedBy: n.usedBy };
-    });
+  const uses = stockByUse(numbers);
+  const refs = (kind) => uses.filter((u) => u.kind === kind).map((u) => u.ref);
+  const [products, campaigns, batches, gifts] = await Promise.all([
+    loadProducts([...numbers].filter(([, n]) => n.sent > 0 || n.reserved > 0).map(([id]) => id)),
+    PartnerCampaign.find({ _id: { $in: refs('campaign') } }).select('kind titleAr titleEn status createdAt').lean(),
+    PrBatch.find({ _id: { $in: refs('batch') } }).select('number titleAr titleEn status createdAt').lean(),
+    PartnerGift.find({ _id: { $in: refs('gift') } }).select('partner status order receivedAt createdAt').populate('partner', 'name').lean(),
+  ]);
+  const briefs = await orderBriefs(gifts.map((g) => g.order));
+  const lineView = (l) => {
+    const { _id, nameAr, nameEn, image } = productRef(products.get(l.product));
+    return { product: { _id, nameAr, nameEn, image }, held: l.held, sent: l.sent };
+  };
+  const section = (kind, docs, extra) =>
+    uses
+      .filter((u) => u.kind === kind)
+      .map((u) => ({ u, doc: docs.find((d) => same(d._id, u.ref)) }))
+      .filter(({ doc }) => doc)
+      .sort((x, y) => Number(y.u.held > 0) - Number(x.u.held > 0) || +new Date(y.doc.createdAt) - +new Date(x.doc.createdAt))
+      .map(({ u, doc }) => ({ _id: doc._id, held: u.held, sent: u.sent, lines: u.lines.filter((l) => products.has(l.product)).map(lineView), ...extra(doc) }));
+
+  const rows = [...products.keys()].map((id) => {
+    const n = numbers.get(id);
+    const product = productRef(products.get(id), numbers);
+    return { product, sent: n.sent, reserved: n.reserved, store: product.prLeft };
+  });
+  return {
+    totals: rows.reduce((t, r) => ({ sent: t.sent + r.sent, reserved: t.reserved + r.reserved, store: t.store + r.store }), { sent: 0, reserved: 0, store: 0 }),
+    campaigns: section('campaign', campaigns, (d) => ({ kind: d.kind, titleAr: d.titleAr, titleEn: d.titleEn, status: d.status })),
+    batches: section('batch', batches, (d) => ({ titleAr: d.titleAr, titleEn: d.titleEn, status: d.status })),
+    gifts: section('gift', gifts, (d) => ({
+      partner: { _id: d.partner?._id ?? null, name: d.partner?.name ?? '' },
+      needsAddress: d.status === 'waiting_address',
+      order: d.order ? briefs.get(String(d.order)) ?? null : null,
+      receivedAt: d.receivedAt ?? null,
+      createdAt: d.createdAt,
+    })),
+    products: rows,
+  };
 };
 
 /** @route GET /api/v1/partners/pr/stock */
 export const getStock = asyncHandler(async (req, res) => {
-  const rows = await stockRows();
-  const totals = rows.reduce((t, r) => ({ sent: t.sent + r.sent, reserved: t.reserved + r.reserved, store: t.store + r.store }), { sent: 0, reserved: 0, store: 0 });
-  sendResponse(res, { message: 'PR stock', data: { totals, rows } });
+  sendResponse(res, { message: 'PR stock', data: await stockView() });
 });
 
 /** @route GET /api/v1/partners/pr/stock/products?q= — store products to add. */
@@ -417,62 +447,6 @@ export const searchStockProducts = asyncHandler(async (req, res) => {
   const rows = await Product.find(filter).select('nameAr nameEn name images price stock').sort({ nameEn: 1 }).limit(30).lean();
   const numbers = await stockNumbers({ products: rows.map((p) => String(p._id)) });
   sendResponse(res, { message: 'Products', data: rows.map((p) => productRef(p, numbers)) });
-});
-
-// ── Who got what ──
-
-const SOURCE_KINDS = { batch: 'batch', campaign: 'campaign', gift: 'gift' };
-
-/** @route GET /api/v1/partners/pr/given?q=&source=&product=&page&limit */
-export const getGiven = asyncHandler(async (req, res) => {
-  const { q, source, product } = req.query;
-  const page = Math.max(1, Number(req.query.page) || 1);
-  const limit = Math.min(100, Math.max(1, Number(req.query.limit) || 25));
-  const orders = await Order.find({ pr: { $ne: null }, orderStatus: { $nin: ['cancelled', 'returned'] } }).select('items pr orderStatus createdAt').sort({ createdAt: -1 }).lean();
-  const orderIds = orders.map((o) => o._id);
-  const [entries, requests, gifts, waitEntries, waitRequests, waitGifts, labels, briefs] = await Promise.all([
-    CampaignEntry.find({ order: { $in: orderIds } }).select('order receivedAt').lean(),
-    PrRequest.find({ order: { $in: orderIds } }).select('order receivedAt').lean(),
-    PartnerGift.find({ order: { $in: orderIds } }).select('order receivedAt').lean(),
-    CampaignEntry.find({ status: 'accepted', order: null, needsAddress: true }).populate('campaign', 'titleAr reward').lean(),
-    PrRequest.find({ status: 'accepted', order: null, needsAddress: true }).populate('batch', 'number titleAr').lean(),
-    PartnerGift.find({ status: 'waiting_address' }).lean(),
-    prLabels(orders),
-    orderBriefs(orderIds),
-  ]);
-  const receivedOf = new Map([...entries, ...requests, ...gifts].map((d) => [String(d.order), d.receivedAt]));
-  const rows = [];
-  for (const o of orders) {
-    const label = labels.get(String(o._id));
-    for (const i of o.items) rows.push({ partnerId: o.pr.partner, productId: i.product, qty: i.quantity, source: { kind: o.pr.kind, ref: o.pr.ref, label: label?.label ?? '' }, order: briefs.get(String(o._id)) ?? null, needsAddress: false, receivedAt: receivedOf.get(String(o._id)) ?? null, at: o.createdAt });
-  }
-  for (const e of waitEntries) for (const b of e.campaign?.reward?.bundle ?? []) rows.push({ partnerId: e.partner, productId: b.product, qty: b.qty, source: { kind: 'campaign', ref: e.campaign._id, label: e.campaign.titleAr }, order: null, needsAddress: true, receivedAt: null, at: e.createdAt });
-  for (const r of waitRequests) if (r.product) rows.push({ partnerId: r.partner, productId: r.product, qty: 1, source: { kind: 'batch', ref: r.batch._id, label: `قدّم بفكرة: ${r.batch.titleAr || r.batch.number}` }, order: null, needsAddress: true, receivedAt: null, at: r.createdAt });
-  for (const g of waitGifts) for (const i of g.items) rows.push({ partnerId: g.partner, productId: i.product, qty: i.qty, source: { kind: 'gift', ref: g._id, label: 'هدية' }, order: null, needsAddress: true, receivedAt: null, at: g.createdAt });
-
-  const [users, products] = await Promise.all([User.find({ _id: { $in: [...new Set(rows.map((r) => String(r.partnerId)))] } }).select('name').lean(), loadProducts(rows.map((r) => r.productId))]);
-  const needle = String(q || '').trim().toLowerCase();
-  let list = rows.filter((r) => (!source || SOURCE_KINDS[source] === r.source.kind) && (!product || same(product, r.productId)));
-  if (needle) {
-    list = list.filter((r) => {
-      const name = users.find((u) => same(u._id, r.partnerId))?.name ?? '';
-      const p = products.get(String(r.productId));
-      return [name, p?.nameAr, p?.nameEn].some((t) => String(t || '').toLowerCase().includes(needle));
-    });
-  }
-  list.sort((a, b) => +new Date(b.at) - +new Date(a.at));
-  const left = await stockNumbers({ products: [...new Set(list.slice((page - 1) * limit, page * limit).map((r) => String(r.productId)))] });
-  const out = list.slice((page - 1) * limit, page * limit).map((r) => ({
-    partner: { _id: r.partnerId, name: users.find((u) => same(u._id, r.partnerId))?.name ?? '' },
-    product: productRef(products.get(String(r.productId)), left),
-    qty: r.qty,
-    source: r.source,
-    order: r.order,
-    needsAddress: r.needsAddress,
-    receivedAt: r.receivedAt,
-    content: null,
-  }));
-  sendResponse(res, { message: 'Given', data: { rows: out, pagination: { page, limit, total: list.length, pages: Math.ceil(list.length / limit) } } });
 });
 
 // ── Gifts ──
