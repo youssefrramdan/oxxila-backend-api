@@ -4,6 +4,7 @@ import CampaignEntry from '../../../models/CampaignEntry.js';
 import PartnerCampaign from '../../../models/PartnerCampaign.js';
 import PrBatch from '../../../models/PrBatch.js';
 import PrRequest from '../../../models/PrRequest.js';
+import { syncPrStock } from '../../../utils/prOrders.js';
 import { getPartnerSettings } from '../program.js';
 import { DAY } from '../shared.js';
 import { finishBoostIfSpent } from './boost.js';
@@ -61,4 +62,6 @@ export const runCampaignMaintenance = async () => {
       if (!pending.length) await PrBatch.updateOne({ _id: b._id, status: 'sent' }, { $set: { status: 'done', doneAt: now } });
     }
   });
+  // Last: expired invitations and finished campaigns above give their units back to the store.
+  await step('settle PR stock', () => syncPrStock());
 };

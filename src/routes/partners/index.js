@@ -7,6 +7,7 @@ import adminContentRoutes from './adminContent.js';
 import adminWorkRoutes from './adminWork.js';
 import meRoutes from './me.js';
 import { withRequestMemo } from '../../services/partners/requestMemo.js';
+import { settlePrStockAfter } from '../../utils/prOrders.js';
 
 const router = Router();
 router.use(withRequestMemo);
@@ -15,6 +16,7 @@ router.use(withRequestMemo);
 router.get('/program', optionalAuth, getProgram);
 
 router.use(protectedRoutes);
+router.use(settlePrStockAfter);
 router.use(meRoutes);
 
 router.use(allowTo('admin'));

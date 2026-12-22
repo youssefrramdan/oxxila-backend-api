@@ -31,7 +31,6 @@ import {
   hubUpdate,
 } from '../../controllers/partners/challenges.controller.js';
 import {
-  allocate,
   cancelGift,
   closeBatch,
   createBatch,
@@ -128,7 +127,6 @@ router.put(
 );
 router.get('/pr/stock', read, getStock);
 router.get('/pr/stock/products', read, searchStockProducts);
-router.post('/pr/stock/allocate', update, body('product').isMongoId(), body('qty').toInt().isInt({ min: -100000, max: 100000 }).custom((v) => v !== 0).withMessage('Enter a number'), optionalText('note', 200), validate, allocate);
 router.get('/pr/given', read, query('page').optional().toInt().isInt({ min: 1 }), query('limit').optional().toInt().isInt({ min: 1, max: 100 }), query('source').optional().isIn(['batch', 'campaign', 'gift']), validate, getGiven);
 router.post(
   '/pr/gifts',

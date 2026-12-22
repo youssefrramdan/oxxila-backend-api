@@ -1,6 +1,6 @@
 // src/controllers/partners/pr.controller.js
 //
-// Phase 4, the team's PR side: batches and their requests, PR stock («خصص قطع»), who got what, gifts.
+// Phase 4, the team's PR side: batches and their requests, PR stock (held by itself), who got what, gifts.
 // Money fields are only for admins who can read `partnerPayouts` (none here: PR is free product).
 import asyncHandler from 'express-async-handler';
 import CampaignEntry from '../../models/CampaignEntry.js';
@@ -9,7 +9,6 @@ import Order from '../../models/Order.js';
 import PartnerGift from '../../models/PartnerGift.js';
 import PrBatch from '../../models/PrBatch.js';
 import PrRequest from '../../models/PrRequest.js';
-import PrStock from '../../models/PrStock.js';
 import Product from '../../models/Product.js';
 import User from '../../models/User.js';
 import { batchCard, loadProducts, mayApply, moveNextRequests, notifyBatchOpened, orderBriefs, partnerRefs, productRef, sendBatchResults, stockNumbers, tell, batchParams } from '../../services/partners/campaigns/index.js';
@@ -19,7 +18,7 @@ import { pick, same } from '../../services/partners/shared.js';
 import { recordAdminActivity } from '../../utils/adminActivity.js';
 import ApiError from '../../utils/apiError.js';
 import sendResponse from '../../utils/apiResponse.js';
-import { assertPrStock, createPrOrder, prLabels } from '../../utils/prOrders.js';
+import { assertPrStock, createPrOrder, holdPrStock, prLabels, syncPrStock } from '../../utils/prOrders.js';
 
 const BATCH_FIELDS = ['titleAr', 'titleEn', 'descAr', 'descEn', 'ideasAr', 'ideasEn', 'coverImage', 'products', 'content', 'closesAt', 'resultAt', 'shipAt'];
 const log = (req, action, type, id, label, summary) => recordAdminActivity(req, { tab: 'partners', action, resourceType: type, resourceId: id, resourceLabel: label, summary });
@@ -101,9 +100,9 @@ const fullBatch = async (b) => {
   };
 };
 
-/** Units of a batch's products against stock (its own reservation left out); and not below what is already chosen. */
-const checkUnits = async (b, products) => {
-  await assertPrStock(products.map((l) => ({ product: l.product, qty: l.units })), { exclude: b._id ? { kind: 'batch', ref: b._id } : null });
+/** Units not below what is already chosen; and, when they are (about to be) held, covered by the store. */
+const checkUnits = async (b, products, { stock = ['open', 'closed'].includes(b.status) } = {}) => {
+  if (stock) await assertPrStock(products.map((l) => ({ product: l.product, qty: l.units })), { exclude: { kind: 'batch', ref: b._id } });
   if (!b._id) return;
   for (const l of products) {
     const chosen = await PrRequest.countDocuments({ batch: b._id, product: l.product, $or: [{ status: { $in: ['accepted', 'done'] } }, { status: 'applied', decision: 'accepted' }] });
@@ -150,18 +149,22 @@ const doOpen = async (b) => {
   if (other) throw new ApiError('Another batch is already open', 409, { code: 'BATCH_ALREADY_OPEN', details: { _id: other._id, number: other.number } });
   if (!b.products.some((l) => l.units > 0)) throw new ApiError('Add at least one product with units', 400, { code: 'INCOMPLETE', details: ['products'] });
   if (!b.closesAt) throw new ApiError('Choose when applications close', 400, { code: 'INCOMPLETE', details: ['closesAt'] });
-  await checkUnits(b, b.products);
+  await checkUnits(b, b.products, { stock: true });
+  const before = { status: b.status, openedAt: b.openedAt, closedAt: b.closedAt };
   b.status = 'open';
   b.openedAt = b.openedAt ?? new Date();
   b.closedAt = null;
   await b.save();
+  await holdPrStock(b.products.map((l) => l.product), async () => {
+    Object.assign(b, before);
+    await b.save();
+  });
   void notifyBatchOpened(b.toObject());
 };
 
 /** @route POST /api/v1/partners/pr/batches[?open=1] */
 export const createBatch = asyncHandler(async (req, res) => {
   const patch = cleanBody(req.body);
-  if (patch.products) await checkUnits({}, patch.products);
   let batch;
   for (let attempt = 0; attempt < 3 && !batch; attempt += 1) {
     try {
@@ -385,24 +388,24 @@ export const inviteToBatch = asyncHandler(async (req, res) => {
 
 // ── Stock ──
 
-const stockRows = async (productIds = null) => {
-  const rowsDb = await PrStock.find(productIds ? { product: { $in: productIds } } : {}).select('product').lean();
-  const ids = productIds ?? rowsDb.map((r) => String(r.product));
-  const numbers = await stockNumbers({ products: ids.length ? ids : null });
-  const all = productIds ? ids : [...new Set([...ids, ...[...numbers.keys()]])];
-  const products = await loadProducts(all);
-  return all
-    .filter((id) => numbers.has(String(id)) && products.has(String(id)))
+/** Every product that is sent or held for partners now, with what the store still has. */
+const stockRows = async () => {
+  const numbers = await stockNumbers();
+  const ids = [...numbers].filter(([, n]) => n.sent > 0 || n.reserved > 0).map(([id]) => id);
+  const products = await loadProducts(ids);
+  return ids
+    .filter((id) => products.has(id))
     .map((id) => {
-      const n = numbers.get(String(id));
-      return { product: productRef(products.get(String(id)), numbers), allocated: n.allocated, sent: n.sent, reserved: n.reserved, left: n.left, usedBy: n.usedBy };
+      const n = numbers.get(id);
+      const product = productRef(products.get(id), numbers);
+      return { product, sent: n.sent, reserved: n.reserved, store: product.prLeft, usedBy: n.usedBy };
     });
 };
 
 /** @route GET /api/v1/partners/pr/stock */
 export const getStock = asyncHandler(async (req, res) => {
   const rows = await stockRows();
-  const totals = rows.reduce((t, r) => ({ allocated: t.allocated + r.allocated, sent: t.sent + r.sent, reserved: t.reserved + r.reserved, left: t.left + r.left }), { allocated: 0, sent: 0, reserved: 0, left: 0 });
+  const totals = rows.reduce((t, r) => ({ sent: t.sent + r.sent, reserved: t.reserved + r.reserved, store: t.store + r.store }), { sent: 0, reserved: 0, store: 0 });
   sendResponse(res, { message: 'PR stock', data: { totals, rows } });
 });
 
@@ -414,35 +417,6 @@ export const searchStockProducts = asyncHandler(async (req, res) => {
   const rows = await Product.find(filter).select('nameAr nameEn name images price stock').sort({ nameEn: 1 }).limit(30).lean();
   const numbers = await stockNumbers({ products: rows.map((p) => String(p._id)) });
   sendResponse(res, { message: 'Products', data: rows.map((p) => productRef(p, numbers)) });
-});
-
-/** @route POST /api/v1/partners/pr/stock/allocate { product, qty (±), note? } */
-export const allocate = asyncHandler(async (req, res) => {
-  const { product, qty, note = '' } = req.body;
-  const p = await Product.findById(product).select('nameAr nameEn name stock');
-  if (!p) throw new ApiError('Product not found', 404, { code: 'NOT_FOUND' });
-  const entry = { qty, by: req.user._id, at: new Date(), note: clamp(note, 200) };
-  if (qty > 0) {
-    const took = await Product.updateOne({ _id: product, stock: { $gte: qty } }, { $inc: { stock: -qty } });
-    if (took.modifiedCount !== 1) throw new ApiError('The store does not have that many', 409, { code: 'STORE_STOCK_SHORT', details: { product, name: p.nameAr || p.nameEn || p.name, need: qty, stock: p.stock } });
-    try {
-      await PrStock.updateOne({ product }, { $inc: { allocated: qty }, $push: { log: entry } }, { upsert: true });
-    } catch (error) {
-      await Product.updateOne({ _id: product }, { $inc: { stock: qty } });
-      throw error;
-    }
-  } else {
-    const n = -qty;
-    const numbers = await stockNumbers({ products: [product] });
-    const left = numbers.get(String(product))?.left ?? 0;
-    if (left < n) throw new ApiError('Not enough PR stock left to take back', 409, { code: 'PR_STOCK_SHORT', details: [{ product, name: p.nameAr || p.nameEn || p.name, need: n, left: Math.max(0, left) }] });
-    const took = await PrStock.updateOne({ product, allocated: { $gte: n } }, { $inc: { allocated: -n }, $push: { log: entry } });
-    if (took.modifiedCount !== 1) throw new ApiError('Not enough PR stock left to take back', 409, { code: 'PR_STOCK_SHORT', details: [{ product, name: p.nameAr || p.nameEn || p.name, need: n, left: 0 }] });
-    await Product.updateOne({ _id: product }, { $inc: { stock: n } });
-  }
-  log(req, 'update', 'prStock', product, p.nameEn || p.name, `${qty > 0 ? 'Allocated' : 'Took back'} ${Math.abs(qty)} of "${p.nameEn || p.name}" ${qty > 0 ? 'to' : 'from'} PR stock`);
-  const [row] = await stockRows([String(product)]);
-  sendResponse(res, { message: 'Saved', data: row });
 });
 
 // ── Who got what ──
@@ -537,10 +511,13 @@ export const sendGifts = async ({ partnerIds, items, message = '', by = null }) 
   if (found !== list.length) throw new ApiError('A product was not found', 404, { code: 'NOT_FOUND' });
   await assertPrStock(list.map((i) => ({ product: i.product, qty: i.qty * ids.length })));
   const products = await loadProducts(list.map((i) => i.product));
+  // Every gift is saved first (as waiting), so the units of all of them are held together or not at all.
+  const created = await PartnerGift.insertMany(ids.map((partner) => ({ partner, items: list, message: clamp(message, 300), createdBy: by })));
+  await holdPrStock(list.map((i) => i.product), () => PartnerGift.deleteMany({ _id: { $in: created.map((g) => g._id) } }));
   const gifts = [];
-  for (const partner of ids) {
+  for (const [i, partner] of ids.entries()) {
     const user = byId.get(partner);
-    const gift = await PartnerGift.create({ partner, items: list, message: clamp(message, 300), createdBy: by });
+    const gift = created[i];
     let hasAddress = Boolean(user.partner?.prAddress?.addressLine);
     if (hasAddress) {
       try {

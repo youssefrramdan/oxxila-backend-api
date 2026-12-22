@@ -62,10 +62,10 @@ export const loadProducts = async (ids) => {
   return new Map(rows.map((p) => [String(p._id), { ...p, nameEn: p.nameEn || p.name || p.nameAr || '', nameAr: p.nameAr || p.nameEn || p.name || '' }]));
 };
 
-/** `productRef` of the contract. `left` = Map from stockNumbers. */
+/** `productRef` of the contract. `left` = Map from stockNumbers; `prLeft` = units the store can still give. */
 export const productRef = (p, left) =>
   p
-    ? { _id: p._id, nameAr: p.nameAr || p.nameEn || p.name || '', nameEn: p.nameEn || p.name || '', image: productImage(p), price: p.price, stock: p.stock, prLeft: Math.max(0, left?.get(String(p._id))?.left ?? 0) }
+    ? { _id: p._id, nameAr: p.nameAr || p.nameEn || p.name || '', nameEn: p.nameEn || p.name || '', image: productImage(p), price: p.price, stock: p.stock, prLeft: Math.max(0, (p.stock ?? 0) + (left?.get(String(p._id))?.left ?? 0)) }
     : null;
 
 // ── Counts ──

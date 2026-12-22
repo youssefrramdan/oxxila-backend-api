@@ -1,6 +1,6 @@
 // src/models/PrStock.js
 //
-// Units of a product set aside from the store stock for partners. Only `allocated` is stored;
+// Units of a product held from the store stock for partners, by themselves (syncPrStock). Only `allocated` is stored;
 // sent / reserved / left are worked out (utils/prOrders.js).
 import mongoose from 'mongoose';
 

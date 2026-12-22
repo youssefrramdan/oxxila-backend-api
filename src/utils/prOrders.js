@@ -2,12 +2,15 @@
 //
 // PR orders (free products for partners) and the PR stock numbers.
 //
-// Stock is set aside from the store: «خصص قطع» moves units from Product.stock to PrStock.allocated.
-// A PR order therefore does not take store stock, and cancelling one does not give store stock back:
-// the units become `left` again by computation. Only `allocated` is stored; the rest is worked out:
+// Units are held from the store by themselves: opening a campaign or batch, inviting to a running
+// campaign or sending a gift moves units from Product.stock to PrStock.allocated, and units nobody
+// needs any more go back. `syncPrStock` does both: it makes `allocated` equal to sent + reserved.
+// Orders and cancellations never touch store stock directly. Only `allocated` is stored; the rest
+// is worked out:
 //   sent     = units in PR orders that are not cancelled/returned
-//   reserved = units promised and not ordered yet (batches, campaign bundles, invitations, gifts)
-//   left     = allocated - sent - reserved
+//   reserved = units promised and not ordered yet (open batches and campaigns, invitations, gifts).
+//              Drafts hold nothing; a place whose order exists counts as sent, not as reserved.
+//   left     = allocated - sent - reserved (0 after a sync)
 import mongoose from 'mongoose';
 import CampaignEntry from '../models/CampaignEntry.js';
 import Order from '../models/Order.js';
@@ -27,6 +30,15 @@ const ACTIVE = { orderStatus: { $nin: ['cancelled', 'returned'] }, paymentStatus
 export const SHIPPED_STATUSES = ['shipped', 'out_for_delivery', 'failed_attempt', 'delivered', 'partially_returned'];
 
 // ── Stock numbers ──
+
+/** Map(campaignId → places whose product order already exists). */
+const orderedPlaces = async (campaignIds) => {
+  const rows = await CampaignEntry.aggregate([
+    { $match: { campaign: { $in: campaignIds }, status: { $in: ['accepted', 'done'] }, order: { $ne: null } } },
+    { $group: { _id: '$campaign', n: { $sum: 1 } } },
+  ]);
+  return new Map(rows.map((r) => [String(r._id), r.n]));
+};
 
 /**
  * Numbers per product: Map(productId → { allocated, sent, reserved, left, usedBy }).
@@ -53,10 +65,20 @@ export const stockNumbers = async ({ products = null, exclude = null } = {}) => 
     reserved.push({ product: String(product), kind, ref: String(ref), qty });
   };
 
-  const batches = await PrBatch.find({ status: { $in: ['draft', 'open', 'closed', 'sent', 'done'] } }).select('number status products').lean();
+  const batches = await PrBatch.find({ status: { $in: ['open', 'closed', 'sent', 'done'] } }).select('number status products').lean();
   const sentBatchIds = batches.filter((b) => ['sent', 'done'].includes(b.status)).map((b) => b._id);
-  for (const b of batches.filter((x) => ['draft', 'open', 'closed'].includes(x.status))) {
-    for (const line of b.products) add(line.product, 'batch', b._id, line.units);
+  const openBatches = batches.filter((b) => ['open', 'closed'].includes(b.status));
+  const orderedRequests = openBatches.length
+    ? await PrRequest.aggregate([
+        { $match: { batch: { $in: openBatches.map((b) => b._id) }, status: { $in: ['accepted', 'done'] }, order: { $ne: null } } },
+        { $group: { _id: { batch: '$batch', product: '$product' }, n: { $sum: 1 } } },
+      ])
+    : [];
+  for (const b of openBatches) {
+    for (const line of b.products) {
+      const ordered = orderedRequests.find((o) => String(o._id.batch) === String(b._id) && String(o._id.product) === String(line.product))?.n ?? 0;
+      add(line.product, 'batch', b._id, line.units - ordered);
+    }
   }
   if (sentBatchIds.length) {
     const waiting = await PrRequest.find({ batch: { $in: sentBatchIds }, $or: [{ status: 'accepted', order: null, needsAddress: true }, { status: 'invited' }] })
@@ -65,15 +87,30 @@ export const stockNumbers = async ({ products = null, exclude = null } = {}) => 
     for (const r of waiting) add(r.status === 'invited' ? r.invite?.products?.[0] : r.product, 'batch', r.batch, 1);
   }
 
-  const campaigns = await PartnerCampaign.find({ kind: { $in: ['content', 'sales'] }, status: { $in: ['open', 'closed', 'running'] }, 'reward.bundle.0': { $exists: true } })
+  const campaigns = await PartnerCampaign.find({ kind: { $in: ['content', 'sales'] }, status: { $in: ['open', 'closed', 'running', 'done'] }, 'reward.bundle.0': { $exists: true } })
     .select('status places reward')
     .lean();
-  const runningIds = campaigns.filter((c) => c.status === 'running').map((c) => c._id);
-  const open = campaigns.filter((c) => c.status !== 'running');
-  for (const c of open) for (const line of c.reward.bundle) add(line.product, 'campaign', c._id, line.qty * (c.places || 0));
-  if (runningIds.length) {
+  const idsOf = (...statuses) => campaigns.filter((c) => statuses.includes(c.status)).map((c) => c._id);
+  const open = campaigns.filter((c) => ['open', 'closed'].includes(c.status));
+  const orderedEntries = open.length ? await orderedPlaces(open.map((c) => c._id)) : new Map();
+  for (const c of open) {
+    const places = Math.max(0, (c.places || 0) - (orderedEntries.get(String(c._id)) ?? 0));
+    for (const line of c.reward.bundle) add(line.product, 'campaign', c._id, line.qty * places);
+  }
+  // Results sent: only the chosen partners count. A finished one still owes those who have no address yet.
+  const runningIds = idsOf('running');
+  const doneIds = idsOf('done');
+  if (runningIds.length || doneIds.length) {
     const waiting = await CampaignEntry.aggregate([
-      { $match: { campaign: { $in: runningIds }, $or: [{ status: 'accepted', order: null }, { status: 'invited' }] } },
+      {
+        $match: {
+          $or: [
+            { campaign: { $in: runningIds }, status: 'accepted', order: null },
+            { campaign: { $in: runningIds }, status: 'invited' },
+            { campaign: { $in: doneIds }, status: 'accepted', order: null, needsAddress: true },
+          ],
+        },
+      },
       { $group: { _id: '$campaign', n: { $sum: 1 } } },
     ]);
     for (const w of waiting) {
@@ -92,22 +129,23 @@ export const stockNumbers = async ({ products = null, exclude = null } = {}) => 
     if (!out.has(key)) out.set(key, { allocated: 0, sent: 0, reserved: 0, left: 0, usedBy: [] });
     return out.get(key);
   };
-  const use = (r, kind, ref, qty) => {
-    const found = r.usedBy.find((u) => u.kind === kind && String(u.ref) === String(ref));
-    if (found) found.qty += qty;
-    else r.usedBy.push({ kind, ref, label: '', qty });
+  const use = (r, kind, ref, qty, field) => {
+    let found = r.usedBy.find((u) => u.kind === kind && String(u.ref) === String(ref));
+    if (!found) r.usedBy.push((found = { kind, ref, label: '', qty: 0, sent: 0, reserved: 0 }));
+    found.qty += qty;
+    found[field] += qty;
   };
   for (const s of rows) row(s.product).allocated = s.allocated;
   if (products) for (const id of products) row(id);
   for (const s of sentRows) {
     const r = row(s._id.product);
     r.sent += s.qty;
-    use(r, s._id.kind === 'batch' ? 'batch' : s._id.kind, s._id.ref, s.qty);
+    use(r, s._id.kind === 'batch' ? 'batch' : s._id.kind, s._id.ref, s.qty, 'sent');
   }
   for (const s of reserved) {
     const r = row(s.product);
     r.reserved += s.qty;
-    use(r, s.kind, s.ref, s.qty);
+    use(r, s.kind, s.ref, s.qty, 'reserved');
   }
   // Labels
   const batchIds = new Set();
@@ -127,24 +165,138 @@ export const stockNumbers = async ({ products = null, exclude = null } = {}) => 
   return out;
 };
 
-/** 409 PR_STOCK_SHORT unless every { product, qty } fits in what is left (own reservation left out via `exclude`). */
-export const assertPrStock = async (need, { exclude = null } = {}) => {
-  const merged = new Map();
-  for (const n of need) if (n.qty > 0) merged.set(String(n.product), (merged.get(String(n.product)) || 0) + n.qty);
-  if (!merged.size) return;
-  const numbers = await stockNumbers({ products: [...merged.keys()], exclude });
-  const short = [];
-  for (const [product, qty] of merged) {
-    const left = numbers.get(product)?.left ?? 0;
-    if (left < qty) short.push({ product, need: qty, left: Math.max(0, left) });
-  }
-  if (!short.length) return;
+const throwShort = async (short) => {
   const names = await Product.find({ _id: { $in: short.map((s) => s.product) } }).select('nameAr nameEn name').lean();
   for (const s of short) {
     const p = names.find((x) => String(x._id) === s.product);
     s.name = p?.nameAr || p?.nameEn || p?.name || '';
   }
-  throw new ApiError('Not enough PR stock', 409, { code: 'PR_STOCK_SHORT', details: short });
+  throw new ApiError('Not enough stock in the store', 409, { code: 'PR_STOCK_SHORT', details: short });
+};
+
+/**
+ * 409 PR_STOCK_SHORT unless the store can cover every { product, qty }. With `exclude`, what that
+ * source already holds or sent counts as available to it (pass its full need).
+ */
+export const assertPrStock = async (need, { exclude = null } = {}) => {
+  const merged = new Map();
+  for (const n of need) if (n.qty > 0) merged.set(String(n.product), (merged.get(String(n.product)) || 0) + n.qty);
+  if (!merged.size) return;
+  const [numbers, stocks] = await Promise.all([
+    stockNumbers({ products: [...merged.keys()], exclude }),
+    Product.find({ _id: { $in: [...merged.keys()] } }).select('stock').lean(),
+  ]);
+  const short = [];
+  for (const [product, qty] of merged) {
+    const n = numbers.get(product);
+    const ownSent = exclude ? n?.usedBy.find((u) => u.kind === exclude.kind && String(u.ref) === String(exclude.ref))?.sent ?? 0 : 0;
+    const free = (stocks.find((p) => String(p._id) === product)?.stock ?? 0) + (n?.left ?? 0) + ownSent;
+    if (free < qty) short.push({ product, need: qty, left: Math.max(0, free) });
+  }
+  if (short.length) await throwShort(short);
+};
+
+// ── Holding and returning units ──
+
+/** How many units to move for one product: > 0 from the store, < 0 back to it. `short` = what is missing. */
+export const stockMove = ({ sent, reserved, allocated, stock }) => {
+  const diff = sent + reserved - allocated;
+  if (diff <= 0) return { move: diff, short: 0 };
+  const move = Math.min(diff, Math.max(0, stock));
+  return { move, short: diff - move };
+};
+
+const MOVE_TRIES = 5;
+
+/** Bring one product's held units in line. Returns { product, need, left } when the store is short, else null. */
+const syncProduct = async (product, first, strict) => {
+  let numbers = first;
+  for (let i = 0; i < MOVE_TRIES; i += 1) {
+    numbers ??= (await stockNumbers({ products: [product] })).get(product);
+    const { allocated } = numbers;
+    const need = numbers.sent + numbers.reserved - allocated;
+    if (!need) return null;
+    const stock = need > 0 ? (await Product.findById(product).select('stock').lean())?.stock ?? 0 : 0;
+    const { move, short } = stockMove({ ...numbers, stock });
+    const missing = short ? { product, need, left: Math.max(0, stock) } : null;
+    if (!move || (strict && missing)) return missing;
+    // Store units first, so a unit is never in both places. Both writes are conditional: a parallel
+    // sync or a customer buying at the same moment makes this round start again with fresh numbers.
+    if (move > 0) {
+      const took = await Product.updateOne({ _id: product, stock: { $gte: move } }, { $inc: { stock: -move } });
+      if (took.modifiedCount !== 1) { numbers = null; continue; }
+    }
+    let saved = false;
+    try {
+      await PrStock.updateOne({ product }, { $setOnInsert: { allocated: 0 } }, { upsert: true }).catch((e) => { if (e?.code !== 11000) throw e; });
+      const done = await PrStock.updateOne(
+        { product, allocated },
+        { $inc: { allocated: move }, $push: { log: { $each: [{ qty: move, by: null, at: new Date(), note: move > 0 ? 'Held' : 'Returned to the store' }], $slice: -200 } } }
+      );
+      saved = done.modifiedCount === 1;
+    } finally {
+      if (!saved && move > 0) await Product.updateOne({ _id: product }, { $inc: { stock: move } });
+    }
+    if (saved) {
+      if (move < 0) await Product.updateOne({ _id: product }, { $inc: { stock: -move } });
+      return missing;
+    }
+    numbers = null;
+  }
+  logger.warn(`PR stock of ${product} kept changing; the hourly job will settle it`);
+  return strict ? { product, need: 0, left: 0 } : null;
+};
+
+/**
+ * Make the held units match what is sent and promised: takes what is missing from the store and gives
+ * back what nobody needs. Safe to call any time, any number of times. By default every product.
+ */
+export const syncPrStock = async (products = null) => {
+  const ids = products ? [...new Set(products.map(String))] : null;
+  if (ids && !ids.length) return [];
+  const numbers = await stockNumbers({ products: ids });
+  const short = [];
+  for (const [product, n] of numbers) {
+    const missing = await syncProduct(product, n, false);
+    if (missing) short.push(missing);
+  }
+  if (short.length) logger.warn(`PR stock short: ${short.map((s) => `${s.product} needs ${s.need}, store has ${s.left}`).join('; ')}`);
+  return short;
+};
+
+/**
+ * Hold units for something just saved (campaign opened, gift created...). When the store cannot cover it,
+ * runs `undo`, gives everything back and throws 409 PR_STOCK_SHORT.
+ */
+export const holdPrStock = async (products, undo) => {
+  const ids = [...new Set(products.map(String))];
+  if (!ids.length) return;
+  const short = [];
+  try {
+    const numbers = await stockNumbers({ products: ids });
+    for (const id of ids) {
+      const missing = await syncProduct(id, numbers.get(id), true);
+      if (missing) short.push(missing);
+    }
+    if (short.length) await throwShort(short);
+  } catch (error) {
+    await undo();
+    await syncPrStock(ids);
+    throw error;
+  }
+};
+
+/** Same as syncPrStock for places that must not fail or wait. */
+export const syncPrStockSoon = () => {
+  void syncPrStock().catch((error) => logger.error(`PR stock sync failed: ${error.message}`));
+};
+
+/** Express: after a partner write that may free or need units, settle the stock. */
+export const settlePrStockAfter = (req, res, next) => {
+  if (req.method !== 'GET' && /campaigns|batches|\/pr\/|pr-address|gifts|tasks|problem/.test(req.path)) {
+    res.on('finish', () => { if (res.statusCode < 400) syncPrStockSoon(); });
+  }
+  next();
 };
 
 // ── The order ──
@@ -204,7 +356,7 @@ export const createPrOrder = async ({ partnerId, items, pr, by = null }) => {
   );
 };
 
-/** Cancel a PR order that has not shipped. Units go back to PR stock by computation. */
+/** Cancel a PR order that has not shipped. Its units go back to the store with the next sync. */
 export const cancelPrOrder = async (orderId, reason = 'Partner withdrew') => {
   const order = await Order.findOneAndUpdate(
     { _id: orderId, pr: { $ne: null }, orderStatus: { $nin: [...SHIPPED_STATUSES, 'cancelled', 'returned'] } },
@@ -254,7 +406,10 @@ export const attachPrLabels = async (docs) => {
 export const afterPrOrderChange = async (orderId) => {
   try {
     const order = await Order.findById(orderId).select('pr orderStatus items').lean();
-    if (!order?.pr || order.pr.shippedNotifiedAt) return;
+    if (!order?.pr) return;
+    // Cancelled or returned by hand: its units go back to the store.
+    await syncPrStock(order.items.map((i) => i.product));
+    if (order.pr.shippedNotifiedAt) return;
     if (!(await hasShipped(order))) return;
     const claimed = await Order.findOneAndUpdate({ _id: orderId, 'pr.shippedNotifiedAt': null }, { $set: { 'pr.shippedNotifiedAt': new Date() } });
     if (!claimed) return;

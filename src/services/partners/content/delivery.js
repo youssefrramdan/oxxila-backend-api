@@ -407,9 +407,10 @@ export const answerProblem = async (task, { action, note, by = null }) => {
   if (action === 'resend') {
     const items = kind === 'campaign' ? (parent.reward?.bundle ?? []).map((b) => ({ product: b.product, qty: b.qty })) : [{ product: doc.product, qty: 1 }];
     must(items.length && items[0].product, 'There is nothing to resend', 409, 'NOTHING_TO_SEND');
-    const { assertPrStock, createPrOrder } = await import('../../../utils/prOrders.js');
+    const { assertPrStock, createPrOrder, syncPrStock } = await import('../../../utils/prOrders.js');
     await assertPrStock(items);
     const order = await createPrOrder({ partnerId: doc.partner, items, pr: { kind, ref: parent._id }, by });
+    await syncPrStock(items.map((i) => i.product));
     doc.order = order._id;
     doc.needsAddress = false;
     doc.receivedAt = null;

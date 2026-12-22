@@ -18,6 +18,7 @@ import { recordAdminActivity } from '../../utils/adminActivity.js';
 import { userHasPermission } from '../../utils/adminRole.js';
 import ApiError from '../../utils/apiError.js';
 import sendResponse from '../../utils/apiResponse.js';
+import { assertPrStock, holdPrStock } from '../../utils/prOrders.js';
 
 const FIELDS = ['kind', 'titleAr', 'titleEn', 'descAr', 'descEn', 'goalAr', 'goalEn', 'dos', 'donts', 'coverImage', 'exampleUrl', 'content', 'sales', 'boost', 'places', 'reward', 'audience', 'minTier', 'partners', 'applyUntil', 'resultAt', 'shipAt', 'startsAt', 'endsAt'];
 const TEXT = ['titleAr', 'titleEn', 'descAr', 'descEn', 'goalAr', 'goalEn', 'dos', 'donts', 'coverImage', 'exampleUrl'];
@@ -45,7 +46,22 @@ const need = (c) => ({
 
 const bundleView = (c, products, left) => (c.reward?.bundle ?? []).map((b) => ({ product: productRef(products.get(String(b.product)), left), qty: b.qty }));
 
-const listItem = (c, { counts, products, left, money }) => ({
+/** Units held from the store for this campaign now. */
+const heldFor = (c, left) => {
+  const lines = (c.reward?.bundle ?? []).map((b) => left?.get(String(b.product))?.usedBy.find((u) => u.kind === 'campaign' && String(u.ref) === String(c._id))?.reserved ?? 0);
+  return lines.reduce((n, x) => n + x, 0);
+};
+
+/** Map(campaignId → { total, done }): chosen partners, and those who delivered (or reached the target). */
+const taskProgress = async (campaigns) => {
+  const rows = await CampaignEntry.aggregate([
+    { $match: { campaign: { $in: campaigns.map((c) => c._id) }, status: { $in: ['accepted', 'done'] } } },
+    { $group: { _id: '$campaign', total: { $sum: 1 }, done: { $sum: { $cond: [{ $or: [{ $eq: ['$status', 'done'] }, { $eq: ['$delivery.state', 'done'] }] }, 1, 0] } } } },
+  ]);
+  return new Map(rows.map((r) => [String(r._id), { total: r.total, done: r.done }]));
+};
+
+const listItem = (c, { counts, products, left, money, tasks }) => ({
   _id: c._id,
   kind: c.kind,
   titleAr: c.titleAr,
@@ -57,6 +73,8 @@ const listItem = (c, { counts, products, left, money }) => ({
   counts: counts ?? { applied: 0, accepted: 0, declined: 0, undecided: 0, invited: 0 },
   reward: { ...(money ? { cash: c.reward?.cash ?? 0 } : {}), bundle: bundleView(c, products, left) },
   need: need(c),
+  held: heldFor(c, left),
+  tasks: tasks?.get(String(c._id)) ?? { total: 0, done: 0 },
   applyUntil: c.applyUntil ?? null,
   resultAt: c.resultAt ?? null,
   startsAt: c.startsAt ?? null,
@@ -89,12 +107,12 @@ const context = async (campaigns, money) => {
   const products = await loadProducts(ids);
   const left = ids.length ? await stockNumbers({ products: [...products.keys()] }) : new Map();
   const counts = await campaignCounts(campaigns.map((c) => c._id));
-  return { products, left, counts, money };
+  return { products, left, counts, money, tasks: await taskProgress(campaigns) };
 };
 
 const view = async (c, money, full = false) => {
   const ctx = await context([c], money);
-  const base = { counts: ctx.counts.get(String(c._id)), products: ctx.products, left: ctx.left, money };
+  const base = { counts: ctx.counts.get(String(c._id)), products: ctx.products, left: ctx.left, money, tasks: ctx.tasks };
   return full ? fullView(c, base) : listItem(c, base);
 };
 
@@ -155,7 +173,7 @@ export const listCampaigns = asyncHandler(async (req, res) => {
   const filter = { ...(kind ? { kind } : {}), ...(status === 'active' ? { status: { $in: ['draft', 'open', 'closed', 'running'] } } : status === 'done' ? { status: { $in: ['done', 'cancelled'] } } : {}) };
   const rows = await PartnerCampaign.find(filter).sort({ createdAt: -1 }).lean();
   const ctx = await context(rows, money);
-  sendResponse(res, { message: 'Campaigns', data: { rows: rows.map((c) => listItem(c, { counts: ctx.counts.get(String(c._id)), products: ctx.products, left: ctx.left, money })) } });
+  sendResponse(res, { message: 'Campaigns', data: { rows: rows.map((c) => listItem(c, { counts: ctx.counts.get(String(c._id)), products: ctx.products, left: ctx.left, money, tasks: ctx.tasks })) } });
 });
 
 /** @route GET /api/v1/partners/campaigns/:id */
@@ -181,6 +199,11 @@ const doOpen = async (c) => {
   c.status = c.kind === 'boost' ? 'running' : 'open';
   c.openedAt = new Date();
   await c.save();
+  await holdPrStock((c.reward?.bundle ?? []).map((b) => b.product), async () => {
+    c.status = 'draft';
+    c.openedAt = null;
+    await c.save();
+  });
   void notifyOpened(c.toObject());
 };
 
@@ -404,9 +427,8 @@ export const inviteToCampaign = asyncHandler(async (req, res) => {
   const invited = [];
   const skipped = [];
   const reinvitable = ['expired', 'invite_declined', 'withdrawn'];
-  // A running campaign has already reserved its bundles: each new invitation needs units.
+  // A running campaign only holds what its partners need: each new invitation needs units.
   if (c.status === 'running' && c.reward?.bundle?.length) {
-    const { assertPrStock } = await import('../../utils/prOrders.js');
     await assertPrStock(c.reward.bundle.map((b) => ({ product: b.product, qty: b.qty * Math.min(partners.length, Math.max(0, (c.places || 0) - taken)) })));
   }
   for (const id of partners) {

@@ -28,7 +28,7 @@ export const assertReadyToOpen = (c) => {
   if (missing.length) throw new ApiError('Fill the missing fields first', 400, { code: 'INCOMPLETE', details: missing });
 };
 
-/** Stock check for a campaign's bundle × places (its own reservation left out). */
+/** Can the store cover the campaign's bundle × places? What it already holds or sent counts. */
 export const assertBundleStock = (c) =>
   assertPrStock(
     (c.reward?.bundle ?? []).map((b) => ({ product: b.product, qty: b.qty * (c.places || 0) })),
