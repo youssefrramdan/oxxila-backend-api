@@ -7,8 +7,8 @@ export default {
     nameEn: 'Hydrating & Pore Cream',
     taglineAr: 'مرطب خفيف خالي من الزيوت للبشرة الدهنية والمختلطة',
     taglineEn: 'Light, oil-free moisturizer for oily and combination skin',
-    summaryAr: 'كريم ترطيب خفيف للبشرة الدهنية والمختلطة. خالي من الزيوت ومايسدّش المسام. الجلسرين والبانثينول والسكوالان بيرطّبوا، والنياسيناميد والزنك بيساعدوا على لمعة أقل ومظهر مسام أنعم. العبوة 50 مل.',
-    summaryEn: 'A light moisturizer for oily and combination skin, oil-free and non-comedogenic. Glycerin, panthenol and squalane hydrate, while niacinamide and zinc help with shine and the look of pores. 50 ml.',
+    summaryAr: 'كريم ترطيب خفيف للبشرة الدهنية والمختلطة. خالي من الزيوت ومايسدّش المسام. الجلسرين والبانثينول والسكوالان بيرطّبوا، والنياسيناميد والزنك بيساعدوا على لمعة أقل ومظهر مسام أنعم.',
+    summaryEn: 'A light moisturizer for oily and combination skin, oil-free and non-comedogenic. Glycerin, panthenol and squalane hydrate, while niacinamide and zinc help with shine and the look of pores.',
     routineAr: 'الصبح وبالليل بعد السيروم. الصبح بييجي بعده واقي الشمس.',
     routineEn: 'Morning and night after serum. In the morning, sunscreen goes on top.',
     forWho: [

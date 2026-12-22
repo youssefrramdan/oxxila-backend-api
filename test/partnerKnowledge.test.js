@@ -95,6 +95,14 @@ test('a missing product is reported, and a guide the team wrote is left alone', 
   assert.equal(plan.guides.length, 3);
 });
 
+test('a product is found by its other slug, with the same keys', () => {
+  const [renamed] = knowledgeProducts.filter((p) => p.otherSlugs);
+  const products = catalog.map((p) => (p.slug === renamed.slug ? { ...p, slug: renamed.otherSlugs[0] } : p));
+  const plan = planSeed(content, { products, seedKeys: new Set(), guided: new Set() });
+  assert.deepEqual(plan.missingProducts, []);
+  assert.ok(plan.guides.some((g) => g.seedKey === `guide:${renamed.slug}`));
+});
+
 test('the content fits the models, has both languages, and keeps the writing rules', async () => {
   const plan = planSeed(content, { products: catalog, seedKeys: new Set(), guided: new Set() });
   for (const doc of plan.entries) await new KnowledgeEntry(doc).validate();

@@ -7,8 +7,8 @@ export default {
     nameEn: 'Cleanser',
     taglineAr: 'غسول يومي للبشرة الدهنية والمختلطة والمعرّضة للحبوب',
     taglineEn: 'Daily cleanser for oily, combination and acne-prone skin',
-    summaryAr: 'غسول للوش بيشيل الدهون والأتربة وبقايا اليوم. فيه حمض ساليسيليك ونياسيناميد وزنك للبشرة الدهنية، ومعاهم سنتيلا وشاي أخضر وهيالورونات عشان البشرة ماتتشدّش. خالي من البارابين والكحول، والعبوة 200 مل.',
-    summaryEn: 'A face wash that removes oil, dust and the day. It has salicylic acid, niacinamide and zinc for oily skin, with centella, green tea and hyaluronate so skin does not feel tight. Paraben-free and alcohol-free, 200 ml.',
+    summaryAr: 'غسول للوش بيشيل الدهون والأتربة وبقايا اليوم. فيه حمض ساليسيليك ونياسيناميد وزنك للبشرة الدهنية، ومعاهم سنتيلا وشاي أخضر وهيالورونات عشان البشرة ماتتشدّش. خالي من البارابين والكحول.',
+    summaryEn: 'A face wash that removes oil, dust and the day. It has salicylic acid, niacinamide and zinc for oily skin, with centella, green tea and hyaluronate so skin does not feel tight. Paraben-free and alcohol-free.',
     routineAr: 'أول خطوة، الصبح وبالليل: غسول ← سيروم ← مرطب، والصبح واقي شمس في الآخر.',
     routineEn: 'First step, morning and night: cleanser, serum, moisturizer, and sunscreen last in the morning.',
     forWho: [

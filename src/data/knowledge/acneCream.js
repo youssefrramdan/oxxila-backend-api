@@ -2,13 +2,14 @@ import { eyes, ing, l, packFirst, patchTest, q, t } from './build.js';
 
 export default {
   slug: 'oxxila-acne-prone-skin-care-cream-50-ml',
+  otherSlugs: ['oxxila-acne-prone-skin-care-cream-30-ml'], // its name on the live store
   guide: {
     nameAr: 'كريم البشرة المعرّضة للحبوب',
     nameEn: 'Acne-Prone Skin Cream',
     taglineAr: 'كريم عناية بالليل للبشرة المعرّضة للحبوب، بيبدأ بالتدريج',
     taglineEn: 'Night care cream for acne-prone skin, started gradually',
-    summaryAr: 'كريم عناية للبشرة المعرّضة للحبوب. فيه ريتينال وحمض ساليسيليك مع نياسيناميد وزنك، ومعاهم سكوالان وألانتوين للترطيب والتهدئة. ده أقوى منتج في المجموعة، فبيبدأ بالتدريج، ومعاه واقي شمس كل يوم. العبوة 50 مل.',
-    summaryEn: 'A care cream for acne-prone skin. It has retinal and salicylic acid with niacinamide and zinc, plus squalane and allantoin to hydrate and calm. It is the strongest product in the range, so it starts gradually and goes with daily sunscreen. 50 ml.',
+    summaryAr: 'كريم عناية للبشرة المعرّضة للحبوب. فيه ريتينال وحمض ساليسيليك مع نياسيناميد وزنك، ومعاهم سكوالان وألانتوين للترطيب والتهدئة. ده أقوى منتج في المجموعة، فبيبدأ بالتدريج، ومعاه واقي شمس كل يوم. العبوة 30 مل.',
+    summaryEn: 'A care cream for acne-prone skin. It has retinal and salicylic acid with niacinamide and zinc, plus squalane and allantoin to hydrate and calm. It is the strongest product in the range, so it starts gradually and goes with daily sunscreen. 30 ml.',
     routineAr: 'بالليل بعد الغسول. الصبح: مرطب وواقي شمس.',
     routineEn: 'At night after the cleanser. In the morning: moisturizer and sunscreen.',
     forWho: [

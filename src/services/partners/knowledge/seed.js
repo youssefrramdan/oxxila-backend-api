@@ -4,7 +4,7 @@
 // because those records keep their seedKey. Pure, so the tests can run it twice without a database.
 
 /**
- * @param content { products: [{ slug, guide, entries }], general: [entry], media: [picture of the brand] }
+ * @param content { products: [{ slug, otherSlugs, guide, entries }], general: [entry], media: [picture of the brand] }
  * @param state { products: [Product], seedKeys: Set of every seedKey saved before, guided: Set of product ids with a guide }
  */
 export const planSeed = ({ products, general, media = [] }, state) => {
@@ -20,7 +20,7 @@ export const planSeed = ({ products, general, media = [] }, state) => {
     return { ...entry, product, visibility: 'partners', order, seedKey: `entry:${key}` };
   };
   products.forEach((source, i) => {
-    const product = bySlug.get(source.slug);
+    const product = [source.slug, ...(source.otherSlugs ?? [])].map((slug) => bySlug.get(slug)).find(Boolean);
     if (!product) {
       plan.missingProducts.push(source.slug);
       return;
