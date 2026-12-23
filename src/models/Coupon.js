@@ -44,6 +44,8 @@ const couponSchema = new mongoose.Schema(
         ref: 'User',
       },
     ],
+    /** Guests are told apart by delivery phone (normalised, see utils/phoneNumber.js). */
+    usedByPhones: { type: [String], default: undefined },
     expiresAt: {
       type: Date,
       default: null,

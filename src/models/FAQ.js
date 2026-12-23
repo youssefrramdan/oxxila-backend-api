@@ -15,6 +15,9 @@ const faqSchema = new mongoose.Schema(
       trim: true,
       maxlength: [1000, 'Answer cannot exceed 1000 characters'],
     },
+    /** English copy, optional: /en shows it, and search data on /en exists only with it. */
+    questionEn: { type: String, trim: true, maxlength: 300, default: '' },
+    answerEn: { type: String, trim: true, maxlength: 1000, default: '' },
     product: {
       type: mongoose.Schema.Types.ObjectId,
       ref: 'Product',

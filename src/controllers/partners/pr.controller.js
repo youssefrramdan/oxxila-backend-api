@@ -443,7 +443,7 @@ export const getStock = asyncHandler(async (req, res) => {
 export const searchStockProducts = asyncHandler(async (req, res) => {
   const q = String(req.query.q || '').trim();
   const escaped = q.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
-  const filter = { isActive: true, ...(q ? { $or: ['nameAr', 'nameEn', 'name'].map((f) => ({ [f]: { $regex: escaped, $options: 'i' } })) } : {}) };
+  const filter = { isActive: true, 'bundleItems.0': { $exists: false }, ...(q ? { $or: ['nameAr', 'nameEn', 'name'].map((f) => ({ [f]: { $regex: escaped, $options: 'i' } })) } : {}) };
   const rows = await Product.find(filter).select('nameAr nameEn name images price stock').sort({ nameEn: 1 }).limit(30).lean();
   const numbers = await stockNumbers({ products: rows.map((p) => String(p._id)) });
   sendResponse(res, { message: 'Products', data: rows.map((p) => productRef(p, numbers)) });

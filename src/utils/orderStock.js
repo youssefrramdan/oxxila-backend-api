@@ -37,7 +37,7 @@ export const returnOrderStock = async (orderId, previousStatus) => {
       }
     }
     const lines = order.items
-      .map((item) => ({ product: item.product, quantity: item.quantity - (alreadyBack[String(item._id)] || 0) }))
+      .map((item) => ({ product: item.product, bundle: item.bundle, quantity: item.quantity - (alreadyBack[String(item._id)] || 0) }))
       .filter((line) => line.quantity > 0);
     await giveBackStock(lines);
     return true;

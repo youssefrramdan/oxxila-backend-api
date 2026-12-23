@@ -360,7 +360,9 @@ const reverseRow = async (row, reason) =>
 
 /** Give coupon usage back once when an order is cancelled/refunded (it was counted at checkout). */
 const releaseCouponUsage = async (order) => {
-  if (!order.couponId || !order.user || order.couponUsageReleasedAt) return;
+  // B2B orders without a customer never counted a use.
+  if (!order.couponId || !(order.user || order.guest) || order.couponUsageReleasedAt) return;
+  const phone = order.shippingAddress?.phone;
   const marked = await Order.updateOne(
     { _id: order._id, couponUsageReleasedAt: null },
     { $set: { couponUsageReleasedAt: new Date() } }
@@ -369,14 +371,14 @@ const releaseCouponUsage = async (order) => {
   // Keep the customer in usedBy if another live order still used the same coupon.
   const stillUsed = await Order.exists({
     _id: { $ne: order._id },
-    user: order.user,
+    ...(order.user ? { user: order.user } : { user: null, 'shippingAddress.phone': phone }),
     couponId: order.couponId,
     orderStatus: { $ne: 'cancelled' },
     paymentStatus: { $ne: 'refunded' },
   });
   await Coupon.updateOne(
     { _id: order.couponId, usageCount: { $gt: 0 } },
-    { $inc: { usageCount: -1 }, ...(stillUsed ? {} : { $pull: { usedBy: order.user } }) }
+    { $inc: { usageCount: -1 }, ...(stillUsed ? {} : { $pull: order.user ? { usedBy: order.user } : { usedByPhones: phone } }) }
   );
 };
 
@@ -390,7 +392,7 @@ export const reconcileOrderPoints = async (orderOrId) => {
       typeof orderOrId === 'object' && orderOrId?.orderStatus
         ? orderOrId
         : await Order.findById(orderOrId)
-            .select('user orderStatus paymentStatus couponId couponUsageReleasedAt')
+            .select('user guest shippingAddress.phone orderStatus paymentStatus couponId couponUsageReleasedAt')
             .lean();
     if (!order) return;
     void import('../services/partners/program.js').then((m) => m.reconcileOrderCommission(order._id));

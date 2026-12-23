@@ -1,6 +1,8 @@
 // src/controllers/settings.controller.js
 import asyncHandler from 'express-async-handler';
 import SiteSettings from '../models/SiteSettings.js';
+import { mergedPages } from '../services/seo/meta.js';
+import { SEO_PAGES, SEO_TEXT_FIELDS } from '../services/seo/pages.js';
 import ApiError from '../utils/apiError.js';
 import sendResponse from '../utils/apiResponse.js';
 import sendEmail from '../utils/email.js';
@@ -62,6 +64,28 @@ const toDelivery = (doc) => ({
   minDays: doc.delivery?.minDays ?? 2,
   maxDays: doc.delivery?.maxDays ?? 5,
 });
+
+const toSeoAdmin = (doc) => {
+  const saved = new Map((doc.seo?.pages ?? []).map((row) => [row.key, row]));
+  return {
+    shareImage: doc.seo?.shareImage ?? '',
+    pages: SEO_PAGES.map((page) => ({
+      key: page.key,
+      path: page.path,
+      values: Object.fromEntries(SEO_TEXT_FIELDS.map((f) => [f, saved.get(page.key)?.[f] ?? ''])),
+      defaults: Object.fromEntries(SEO_TEXT_FIELDS.map((f) => [f, page[f]])),
+    })),
+    tracking: {
+      metaPixelEnabled: doc.tracking?.metaPixelEnabled !== false,
+      metaPixelId: doc.tracking?.metaPixelId ?? '',
+      metaTestEventCode: doc.tracking?.metaTestEventCode ?? '',
+      ga4Id: doc.tracking?.ga4Id ?? '',
+      gtmId: doc.tracking?.gtmId ?? '',
+      googleVerification: doc.tracking?.googleVerification ?? '',
+      capiConnected: Boolean(process.env.META_CAPI_TOKEN?.trim()),
+    },
+  };
+};
 
 const toCertificate = (doc) => ({
   enabled: isEnabled(doc.healthCertificate),
@@ -165,6 +189,11 @@ const toPublicSettings = (doc) => {
     delivery: toDelivery(plain),
     utilityBar: toUtilityBar(plain),
     certificate: toCertificate(plain),
+    seoPages: mergedPages(plain).map(({ key, path, ...rest }) => ({
+      key,
+      path,
+      ...Object.fromEntries(SEO_TEXT_FIELDS.map((f) => [f, rest[f]])),
+    })),
     updatedAt: plain.updatedAt,
   };
 };
@@ -629,6 +658,58 @@ export const updateHowItWorksSettings = asyncHandler(async (req, res, next) => {
     message: 'How it works settings updated successfully',
     data: toHowItWorks(settings),
   });
+});
+
+/**
+ * @desc    SEO texts and tracking ids for the dashboard
+ * @route   GET /api/v1/settings/seo
+ * @access  Admin
+ */
+export const getSeoSettings = asyncHandler(async (_req, res) => {
+  const settings = await SiteSettings.getSingleton();
+  sendResponse(res, { message: 'SEO settings retrieved successfully', data: toSeoAdmin(settings.toObject()) });
+});
+
+/**
+ * @desc    Update SEO texts and tracking ids (only the parts sent change)
+ * @route   PUT /api/v1/settings/seo
+ * @access  Admin
+ */
+export const updateSeoSettings = asyncHandler(async (req, res) => {
+  const settings = await SiteSettings.getSingleton();
+  const { pages, shareImage, tracking } = req.body;
+
+  if (pages !== undefined) {
+    const rows = new Map((settings.toObject().seo?.pages ?? []).map((row) => [row.key, row]));
+    for (const page of pages) {
+      const row = rows.get(page.key) ?? { key: page.key };
+      for (const field of SEO_TEXT_FIELDS) {
+        if (page[field] !== undefined) row[field] = String(page[field] ?? '').trim();
+      }
+      rows.set(page.key, row);
+    }
+    settings.set('seo.pages', [...rows.values()]);
+  }
+  if (shareImage !== undefined) settings.set('seo.shareImage', String(shareImage ?? '').trim());
+  if (tracking !== undefined) {
+    const enabled = parseEnabled(tracking.metaPixelEnabled);
+    if (enabled !== undefined) settings.set('tracking.metaPixelEnabled', enabled);
+    for (const key of ['metaPixelId', 'metaTestEventCode', 'ga4Id', 'gtmId', 'googleVerification']) {
+      if (tracking[key] !== undefined) settings.set(`tracking.${key}`, String(tracking[key] ?? '').trim());
+    }
+  }
+  await settings.save();
+
+  recordAdminActivity(req, {
+    tab: 'websiteContent',
+    action: 'update',
+    resourceType: 'siteSettings',
+    resourceId: 'seo',
+    resourceLabel: 'SEO and tracking',
+    summary: tracking !== undefined ? 'Updated SEO texts and tracking ids' : 'Updated SEO texts',
+  });
+
+  sendResponse(res, { message: 'SEO settings updated successfully', data: toSeoAdmin(settings.toObject()) });
 });
 
 /**

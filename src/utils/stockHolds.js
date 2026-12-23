@@ -33,8 +33,12 @@ export const consumeHold = async (paymentSessionId) =>
   );
 
 /** A shopper starting a new card checkout drops their older unpaid holds first. */
-export const releaseUserHolds = async (userId) => {
-  const stale = await PaymentSession.find({ user: userId, stockReserved: true, status: { $in: ['pending', 'failed'] } })
+export const releaseUserHolds = (userId) => releaseHoldsOf({ user: userId });
+/** The same for a guest, known by delivery phone. */
+export const releaseGuestHolds = (phone) => releaseHoldsOf({ user: null, 'shippingAddress.phone': phone });
+
+const releaseHoldsOf = async (owner) => {
+  const stale = await PaymentSession.find({ ...owner, stockReserved: true, status: { $in: ['pending', 'failed'] } })
     .select('_id')
     .lean();
   for (const { _id } of stale) await releaseHold({ _id, status: { $in: ['pending', 'failed'] } });

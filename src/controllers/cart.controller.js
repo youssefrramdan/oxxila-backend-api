@@ -81,7 +81,7 @@ export const assertCouponApplicable = (coupon, userId, subtotal, lines = null) =
 };
 
 /** Find an active coupon by its uppercase code */
-const findActiveCouponByCode = (code) =>
+export const findActiveCouponByCode = (code) =>
   Coupon.findOne({ code: String(code).toUpperCase(), isActive: true });
 
 // --- cart pricing/formatting ---
@@ -261,7 +261,7 @@ const getUpdatedCart = async (userId) => {
 // --- guest cart helpers ---
 
 /** Normalize `[{ productId, quantity }]` from a guest (localStorage) cart. */
-const normalizeGuestItems = (rawItems) => {
+export const normalizeGuestItems = (rawItems) => {
   const merged = new Map();
   for (const raw of Array.isArray(rawItems) ? rawItems : []) {
     const productId = String(raw?.productId ?? '').trim();

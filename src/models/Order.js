@@ -10,6 +10,21 @@ const orderItemSchema = new mongoose.Schema(
     image: { type: String, default: null },
     price: { type: Number, required: true, min: 0 },
     quantity: { type: Number, required: true, min: 1 },
+    /** A bundle's parts as they were when it was bought: what stock took and what to pack. */
+    bundle: {
+      type: [
+        new mongoose.Schema(
+          {
+            product: { type: mongoose.Schema.Types.ObjectId, ref: 'Product', required: true },
+            quantity: { type: Number, required: true, min: 1 },
+            nameEn: { type: String, default: '' },
+            nameAr: { type: String, default: '' },
+          },
+          { _id: false }
+        ),
+      ],
+      default: undefined,
+    },
   },
 );
 
@@ -53,6 +68,11 @@ const orderSchema = new mongoose.Schema(
     locale: { type: String, enum: ['ar', 'en'], default: 'ar' },
     // Free-text customer label for admin/B2B orders that are not tied to a registered User
     customerName: { type: String, trim: true, default: null, maxlength: 100 },
+    /** Set when the shopper ordered without an account; name and phone are on the order itself. */
+    guest: {
+      type: new mongoose.Schema({ email: { type: String, trim: true, lowercase: true, default: null } }, { _id: false }),
+      default: undefined,
+    },
     items: {
       type: [orderItemSchema],
       validate: {
@@ -133,6 +153,8 @@ const orderSchema = new mongoose.Schema(
 );
 
 orderSchema.index({ user: 1, createdAt: -1 });
+// Guest checkout: has this phone used this one-per-customer code?
+orderSchema.index({ couponId: 1, 'shippingAddress.phone': 1 });
 orderSchema.index({ paymentStatus: 1 });
 orderSchema.index({ orderStatus: 1 });
 orderSchema.index({ user: 1, orderStatus: 1, deliveredAt: -1 });

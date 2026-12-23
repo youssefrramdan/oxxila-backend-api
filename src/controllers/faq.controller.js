@@ -73,6 +73,8 @@ export const createFaq = asyncHandler(async (req, res, next) => {
   const payload = {
     question: req.body.question,
     answer: req.body.answer,
+    questionEn: req.body.questionEn ?? '',
+    answerEn: req.body.answerEn ?? '',
     product: productId,
     ...(typeof req.body.isActive === 'boolean' ? { isActive: req.body.isActive } : {}),
   };
@@ -102,6 +104,8 @@ export const updateFaq = asyncHandler(async (req, res, next) => {
   const payload = {};
   if (req.body.question !== undefined) payload.question = req.body.question;
   if (req.body.answer !== undefined) payload.answer = req.body.answer;
+  if (req.body.questionEn !== undefined) payload.questionEn = req.body.questionEn;
+  if (req.body.answerEn !== undefined) payload.answerEn = req.body.answerEn;
   if (req.body.isActive !== undefined) payload.isActive = req.body.isActive;
 
   if (Object.keys(payload).length === 0) {

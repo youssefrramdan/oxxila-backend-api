@@ -6,10 +6,12 @@
 import crypto from 'crypto';
 import fs from 'fs';
 import path from 'path';
+import { pipeline } from 'stream/promises';
 import { fileURLToPath } from 'url';
 import mongoose from 'mongoose';
 import multer from 'multer';
 import MediaFile from '../../../models/MediaFile.js';
+import Product from '../../../models/Product.js';
 import ApiError from '../../../utils/apiError.js';
 import logger from '../../../config/logger.js';
 
@@ -112,12 +114,15 @@ export const checkUpload = (file, kind, limits) => {
   if (file.size > sizeLimitMb(kind, file.mimetype, limits) * 1024 * 1024) throw new ApiError('The file is too big', 413, { code: 'FILE_TOO_BIG' });
 };
 
+/** Where a new file is kept, relative to the media folder. */
+export const newMediaPath = (id, mime, now = new Date()) =>
+  path.posix.join(String(now.getUTCFullYear()), String(now.getUTCMonth() + 1).padStart(2, '0'), `${id}${MIME_EXT[mime] ?? ''}`);
+
 /** Move a temp upload to its final place and record it. Returns the MediaFile doc. */
 export const saveUpload = async (file, { kind, content = null, partner = null, task = { kind: 'none' }, uploadedBy = null, source, adsOk = false, limits = {} }) => {
   checkUpload(file, kind, limits);
   const _id = new mongoose.Types.ObjectId();
-  const now = new Date();
-  const rel = path.join(String(now.getUTCFullYear()), String(now.getUTCMonth() + 1).padStart(2, '0'), `${_id}${MIME_EXT[file.mimetype] ?? ''}`);
+  const rel = newMediaPath(_id, file.mimetype);
   const target = path.join(mediaRoot(), rel);
   fs.mkdirSync(path.dirname(target), { recursive: true });
   try {
@@ -128,7 +133,7 @@ export const saveUpload = async (file, { kind, content = null, partner = null, t
     await fs.promises.rm(file.path, { force: true });
   }
   try {
-    return await MediaFile.create({ _id, kind, content, partner, task, originalName: String(file.originalname || '').slice(0, 200), mime: file.mimetype, size: file.size, path: rel.split(path.sep).join('/'), uploadedBy, source, adsOk });
+    return await MediaFile.create({ _id, kind, content, partner, task, originalName: String(file.originalname || '').slice(0, 200), mime: file.mimetype, size: file.size, path: rel, uploadedBy, source, adsOk });
   } catch (error) {
     await fs.promises.rm(target, { force: true });
     throw error;
@@ -143,9 +148,10 @@ export const saveBuffer = async (buffer, mime, meta) => {
   return saveUpload({ path: temp, size: buffer.length, mimetype: mime, originalname: meta.originalName ?? '' }, meta);
 };
 
-const absolute = (media) => {
+/** The file of a record on disk; `file: 'poster'` for its still picture. */
+export const absolute = (media, file = 'path') => {
   const root = mediaRoot();
-  const full = path.resolve(root, media.path);
+  const full = path.resolve(root, media[file]);
   if (!full.startsWith(root + path.sep)) throw new ApiError('Not found', 404, { code: 'NOT_FOUND' });
   return full;
 };
@@ -160,12 +166,15 @@ export const copyMedia = async (media, meta) => {
 
 export const readFileBytes = (media) => fs.promises.readFile(absolute(media));
 
-/** Delete files from disk and their records. */
+/** Delete files from disk and their records, and take them off the product pages that show them. */
 export const removeMedia = async (ids) => {
   const list = await MediaFile.find({ _id: { $in: ids.filter(Boolean) } });
+  const shown = list.filter((m) => ['content', 'store'].includes(m.kind)).map((m) => m._id);
+  if (shown.length) await Product.updateMany({ 'videos.file': { $in: shown } }, { $pull: { videos: { file: { $in: shown } } } });
   for (const m of list) {
     try {
       await fs.promises.rm(absolute(m), { force: true });
+      if (m.poster) await fs.promises.rm(absolute(m, 'poster'), { force: true });
     } catch (error) {
       logger.error(`Could not remove media file ${m._id}: ${error.message}`);
     }
@@ -174,8 +183,17 @@ export const removeMedia = async (ids) => {
   return list.length;
 };
 
+/** Viewers leave videos halfway all the time: that closes the file and is not an error. */
+const send = async (stream, res) => {
+  try {
+    await pipeline(stream, res);
+  } catch (error) {
+    if (error.code !== 'ERR_STREAM_PREMATURE_CLOSE') throw error;
+  }
+};
+
 /** Stream a file with Range support. `download`: attachment with the original name. */
-export const streamMedia = async (req, res, media, { download = false } = {}) => {
+export const streamMedia = async (req, res, media, { download = false, cacheControl = 'private, max-age=300' } = {}) => {
   const full = absolute(media);
   let stat;
   try {
@@ -186,7 +204,7 @@ export const streamMedia = async (req, res, media, { download = false } = {}) =>
   const total = stat.size;
   res.setHeader('Content-Type', media.mime);
   res.setHeader('Accept-Ranges', 'bytes');
-  res.setHeader('Cache-Control', 'private, max-age=300');
+  res.setHeader('Cache-Control', cacheControl);
   if (download) {
     const name = (media.originalName || `${media._id}${MIME_EXT[media.mime] ?? ''}`).replace(/[^\w.\- ()\u0600-\u06FF]/g, '_');
     res.setHeader('Content-Disposition', `attachment; filename*=UTF-8''${encodeURIComponent(name)}`);
@@ -204,10 +222,10 @@ export const streamMedia = async (req, res, media, { download = false } = {}) =>
     res.status(206);
     res.setHeader('Content-Range', `bytes ${start}-${end}/${total}`);
     res.setHeader('Content-Length', end - start + 1);
-    return fs.createReadStream(full, { start, end }).pipe(res);
+    return send(fs.createReadStream(full, { start, end }), res);
   }
   res.setHeader('Content-Length', total);
-  return fs.createReadStream(full).pipe(res);
+  return send(fs.createReadStream(full), res);
 };
 
 /** Stream a zip of files: [{ media, name }]. */

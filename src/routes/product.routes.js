@@ -2,6 +2,7 @@
 import { Router } from 'express';
 import createUploader from '../middlewares/cloudnairyMiddleware.js';
 import * as products from '../controllers/product.controller.js';
+import * as extras from '../controllers/productExtras.controller.js';
 import { protectedRoutes, allowTo, optionalAuth } from '../middlewares/auth.middleware.js';
 import { requirePermission } from '../middlewares/permission.middleware.js';
 import {
@@ -11,6 +12,10 @@ import {
 import {
   createProductValidator,
   updateProductValidator,
+  updateProductSeoValidator,
+  updateProductBundleValidator,
+  updateProductVideosValidator,
+  addProductVideoValidator,
   productIdParamValidator,
 } from '../validators/product.validator.js';
 
@@ -47,6 +52,16 @@ router.put(
   updateProductValidator,
   products.updateProduct
 );
+router.put(
+  '/:id/seo',
+  requirePermission('products', 'update'),
+  updateProductSeoValidator,
+  products.updateProductSeo
+);
+router.put('/:id/bundle', requirePermission('products', 'update'), updateProductBundleValidator, extras.updateProductBundle);
+router.get('/:id/videos', requirePermission('products', 'read'), productIdParamValidator, extras.getProductVideos);
+router.post('/:id/videos', requirePermission('products', 'update'), addProductVideoValidator, extras.addProductVideo);
+router.put('/:id/videos', requirePermission('products', 'update'), updateProductVideosValidator, extras.updateProductVideos);
 router.patch(
   '/:id/best-seller',
   requirePermission('products', 'update'),

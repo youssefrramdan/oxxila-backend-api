@@ -19,6 +19,8 @@ import {
   updateHowItWorksSettings,
   getUtilityBarSettings,
   updateUtilityBarSettings,
+  getSeoSettings,
+  updateSeoSettings,
   sendContactMessage,
   parseInstagramBody,
   parseHowItWorksBody,
@@ -31,6 +33,7 @@ import {
   updateDeliverySettingsValidator,
   updateHowItWorksSettingsValidator,
   updateUtilityBarSettingsValidator,
+  updateSeoSettingsValidator,
   sendContactMessageValidator,
 } from '../validators/settings.validator.js';
 import SiteSettings from '../models/SiteSettings.js';
@@ -132,6 +135,17 @@ router.put(
   parseHowItWorksBody,
   updateHowItWorksSettingsValidator,
   updateHowItWorksSettings,
+);
+
+// Search texts and tracking ids
+router.get('/seo', protectedRoutes, allowTo('admin'), requirePermission('websiteContent', 'read'), getSeoSettings);
+router.put(
+  '/seo',
+  protectedRoutes,
+  allowTo('admin'),
+  requirePermission('websiteContent', 'update'),
+  updateSeoSettingsValidator,
+  updateSeoSettings,
 );
 
 // Utility bar promo strip

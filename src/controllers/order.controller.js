@@ -30,6 +30,7 @@ import logger from '../config/logger.js';
 import { refreshProductOffers, resolveProductPrice } from '../utils/productOffer.js';
 import { applyPromotions } from '../utils/promotions.js';
 import { orderSource } from '../constants/shareSources.js';
+import { adClientOf, sendPurchase } from '../services/metaCapi.js';
 import { couponSnapshot, recordOrderPoints, reconcileOrderPoints } from '../utils/loyalty.js';
 import { mapBostaStateToPhase, normalizeBostaState, loadShipmentsForOrders } from './orderShipping.controller.js';
 import {
@@ -45,7 +46,9 @@ import {
 } from '../utils/adminActivity.js';
 import { buildOrderActivityLabel } from '../utils/adminActivityLabels.js';
 import { runInTransaction } from '../utils/mongoTransaction.js';
+import { attachBundles } from '../utils/bundles.js';
 import { giveBackStock, takeStock } from '../utils/stock.js';
+import { guestKey, isGuestKey } from '../utils/guestAccess.js';
 
 // Stripe / Paymob card gateways eligible for refund flows
 const CARD_PROVIDERS = new Set(['stripe', 'paymob']);
@@ -55,7 +58,7 @@ const USER_CANCELLABLE_STATUSES = new Set(['pending', 'confirmed', 'processing']
 const ADMIN_BLOCKED_CANCEL_STATUSES = new Set(['delivered', 'cancelled']);
 // Default projection for paginated order lists (avoids shipping heavy item payloads)
 const ORDER_LIST_SELECT =
-  'user customerName shippingAddress shipping subtotal shippingPrice discountAmount totalPrice couponCode paymentMethod paymentProvider paymentStatus orderStatus deliveredAt cancelledAt cancellationReason cancelledBy createdAt updatedAt pr';
+  'user customerName shippingAddress shipping subtotal shippingPrice discountAmount totalPrice couponCode paymentMethod paymentProvider paymentStatus orderStatus deliveredAt cancelledAt cancellationReason cancelledBy createdAt updatedAt pr guest';
 
 /** Convert major currency units to minor (cents) for payment gateways. */
 export const toMinorUnits = (amount) => Math.round(amount * 100);
@@ -626,32 +629,38 @@ export const redeemStoreCredit = async ({ userId, amount, orderId, session }) =>
   return { redeemed: rounded, balanceAfter };
 };
 
+/** How a coupon remembers its buyer. */
+const usageMark = ({ userId, phone }) => (userId ? { usedBy: userId } : { usedByPhones: phone });
+
 /**
  * Reserve one use of a coupon BEFORE the order is written. One atomic update:
  *  - skips if this user already used a one-per-customer code (webhook/redirect retries),
  *  - never pushes usageCount past maxUsage, so when the last use of a "10 uses" code is
  *    taken by two customers at the same moment only one gets it.
  * Returns whether a use was reserved. Previews (guest/cart) never call this.
+ * `buyer`: { userId } for an account, { phone } for a guest.
  */
-const claimCouponUse = async (couponId, userId) => {
+const claimCouponUse = async (couponId, buyer) => {
+  const mark = usageMark(buyer);
+  const [field, value] = Object.entries(mark)[0];
   // Referral coupons are reusable: count every use but keep usedBy as the set of buyers.
   const repeatable = Boolean(await Coupon.exists({ _id: couponId, allowRepeatUse: true }));
   const result = await Coupon.updateOne(
     {
       _id: couponId,
-      ...(repeatable ? {} : { usedBy: { $ne: userId } }),
+      ...(repeatable ? {} : { [field]: { $ne: value } }),
       $or: [{ maxUsage: null }, { maxUsage: { $exists: false } }, { $expr: { $lt: ['$usageCount', '$maxUsage'] } }],
     },
-    { $addToSet: { usedBy: userId }, $inc: { usageCount: 1 } }
+    { $addToSet: mark, $inc: { usageCount: 1 } }
   );
   return { claimed: result.modifiedCount === 1, repeatable };
 };
 
 /** Undo claimCouponUse when the order could not be written. */
-const releaseCouponUse = async (couponId, userId, repeatable) => {
+const releaseCouponUse = async (couponId, buyer, repeatable) => {
   await Coupon.updateOne(
     { _id: couponId, usageCount: { $gt: 0 } },
-    { $inc: { usageCount: -1 }, ...(repeatable ? {} : { $pull: { usedBy: userId } }) }
+    { $inc: { usageCount: -1 }, ...(repeatable ? {} : { $pull: usageMark(buyer) }) }
   );
 };
 
@@ -743,24 +752,57 @@ export const buildShippingSnapshot = async ({ governorateId, districtId, address
   };
 };
 
-/** Load cart, validate coupon/stock, resolve shipping + store credit for checkout. */
+const CHECKOUT_PRODUCT_SELECT = 'name nameEn nameAr images price priceAfterDiscount offerEndsAt stock isActive';
+
+/** Load the account's cart and price it for checkout. */
 export const prepareCheckoutFromCart = async (userId, addressInput) => {
-  const cart = await Cart.findOne({ user: userId }).populate(
-    'items.product',
-    'name nameEn nameAr images price priceAfterDiscount offerEndsAt stock isActive'
-  );
+  const cart = await Cart.findOne({ user: userId }).populate('items.product', CHECKOUT_PRODUCT_SELECT);
   if (!cart?.items?.length) throw new ApiError('Cart is empty', 400);
+  const checkout = await priceCheckout({ lines: cart.items, couponId: cart.couponId, userId, addressInput });
+  return { cartId: cart._id, ...checkout };
+};
 
-  const cartProducts = cart.items.map((item) => item.product).filter(Boolean);
-  await refreshProductOffers(cartProducts);
+/** An order that still holds its coupon use, placed with this phone (with or without an account). */
+const phoneUsedCoupon = (couponId, phone) =>
+  Order.exists({
+    couponId,
+    'shippingAddress.phone': phone,
+    orderStatus: { $ne: 'cancelled' },
+    paymentStatus: { $ne: 'refunded' },
+  });
 
-  const orderItems = mapCartItemsToOrderItems(cart.items);
+/** Price the bag a guest sent (product ids + quantities only; every price comes from the database). */
+export const prepareGuestCheckout = async ({ items, couponCode, phone, addressInput }) => {
+  const { normalizeGuestItems, findActiveCouponByCode } = await import('./cart.controller.js');
+  const wanted = normalizeGuestItems(items);
+  if (!wanted.length) throw new ApiError('Cart is empty', 400);
+  const products = await Product.find({ _id: { $in: wanted.map((line) => line.productId) } }).select(CHECKOUT_PRODUCT_SELECT);
+  const byId = new Map(products.map((product) => [String(product._id), product]));
+  const lines = wanted.map((line) => ({ product: byId.get(line.productId) ?? { _id: line.productId }, quantity: line.quantity }));
+
+  let couponId = null;
+  if (couponCode) {
+    const coupon = await findActiveCouponByCode(couponCode);
+    if (!coupon) throw new ApiError('Cart coupon is no longer valid. Remove it and try again.', 400, { code: 'COUPON_INVALID' });
+    const used = !coupon.allowRepeatUse && (coupon.usedByPhones?.includes(phone) || (await phoneUsedCoupon(coupon._id, phone)));
+    if (used) throw new ApiError('You have already used this coupon', 400, { code: 'COUPON_ALREADY_USED' });
+    couponId = coupon._id;
+  }
+  return priceCheckout({ lines, couponId, userId: null, addressInput });
+};
+
+/** Validate coupon/stock, resolve shipping + store credit. `lines`: [{ product (loaded), quantity }]. */
+const priceCheckout = async ({ lines, couponId, userId, addressInput }) => {
+  await refreshProductOffers(lines.map((line) => line.product).filter(Boolean));
+
+  const orderItems = await attachBundles(mapCartItemsToOrderItems(lines));
   // Prefer live offer pricing over any stale cart line prices.
   const subtotal = roundMoney(
     orderItems.reduce((sum, item) => sum + item.price * item.quantity, 0),
   );
 
-  let { discountAmount = 0, couponCode, couponId } = cart;
+  let discountAmount = 0;
+  let couponCode = null;
   let freeShipping = false;
   let couponFields = couponSnapshot(null);
   if (couponId) {
@@ -770,14 +812,12 @@ export const prepareCheckoutFromCart = async (userId, addressInput) => {
       './cart.controller.js'
     );
     if (assertCouponApplicable(coupon, userId, subtotal, orderItems)) {
-      throw new ApiError('Cart coupon is no longer valid. Remove it and try again.', 400);
+      throw new ApiError('Cart coupon is no longer valid. Remove it and try again.', 400, { code: 'COUPON_INVALID' });
     }
+    couponCode = coupon.code;
     freeShipping = isFreeShippingCoupon(coupon);
     discountAmount = calculateCouponDiscount(coupon, subtotal, orderItems);
     couponFields = couponSnapshot(coupon);
-  } else {
-    discountAmount = 0;
-    couponCode = null;
   }
 
   // Automatic store promotions stack on top of the coupon (combined cap = subtotal).
@@ -801,11 +841,10 @@ export const prepareCheckoutFromCart = async (userId, addressInput) => {
   };
 
   const payable = Math.max(0, subtotal - discountAmount + shippingPrice);
-  const storeCreditBalance = await getStoreCreditBalance(userId);
+  const storeCreditBalance = userId ? await getStoreCreditBalance(userId) : 0;
   const { storeCreditApplied, payableAfterCredit } = computeStoreCreditApplied(storeCreditBalance, payable);
 
   return {
-    cartId: cart._id,
     userId,
     orderItems,
     subtotal,
@@ -837,11 +876,12 @@ const buildOrderDetailsUrl = (orderId) => {
 
 /** Fire-and-forget order confirmation email; never blocks/fails checkout. */
 const notifyOrderConfirmation = async (order) => {
-  if (!order?.user) return;
+  const guest = order?.user ? null : order?.guest;
+  if (!order?.user && !guest?.email) return;
 
   try {
     const [user, settings] = await Promise.all([
-      User.findById(order.user).select('name email'),
+      guest ? { name: order.customerName, email: guest.email } : User.findById(order.user).select('name email'),
       SiteSettings.getSingleton(),
     ]);
     if (!user?.email) return;
@@ -852,7 +892,8 @@ const notifyOrderConfirmation = async (order) => {
         order.locale === 'en' ? settings?.delivery?.messageEn : settings?.delivery?.messageAr,
       name: user.name,
       orderId: order._id,
-      orderDetailsUrl: buildOrderDetailsUrl(order._id),
+      // A guest's link carries the key that opens the order.
+      orderDetailsUrl: `${buildOrderDetailsUrl(order._id)}${guest ? `?key=${guestKey('order', order._id)}` : ''}`,
       items: order.items,
       subtotal: order.subtotal,
       shippingPrice: order.shippingPrice,
@@ -898,7 +939,7 @@ const notifyAdminNewOrder = async (order) => {
       logoUrl: buildEmailAssetUrl('email/oxxila-logo.png'),
       markUrl: buildEmailAssetUrl('email/oxxila-mark.png'),
       customerName: order.customerName || user?.name,
-      customerEmail: user?.email,
+      customerEmail: user?.email || order.guest?.email || undefined,
       items: order.items,
       subtotal: order.subtotal,
       shippingPrice: order.shippingPrice,
@@ -915,7 +956,7 @@ const notifyAdminNewOrder = async (order) => {
       createdByAdmin: Boolean(order.createdBy),
     });
 
-    await sendEmail({ email: to, subject, html, text, replyTo: user?.email || undefined });
+    await sendEmail({ email: to, subject, html, text, replyTo: user?.email || order.guest?.email || undefined });
   } catch (err) {
     logger.error(`Admin new-order email failed for order ${order._id}: ${err.message}`);
   }
@@ -947,9 +988,11 @@ export const fulfillCheckout = async (snapshot, payment, options = {}) => {
     couponVia = null,
   } = snapshot;
 
+  const guest = userId ? null : (snapshot.guest ?? null);
+  const buyer = { userId, phone: shippingAddress?.phone };
   let coupon = { claimed: false, repeatable: false };
-  if (couponId && userId) {
-    coupon = await claimCouponUse(couponId, userId);
+  if (couponId && (userId || guest)) {
+    coupon = await claimCouponUse(couponId, buyer);
     if (!coupon.claimed && strictCoupon) {
       throw new ApiError('This coupon has reached its usage limit. Remove it and try again.', 409, {
         code: 'COUPON_USED_UP',
@@ -974,6 +1017,7 @@ export const fulfillCheckout = async (snapshot, payment, options = {}) => {
           user: userId,
           locale: snapshot.locale === 'en' ? 'en' : 'ar',
           customerName,
+          ...(guest ? { guest } : {}),
           items,
           shippingAddress,
           shipping: shipping ?? { methodName: DEFAULT_SHIPPING_METHOD_NAME, price: shippingPrice, quotedAt: new Date() },
@@ -1021,7 +1065,7 @@ export const fulfillCheckout = async (snapshot, payment, options = {}) => {
     // order itself was written, in which case the stock and coupon belong to it.
     if (!orderWritten) {
       if (stockTakenHere) await giveBackStock(items);
-      if (coupon.claimed) await releaseCouponUse(couponId, userId, coupon.repeatable);
+      if (coupon.claimed) await releaseCouponUse(couponId, buyer, coupon.repeatable);
     }
     throw err;
   }
@@ -1036,6 +1080,8 @@ export const fulfillCheckout = async (snapshot, payment, options = {}) => {
   // shopper isn't kept waiting on SMTP (notifyOrderConfirmation logs its own errors).
   void notifyOrderConfirmation(order);
   void notifyAdminNewOrder(order);
+  // Only website checkouts carry it, so dashboard (B2B) orders are never reported as ad results.
+  if (snapshot.adClient) void sendPurchase(order, snapshot.adClient);
   return order;
 };
 
@@ -1284,10 +1330,64 @@ export const createOrder = asyncHandler(async (req, res, next) => {
   }
 
   const order = await fulfillCheckout(
-    { ...checkout, userId, locale: locale === 'en' ? 'en' : 'ar', couponVia: orderSource(req.body.ref, checkout.couponCode) },
+    { ...checkout, userId, locale: locale === 'en' ? 'en' : 'ar', couponVia: orderSource(req.body.ref, checkout.couponCode), adClient: adClientOf(req) },
     { method: 'cod', status: 'pending' }
   );
   await respondWithOrder(res, order, { statusCode: 201, message: 'Order created successfully' });
+});
+
+// ── Guest checkout (no account) ──
+
+/** Contact + priced bag shared by the guest cash and card checkouts. */
+export const prepareGuestOrder = async (body) => {
+  const phone = normalizePhone(body.phone);
+  const addressInput = await resolveCheckoutAddressInput(null, { ...body, addressId: undefined, phone });
+  const checkout = await prepareGuestCheckout({ items: body.items, couponCode: body.couponCode, phone, addressInput });
+  return {
+    ...checkout,
+    customerName: String(body.name).trim(),
+    guest: { email: String(body.email ?? '').trim().toLowerCase() || null },
+    locale: body.locale === 'en' ? 'en' : 'ar',
+    couponVia: orderSource(body.ref, checkout.couponCode),
+  };
+};
+
+/**
+ * @desc    Cash order without an account
+ * @route   POST /api/v1/orders/guest
+ * @access  Public
+ */
+export const createGuestOrder = asyncHandler(async (req, res, next) => {
+  if (!(await PaymentGateway.isGatewayEnabled('cod'))) {
+    return next(new ApiError('Cash on Delivery is currently disabled', 400));
+  }
+  const order = await fulfillCheckout(
+    { ...(await prepareGuestOrder(req.body)), adClient: adClientOf(req) },
+    { method: 'cod', status: 'pending' },
+  );
+  sendResponse(res, {
+    statusCode: 201,
+    message: 'Order created successfully',
+    data: { orderId: order._id, key: guestKey('order', order._id) },
+  });
+});
+
+/** Opens a guest order by id + key; anything else looks like a missing order. */
+export const loadGuestOrder = asyncHandler(async (req, res, next) => {
+  const { id } = req.params;
+  const order = isGuestKey('order', id, req.query.key) ? await Order.findOne({ _id: id, user: null, guest: { $ne: null } }) : null;
+  if (!order) return next(orderNotFound(id));
+  req.guestOrder = order;
+  next();
+});
+
+/**
+ * @desc    The guest's own order
+ * @route   GET /api/v1/orders/guest/:id?key=
+ * @access  Public (key)
+ */
+export const getGuestOrder = asyncHandler(async (req, res) => {
+  await respondWithOrder(res, req.guestOrder, { message: 'Order retrieved successfully' });
 });
 
 /** Resolve product line price: optional B2B override, else live offer/list price. */
@@ -1354,7 +1454,7 @@ const prepareB2BCheckout = async ({
   couponCode,
   forceFreeShipping = false,
 }) => {
-  const orderItems = await mapB2BItemsToOrderItems(items);
+  const orderItems = await attachBundles(await mapB2BItemsToOrderItems(items));
   const subtotal = roundMoney(orderItems.reduce((sum, item) => sum + item.price * item.quantity, 0));
 
   let discountAmount = 0;
@@ -1631,8 +1731,9 @@ export const updateOrderStatus = asyncHandler(async (req, res, next) => {
  * @access  Private (user or admin)
  */
 export const cancelOrder = asyncHandler(async (req, res, next) => {
-  const isAdmin = req.user.role === 'admin';
-  const order = isAdmin ? await Order.findById(req.params.id) : await findUserOrder(req.params.id, req.user._id);
+  const isAdmin = req.user?.role === 'admin';
+  let order = req.guestOrder; // set by loadGuestOrder
+  if (!order) order = isAdmin ? await Order.findById(req.params.id) : await findUserOrder(req.params.id, req.user._id);
 
   if (!order) return next(orderNotFound(req.params.id));
 

@@ -7,6 +7,11 @@ const productIdParam = () =>
 
 const faqIdParam = () => param('id').isMongoId().withMessage('Invalid FAQ ID');
 
+const englishCopy = () => [
+  body('questionEn').optional({ values: 'null' }).isString().trim().isLength({ max: 300 }).withMessage('English question cannot exceed 300 characters'),
+  body('answerEn').optional({ values: 'null' }).isString().trim().isLength({ max: 1000 }).withMessage('English answer cannot exceed 1000 characters'),
+];
+
 export const getProductFaqsValidator = [productIdParam(), validate];
 
 export const createProductFaqValidator = [
@@ -23,6 +28,7 @@ export const createProductFaqValidator = [
     .trim()
     .isLength({ max: 1000 })
     .withMessage('Answer cannot exceed 1000 characters'),
+  ...englishCopy(),
   body('isActive').optional().isBoolean().withMessage('isActive must be a boolean'),
   validate,
 ];
@@ -52,6 +58,7 @@ export const updateFaqValidator = [
     .trim()
     .isLength({ max: 1000 })
     .withMessage('Answer cannot exceed 1000 characters'),
+  ...englishCopy(),
   body('isActive').optional().isBoolean().withMessage('isActive must be a boolean'),
   validate,
 ];

@@ -19,6 +19,7 @@ import PartnerGift from '../models/PartnerGift.js';
 import PrBatch from '../models/PrBatch.js';
 import PrRequest from '../models/PrRequest.js';
 import PrStock from '../models/PrStock.js';
+import { syncBundles } from './bundles.js';
 import Product from '../models/Product.js';
 import Shipment from '../models/Shipment.js';
 import User from '../models/User.js';
@@ -204,8 +205,11 @@ export const assertPrStock = async (need, { exclude = null } = {}) => {
   if (!merged.size) return;
   const [numbers, stocks] = await Promise.all([
     stockNumbers({ products: [...merged.keys()], exclude }),
-    Product.find({ _id: { $in: [...merged.keys()] } }).select('stock').lean(),
+    Product.find({ _id: { $in: [...merged.keys()] } }).select('stock bundleItems').lean(),
   ]);
+  if (stocks.some((p) => p.bundleItems?.length)) {
+    throw new ApiError('Choose the products themselves: a bundle has no stock of its own to send', 400);
+  }
   const short = [];
   for (const [product, qty] of merged) {
     const n = numbers.get(product);
@@ -259,6 +263,7 @@ const syncProduct = async (product, first, strict) => {
     }
     if (saved) {
       if (move < 0) await Product.updateOne({ _id: product }, { $inc: { stock: -move } });
+      await syncBundles([product]);
       return missing;
     }
     numbers = null;

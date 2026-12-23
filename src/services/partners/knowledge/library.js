@@ -6,9 +6,11 @@ import HowGuide from '../../../models/HowGuide.js';
 import KnowledgeEntry from '../../../models/KnowledgeEntry.js';
 import KnowledgeMedia from '../../../models/KnowledgeMedia.js';
 import Product from '../../../models/Product.js';
+import MediaFile from '../../../models/MediaFile.js';
 import ProductGuide from '../../../models/ProductGuide.js';
 import { getLivePriceAfterDiscount } from '../../../utils/productOffer.js';
 import { CONCERN_LABELS } from '../../../utils/searchIndex.js';
+import { watchLink } from '../../mediaLibrary.js';
 import { getPartnerSettings } from '../program.js';
 import { filler } from './fill.js';
 import { rankDocs, toDoc } from './search.js';
@@ -42,6 +44,19 @@ export const productCard = (p, guide) => ({
   salePrice: getLivePriceAfterDiscount(p),
 });
 
+/** Media rows with what plays a video: signed addresses, since a <video> cannot send the login. A row whose file is gone is left out. */
+export const withVideos = async (rows) => {
+  const ids = rows.map((row) => row.file).filter(Boolean);
+  const files = ids.length ? await MediaFile.find({ _id: { $in: ids } }).select('poster durationSec hevc').lean() : [];
+  const fileOf = new Map(files.map((file) => [String(file._id), file]));
+  return rows.flatMap((row) => {
+    if (!row.file) return [row];
+    const file = fileOf.get(String(row.file));
+    if (!file) return [];
+    return [{ ...row, video: { url: watchLink(file._id), poster: file.poster ? watchLink(file._id, 'poster') : null, duration: file.durationSec, hevc: Boolean(file.hevc) } }];
+  });
+};
+
 const plain = ({ seedKey, archivedAt, createdBy, updatedBy, __v, ...rest }) => rest;
 
 /** Pure: keeps what a reader may see. Exported for the tests. */
@@ -64,7 +79,7 @@ const build = async (reader) => {
     getPartnerSettings(),
   ]);
   const fill = filler(settings);
-  const seen = filterFor(reader, { products, guides, entries, media });
+  const seen = filterFor(reader, { products, guides, entries, media: await withVideos(media) });
   const guideOf = new Map(seen.guides.map((g) => [String(g.product), plain(g)]));
   const productOf = new Map(products.map((p) => [String(p._id), p]));
   const withProduct = (x) => {
@@ -106,7 +121,7 @@ const build = async (reader) => {
         [[e.bodyAr, e.bodyEn], 0.4],
       ])
     ),
-    ...library.media.map((m) => toDoc(m, 'media', [[[m.titleAr, m.titleEn, ...m.keywords, 'صورة photo'], 1], [names(m.product), 0.9]])),
+    ...library.media.map((m) => toDoc(m, 'media', [[[m.titleAr, m.titleEn, ...m.keywords, m.file ? 'فيديو video' : 'صورة photo'], 1], [names(m.product), 0.9]])),
   ];
   return library;
 };

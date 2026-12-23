@@ -1,0 +1,29 @@
+# /etc/nginx/fastpanel2-sites/dash_oxxilap_usr/oxxilapharma.com.includes
+# Included inside the HTTPS server block of oxxilapharma.com (FastPanel leaves this file alone).
+
+# One host: search engines saw every page twice.
+if ($host = oxxilapharma.com) {
+    return 301 https://www.oxxilapharma.com$request_uri;
+}
+
+# Files for crawlers, built from the live catalogue. "=" wins over the static *.xml / *.txt rule.
+location = /robots.txt     { proxy_pass http://127.0.0.1:3000/api/v1/seo/robots.txt;     include /etc/nginx/proxy_params; }
+location = /sitemap.xml    { proxy_pass http://127.0.0.1:3000/api/v1/seo/sitemap.xml;    include /etc/nginx/proxy_params; }
+location = /feeds/meta.xml { proxy_pass http://127.0.0.1:3000/api/v1/seo/feeds/meta.xml; include /etc/nginx/proxy_params; }
+
+# Public pages: the API fills index.html with the page's own title, canonical, H1 and JSON-LD,
+# and answers 301 / 404 for old and unknown products. Everything else stays the static app.
+location ~ ^/(?:en/?)?$|^/(?:en/)?(?:home|shop|docs|legal|partners)/?$|^/(?:en/)?(?:categories|collections|products)(?:/[^/.]*)?/?$ {
+    rewrite ^(.*)$ /api/v1/seo/page$1 break;
+    proxy_pass http://127.0.0.1:3000;
+    include /etc/nginx/proxy_params;
+    proxy_connect_timeout 2s;
+    proxy_read_timeout 8s;
+    # API down or failing: the shopper gets the plain app, exactly as before.
+    proxy_intercept_errors on;
+    error_page 500 502 503 504 =200 @oxxila_app;
+}
+
+location @oxxila_app {
+    rewrite ^ /index.html break;
+}

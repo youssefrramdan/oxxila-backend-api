@@ -7,4 +7,4 @@ export const productPopulate = [
 ];
 
 export const productSelect =
-  'name nameEn nameAr slug images price priceAfterDiscount offerEndsAt stock soldCount isBestSeller isBundle concerns isSensitiveSkin isCertified advantages composition certificationImage isActive views ratingsAverage ratingsQuantity category subCategory brand createdAt updatedAt';
+  'name nameEn nameAr slug images price priceAfterDiscount offerEndsAt stock soldCount isBestSeller isBundle bundleValue concerns isSensitiveSkin isCertified advantages composition certificationImage isActive views ratingsAverage ratingsQuantity category subCategory brand createdAt updatedAt';

@@ -24,7 +24,7 @@ import { OPEN_STATES, autoConfirmTask, ensureDelivery, formatAllowed, isOpen, lo
 import { parseLink, normalizeHandle, resolveFormat } from './manual.js';
 import { graph, igUserId, tokenSet } from './metaClient.js';
 import { mergeStats } from './stats.js';
-import { copyMedia, discardUploads, removeMedia, saveBuffer, saveUpload } from './storage.js';
+import { copyMedia, discardUploads, isVideo, removeMedia, saveBuffer, saveUpload } from './storage.js';
 
 const err = (message, status, code, details) => new ApiError(message, status, { code, ...(details ? { details } : {}) });
 export const cfg = (settings) => settings?.partnersHub?.content ?? {};
@@ -638,6 +638,8 @@ export const editContent = async (c, { stats, task, format }) => {
 /** Delete a content with its files; its task is refreshed. */
 export const deleteContent = async (c) => {
   const files = await MediaFile.find({ content: c._id }).select('_id').lean();
+  const shown = await Product.find({ 'videos.file': { $in: files.map((f) => f._id) } }).select('name nameAr').lean();
+  if (shown.length) throw err(`Its video is on: ${shown.map((p) => p.name).join(', ')}. Take it off first.`, 409, 'FILE_IN_USE', { products: shown.map((p) => p.nameAr || p.name) });
   const approved = c.status === 'approved';
   await unlinkFromTask(c);
   await removeMedia([...files.map((f) => f._id), c.screenshot, c.storyFile, c.file?.mediaFile].filter(Boolean));
@@ -645,14 +647,30 @@ export const deleteContent = async (c) => {
   if (approved) await recountChallenges(c);
 };
 
-/** The team (or Meta) saves the file for a content; replaces a file already saved. */
-export const attachFile = async (c, upload, { by, source = 'admin_upload', settings }) => {
-  const media = await saveUpload(upload, { kind: 'content', content: c._id, partner: c.partner, task: c.task?.kind && c.task.kind !== 'none' ? { kind: c.task.kind, ref: c.task.ref } : { kind: 'none' }, uploadedBy: by, source, adsOk: c.adsConsent, limits: cfg(settings).limits ?? {} });
+const CAN_TAKE_FILE = ['approved', 'in_review', 'changes'];
+/** The content, if it can take a file now; otherwise null. */
+export const contentForFile = (id) => PartnerContent.findOne({ _id: id, status: { $in: CAN_TAKE_FILE } });
+
+/** What a library file keeps of the content it belongs to. */
+export const fileFields = (c) => ({ kind: 'content', content: c._id, partner: c.partner, task: c.task?.kind && c.task.kind !== 'none' ? { kind: c.task.kind, ref: c.task.ref } : { kind: 'none' }, adsOk: c.adsConsent });
+
+/** Make a saved file the content's file. A file it replaces is removed, and products that showed it show the new one. */
+export const useFile = async (c, media) => {
   const old = c.file?.mediaFile;
   c.file = fileWith(c, { state: 'saved', mediaFile: media._id, taskAt: c.file?.taskAt ?? new Date(), notNeededBy: null });
   await c.save();
-  if (old && !same(old, media._id)) await removeMedia([old]).catch(() => {});
+  if (old && !same(old, media._id)) {
+    await Product.updateMany({ 'videos.file': old }, { $set: { 'videos.$[video].file': media._id } }, { arrayFilters: [{ 'video.file': old }] });
+    await removeMedia([old]).catch(() => {});
+  }
   return media;
+};
+
+/** The team saves the file for a content, sent as one form (pictures; videos also arrive in pieces, see mediaLibrary.js). */
+export const attachFile = async (c, upload, { by, source = 'admin_upload', settings }) => {
+  const old = c.file?.mediaFile;
+  if (old && !isVideo(upload.mimetype) && (await Product.exists({ 'videos.file': old }))) throw err('A product shows this video. Replace it with a video, or take it off the product first.', 409, 'FILE_IN_USE');
+  return useFile(c, await saveUpload(upload, { ...fileFields(c), uploadedBy: by, source, limits: cfg(settings).limits ?? {} }));
 };
 
 export const fileNotNeeded = async (c, { by }) => {

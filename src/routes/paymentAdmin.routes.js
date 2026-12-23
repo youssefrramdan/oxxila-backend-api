@@ -16,8 +16,8 @@ import { requirePermission } from '../middlewares/permission.middleware.js';
 
 const router = Router();
 
-/** Checkout: enabled gateways only (any authenticated user). */
-router.get('/gateways/enabled', protectedRoutes, getEnabledPaymentGateways);
+/** Checkout: enabled gateways only (guests check out too). */
+router.get('/gateways/enabled', getEnabledPaymentGateways);
 
 router.use(protectedRoutes, allowTo('admin'));
 

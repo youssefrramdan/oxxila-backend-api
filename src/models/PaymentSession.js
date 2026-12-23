@@ -11,6 +11,21 @@ const paymentItemSchema = new mongoose.Schema(
     image: { type: String, default: null },
     price: { type: Number, required: true, min: 0 },
     quantity: { type: Number, required: true, min: 1 },
+    /** A bundle's parts as they were when it was bought: what stock took and what to pack. */
+    bundle: {
+      type: [
+        new mongoose.Schema(
+          {
+            product: { type: mongoose.Schema.Types.ObjectId, ref: 'Product', required: true },
+            quantity: { type: Number, required: true, min: 1 },
+            nameEn: { type: String, default: '' },
+            nameAr: { type: String, default: '' },
+          },
+          { _id: false }
+        ),
+      ],
+      default: undefined,
+    },
   },
   { _id: false }
 );
@@ -41,7 +56,24 @@ const paymentShippingAddressSchema = new mongoose.Schema(
 
 const paymentSessionSchema = new mongoose.Schema(
   {
-    user: { type: mongoose.Schema.Types.ObjectId, ref: 'User', required: true, index: true },
+    // null = a shopper without an account (see `guest`).
+    user: {
+      type: mongoose.Schema.Types.ObjectId,
+      ref: 'User',
+      default: null,
+      index: true,
+      required: [function () { return !this.guest; }, 'A payment session needs an account or guest details'],
+    },
+    guest: {
+      type: new mongoose.Schema({ email: { type: String, trim: true, lowercase: true, default: null } }, { _id: false }),
+      default: undefined,
+    },
+    /** Browser ids for the Meta purchase event; cleared once the order exists. */
+    adClient: {
+      type: new mongoose.Schema({ fbp: String, fbc: String, ip: String, ua: String }, { _id: false }),
+      default: undefined,
+    },
+    customerName: { type: String, trim: true, default: null, maxlength: 100 },
     items: {
       type: [paymentItemSchema],
       validate: {

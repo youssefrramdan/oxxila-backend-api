@@ -1,6 +1,7 @@
 // src/validators/settings.validator.js
 import { body } from 'express-validator';
 import validate from '../middlewares/validate.middleware.js';
+import { SEO_PAGE_KEYS, SEO_TEXT_FIELDS } from '../services/seo/pages.js';
 import { parsePhoneDigits, validateWhatsAppPhone } from '../utils/phoneNumber.js';
 
 const optionalTrimmedUrl = (field) =>
@@ -61,6 +62,34 @@ export const updateSocialSettingsValidator = [
   optionalTrimmedUrl('instagram'),
   optionalTrimmedUrl('linkedin'),
   optionalTrimmedUrl('youtube'),
+  validate,
+];
+
+const SEO_MAX = { title: 120, description: 320, h1: 200 };
+
+const trackingId = (key, pattern, message) =>
+  body(`tracking.${key}`).optional({ values: 'falsy' }).trim().matches(pattern).withMessage(message);
+
+export const updateSeoSettingsValidator = [
+  body('pages').optional().isArray({ max: SEO_PAGE_KEYS.length }).withMessage('pages must be a list'),
+  body('pages.*.key').isIn(SEO_PAGE_KEYS).withMessage('Unknown page'),
+  ...SEO_TEXT_FIELDS.map((field) => {
+    const max = SEO_MAX[field.replace(/(Ar|En)$/, '')];
+    return body(`pages.*.${field}`)
+      .optional()
+      .isString()
+      .isLength({ max })
+      .withMessage(`${field} must be at most ${max} characters`);
+  }),
+  optionalTrimmedUrl('shareImage'),
+  body('tracking').optional().isObject().withMessage('tracking must be an object'),
+  body('tracking.metaPixelEnabled').optional().isBoolean().withMessage('metaPixelEnabled must be true or false'),
+  // Strict shapes: these values are placed in script addresses on every page.
+  trackingId('metaPixelId', /^\d{10,20}$/, 'The Meta Pixel id is numbers only'),
+  trackingId('metaTestEventCode', /^[A-Za-z0-9]{3,30}$/, 'The test event code is letters and numbers only'),
+  trackingId('ga4Id', /^G-[A-Z0-9]{4,20}$/, 'The Google Analytics id looks like G-XXXXXXX'),
+  trackingId('gtmId', /^GTM-[A-Z0-9]{4,20}$/, 'The Tag Manager id looks like GTM-XXXXXX'),
+  trackingId('googleVerification', /^[A-Za-z0-9_-]{20,100}$/, 'Paste only the content value of the Google tag'),
   validate,
 ];
 

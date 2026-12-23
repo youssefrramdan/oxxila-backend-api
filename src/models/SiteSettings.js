@@ -69,6 +69,22 @@ const defaultUtilityBarPromos = () =>
     subtitle: promo.subtitleEn,
   }));
 
+const seoText = (max) => ({ type: String, default: '', trim: true, maxlength: max });
+
+/** Search texts of one fixed page (services/seo/pages.js); an empty field uses the default there. */
+const seoPageSchema = new mongoose.Schema(
+  {
+    key: { type: String, required: true },
+    titleAr: seoText(120),
+    titleEn: seoText(120),
+    descriptionAr: seoText(320),
+    descriptionEn: seoText(320),
+    h1Ar: seoText(200),
+    h1En: seoText(200),
+  },
+  { _id: false },
+);
+
 const siteSettingsSchema = new mongoose.Schema(
   {
     /** Singleton guard — only one settings document. */
@@ -161,6 +177,21 @@ const siteSettingsSchema = new mongoose.Schema(
       },
       minDays: { type: Number, default: 2, min: 0, max: 60 },
       maxDays: { type: Number, default: 5, min: 0, max: 60 },
+    },
+    seo: {
+      pages: { type: [seoPageSchema], default: [] },
+      /** Picture for link previews of pages that are not a product. */
+      shareImage: { type: String, default: '', trim: true },
+    },
+    /** Ids only, never free scripts: a pasted script could read every shopper's session. */
+    tracking: {
+      metaPixelEnabled: { type: Boolean, default: true },
+      metaPixelId: { type: String, default: '1195854766314442', trim: true },
+      /** Events Manager → Test Events. Server events carry it while it is set. */
+      metaTestEventCode: { type: String, default: '', trim: true },
+      ga4Id: { type: String, default: '', trim: true },
+      gtmId: { type: String, default: '', trim: true },
+      googleVerification: { type: String, default: '', trim: true },
     },
     /** Top utility bar — rotating promo slides (title + subtitle). */
     utilityBar: {

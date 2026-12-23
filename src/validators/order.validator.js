@@ -89,6 +89,32 @@ export const createPaymentSessionValidator = [
   ensureCheckoutAddress,
 ];
 
+const guestFields = [
+  body('name').isString().trim().isLength({ min: 2, max: 100 }).withMessage('Enter your name'),
+  body('phone')
+    .custom((value) => isValidContactPhone(value))
+    .withMessage('Enter a valid phone number (Egyptian mobiles: 11 digits starting with 01)'),
+  body('email').optional({ values: 'falsy' }).isEmail().isLength({ max: 200 }).withMessage('Enter a valid email address'),
+  body('governorateId').isMongoId().withMessage('Invalid governorate ID'),
+  body('addressLine')
+    .isString()
+    .trim()
+    .isLength({ min: 6, max: 500 })
+    .withMessage('addressLine must be between 6 and 500 characters'),
+  inlineAddressFields[1], // districtId
+  body('items').isArray({ min: 1, max: 50 }).withMessage('Cart is empty'),
+  body('couponCode').optional({ values: 'falsy' }).isString().trim().isLength({ max: 40 }).withMessage('Enter a valid promo code'),
+  body('locale').optional().isIn(['ar', 'en']).withMessage('locale must be ar or en'),
+];
+
+export const createGuestOrderValidator = [...guestFields, validate];
+
+export const createGuestPaymentSessionValidator = [
+  ...guestFields,
+  body('provider').isIn(['stripe', 'paymob']).withMessage('provider must be stripe or paymob'),
+  validate,
+];
+
 export const paymentSessionIdParamValidator = [
   param('id').isMongoId().withMessage('Invalid payment session ID'),
   validate,

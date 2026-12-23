@@ -28,7 +28,9 @@
     "reviews:remove": "node src/scripts/removeAllReviews.js",
     "seed:test-orders:clean": "node src/scripts/seedTestDeliveredOrders.js --clean",
     "test:email": "node scripts/send-test-email.js",
-    "test": "echo \"No tests configured\" && exit 1",
+    "test": "node --test \"test/*.test.js\"",
+    "seed:product-seo": "node src/scripts/seedProductSeo.js",
+    "seed:product-seo:dry": "node src/scripts/seedProductSeo.js --dry-run",
     "test:partners": "node --test \"test/partner*.test.js\""
   },
   "engines": {

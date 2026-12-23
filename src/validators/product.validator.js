@@ -150,4 +150,50 @@ export const updateProductValidator = [
   validate,
 ];
 
+export const updateProductSeoValidator = [
+  mongoId('id'),
+  ...['Ar', 'En'].flatMap((lang) =>
+    [['title', 120], ['description', 320], ['h1', 200]].map(([field, max]) =>
+      check(`${field}${lang}`)
+        .optional()
+        .isString()
+        .isLength({ max })
+        .withMessage(`${field}${lang} must be at most ${max} characters`)
+    )
+  ),
+  check('catalogId').optional().isString().isLength({ max: 100 }).withMessage('catalogId max 100 characters'),
+  check('slugHistory').optional().isArray({ max: 50 }).withMessage('slugHistory must be a list'),
+  check('slugHistory.*').isString().matches(/^[a-z0-9-]{2,200}$/i).withMessage('An old address may only have letters, numbers and -'),
+  validate,
+];
+
+export const updateProductBundleValidator = [
+  mongoId('id'),
+  check('items').isArray({ max: 10 }).withMessage('items must be a list of up to 10 products'),
+  check('items.*.product').isMongoId().withMessage('Invalid product id'),
+  check('items.*.quantity').isInt({ min: 1, max: 20 }).withMessage('Quantity must be 1-20'),
+  check('price').optional({ values: 'null' }).isFloat({ min: 0 }).withMessage('Price must be >= 0'),
+  check('percent').optional({ values: 'falsy' }).isFloat({ min: 1, max: 90 }).withMessage('The discount must be 1-90%'),
+  validate,
+];
+
+export const updateProductVideosValidator = [
+  mongoId('id'),
+  check('videos').isArray({ max: 12 }).withMessage('A product can have up to 12 videos'),
+  check('videos.*.file').isMongoId().withMessage('Invalid video'),
+  check('videos.*.kind').optional().isIn(['ugc', 'promo']).withMessage('Invalid video type'),
+  ...['titleAr', 'titleEn'].map((key) =>
+    check(`videos.*.${key}`).optional().isString().isLength({ max: 120 }).withMessage('A video title is at most 120 characters')
+  ),
+  check('videos.*.isVisible').optional().isBoolean(),
+  validate,
+];
+
+export const addProductVideoValidator = [
+  mongoId('id'),
+  check('file').isMongoId().withMessage('Invalid video'),
+  check('kind').optional().isIn(['ugc', 'promo']).withMessage('Invalid video type'),
+  validate,
+];
+
 export const productIdParamValidator = [mongoId('id'), validate];

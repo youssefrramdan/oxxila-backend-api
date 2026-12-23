@@ -42,6 +42,9 @@ import adminRoleRouter from "./routes/adminRole.routes.js";
 import adminActivityRouter from "./routes/adminActivity.routes.js";
 import paymentAdminRouter from "./routes/paymentAdmin.routes.js";
 import settingsRouter from "./routes/settings.routes.js";
+import seoRouter from "./routes/seo.routes.js";
+import storefrontRouter from "./routes/storefront.routes.js";
+import mediaRouter from "./routes/media.routes.js";
 import contentPageRouter from "./routes/contentPage.routes.js";
 import {
   stripeWebhook,
@@ -52,6 +55,7 @@ import {
 import { startBostaCoverageSyncJob } from "./jobs/bostaCoverageSync.job.js";
 import { startPartnerMaintenanceJob } from "./jobs/partnerMaintenance.job.js";
 import { startPartnerContentJob } from "./jobs/partnerContent.job.js";
+import { startMediaUploadsJob } from "./jobs/mediaUploads.job.js";
 import { metaHandshake, metaWebhook } from "./controllers/metaWebhook.controller.js";
 import { isSafeLocal } from "./config/safeLocal.js";
 
@@ -61,6 +65,7 @@ if (!isSafeLocal()) {
   startBostaCoverageSyncJob();
   startPartnerMaintenanceJob();
   startPartnerContentJob();
+  startMediaUploadsJob();
 } else if (process.env.SAFE_LOCAL_META === "1") {
   startPartnerContentJob({ metaOnly: true });
 }
@@ -158,6 +163,9 @@ app.use("/api/v1/admins", adminUserRouter);
 app.use("/api/v1/admin-roles", adminRoleRouter);
 app.use("/api/v1/admin/activity-logs", adminActivityRouter);
 app.use("/api/v1/payments", paymentAdminRouter);
+app.use("/api/v1/seo", seoRouter);
+app.use("/api/v1/storefront", storefrontRouter);
+app.use("/api/v1/media", mediaRouter);
 app.use("/api/v1/settings/pages", contentPageRouter);
 app.use("/api/v1/settings", settingsRouter);
 

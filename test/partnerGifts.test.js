@@ -37,7 +37,8 @@ beforeEach(() => {
   User.find = (q) => rows(users.filter((u) => q._id.$in.map(String).includes(String(u._id))));
   User.findById = () => rows(null);
   Product.countDocuments = async (q) => q._id.$in.length;
-  Product.find = () => rows([{ _id: PRODUCT, nameAr: 'منتج', nameEn: 'Product', stock: store }]);
+  // None of these products is a bundle.
+  Product.find = (q) => rows(q?.['bundleItems.0'] ? [] : [{ _id: PRODUCT, nameAr: 'منتج', nameEn: 'Product', stock: store }]);
   Product.findById = () => rows({ _id: PRODUCT, stock: store });
   Product.updateOne = async (q, u) => {
     if (q.stock && store < q.stock.$gte) return { modifiedCount: 0 };

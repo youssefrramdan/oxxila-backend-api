@@ -15,6 +15,7 @@ import PrRequest from '../../models/PrRequest.js';
 import Product from '../../models/Product.js';
 import User from '../../models/User.js';
 import { inAudience, orderBriefs, partnerRefs } from '../../services/partners/campaigns/index.js';
+import { fileViews } from '../../services/mediaCatalog.js';
 import { aiAvailable, readContent } from '../../services/partners/content/ai.js';
 import { addByAdmin, approveContent, assignOwner, attachFile, cfg, deleteContent, editContent, fileNotNeeded, markGone, noticeTo, notPartner, rejectContent, reopenContent, requestChanges, taskLabel } from '../../services/partners/content/content.js';
 import { contentBadges } from '../../services/partners/content/counts.js';
@@ -506,19 +507,14 @@ export const libraryFolder = asyncHandler(async (req, res) => {
     MediaFile.aggregate([{ $match: match.files }, { $count: 'n' }]),
     PartnerContent.aggregate([{ $match: match.missing }, { $sort: { createdAt: 1 } }]),
   ]);
-  const contentIds = files.map((f) => f.content).filter(Boolean);
-  const contents = await PartnerContent.find({ _id: { $in: contentIds } });
   const missingDocs = missingRows.map((r) => PartnerContent.hydrate(r));
-  const ctx = await cardContext([...contents, ...missingDocs]);
+  const ctx = await cardContext(missingDocs);
   const labels = await folderLabelsFor(by, [key]);
   sendResponse(res, {
     message: 'Folder',
     data: {
       label: labels.get(key) ?? key,
-      files: files.map((f) => {
-        const c = contents.find((x) => same(x._id, f.content));
-        return { fileRef: fileRef(f), content: c ? contentLite(contentCard(c, ctx)) : null, adsOk: f.adsOk, partner: c ? contentCard(c, ctx).partner : null };
-      }),
+      files: await fileViews(files),
       missing: missingDocs.map((c) => contentLite(contentCard(c, ctx))),
     },
     pagination: { page, limit, total: total[0]?.n ?? 0, pages: Math.ceil((total[0]?.n ?? 0) / limit) },

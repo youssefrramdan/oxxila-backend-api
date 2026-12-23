@@ -5,7 +5,7 @@ import KnowledgeEntry from '../../models/KnowledgeEntry.js';
 import KnowledgeMedia from '../../models/KnowledgeMedia.js';
 import Product from '../../models/Product.js';
 import ProductGuide, { GUIDE_LISTS } from '../../models/ProductGuide.js';
-import { forgetLibrary, listEntries, listHow, listMedia, overview, productCard, productPage, search } from '../../services/partners/knowledge/library.js';
+import { forgetLibrary, listEntries, listHow, listMedia, overview, productCard, productPage, search, withVideos } from '../../services/partners/knowledge/library.js';
 import { pick } from '../../services/partners/shared.js';
 import { logAdminCreate, logAdminDelete, logAdminUpdate, stampAuditFields } from '../../utils/adminActivity.js';
 import ApiError from '../../utils/apiError.js';
@@ -141,7 +141,7 @@ export const saveGuide = asyncHandler(async (req, res) => {
 });
 
 export const manageMedia = asyncHandler(async (req, res) => {
-  sendResponse(res, { message: 'Media', data: await KnowledgeMedia.find({ archivedAt: null }).sort(ORDER).lean() });
+  sendResponse(res, { message: 'Media', data: await withVideos(await KnowledgeMedia.find({ archivedAt: null }).sort(ORDER).lean()) });
 });
 
 /** @route POST /partners/knowledge/media (multipart: images[], product, titleAr, titleEn, visibility) */

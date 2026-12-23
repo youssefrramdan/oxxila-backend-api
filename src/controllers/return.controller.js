@@ -739,7 +739,14 @@ const finalizeReturnRefund = async (returnRequest, order) => {
     }
 
     // A cancelled/returned order already gave all its stock back (see utils/orderStock.js).
-    if (!order.stockReturnedAt) await restoreStockForOrderItems(returnRequest.items, session);
+    if (!order.stockReturnedAt) {
+      const lines = returnRequest.items.map((line) => ({
+        product: line.product,
+        quantity: line.quantity,
+        bundle: order.items.find((item) => String(item._id) === String(line.orderItemId))?.bundle,
+      }));
+      await restoreStockForOrderItems(lines, session);
+    }
 
     const next = await ReturnRequest.findByIdAndUpdate(
       returnRequest._id,

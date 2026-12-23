@@ -6,12 +6,14 @@ import { orderSource } from '../constants/shareSources.js';
 import PaymentSession from '../models/PaymentSession.js';
 import Order from '../models/Order.js';
 import ApiError from '../utils/apiError.js';
+import { adClientOf } from '../services/metaCapi.js';
 import sendResponse from '../utils/apiResponse.js';
 import { handleBostaWebhookPayload } from './orderShipping.controller.js';
 import {
   appendUserAddress,
   fulfillCheckout,
   prepareCheckoutFromCart,
+  prepareGuestOrder,
   resolveCheckoutAddressInput,
   syncOrderRefundedFromStripe,
   toMinorUnits,
@@ -19,7 +21,9 @@ import {
 import PaymentGateway from '../models/PaymentGateway.js';
 import logger from '../config/logger.js';
 import { takeStock } from '../utils/stock.js';
-import { STOCK_HOLD_MS, consumeHold, releaseHold, releaseUserHolds } from '../utils/stockHolds.js';
+import { STOCK_HOLD_MS, consumeHold, releaseHold, releaseGuestHolds, releaseUserHolds } from '../utils/stockHolds.js';
+import { guestKey, isGuestKey } from '../utils/guestAccess.js';
+import { normalizePhone } from '../utils/phoneNumber.js';
 
 // How long a PaymentSession stays valid before checkout fulfillment is rejected
 const PAYMENT_SESSION_TTL_MS = 24 * 60 * 60 * 1000;
@@ -130,7 +134,7 @@ const fulfillPaymentSession = async (paymentSessionId, paymentReference) => {
       { stockAlreadyTaken: held, strictCoupon: false }
     );
 
-    await updateSessionStatus(paymentSessionId, 'completed', { order: order._id });
+    await updateSessionStatus(paymentSessionId, 'completed', { order: order._id, adClient: null });
     return order;
   } catch (err) {
     if (held) {
@@ -179,6 +183,7 @@ const refundSoldOutPayment = async (session, paymentReference, cause) => {
 /** Shape a new PaymentSession document from prepareCheckoutFromCart output. */
 const buildPaymentSessionDoc = (userId, provider, checkout, locale, ref) => ({
   user: userId,
+  ...(checkout.guest ? { guest: checkout.guest, customerName: checkout.customerName } : {}),
   locale: locale === 'en' ? 'en' : 'ar',
   items: checkout.orderItems,
   shippingAddress: checkout.shippingAddress,
@@ -221,7 +226,7 @@ const createStripeCheckoutSession = async ({ paymentSessionId, totalPrice, userE
 
   const session = await getStripe().checkout.sessions.create({
     mode: 'payment',
-    customer_email: userEmail,
+    ...(userEmail ? { customer_email: userEmail } : {}),
     line_items: [
       {
         price_data: {
@@ -356,7 +361,8 @@ const paymobBillingData = (user) => {
   const [firstName, ...rest] = (user.name || 'Customer').trim().split(/\s+/);
   return {
     apartment: 'NA',
-    email: user.email,
+    // Paymob refuses a payment without an email; guests may not give one.
+    email: user.email || 'guest@oxxilapharma.com',
     floor: 'NA',
     first_name: firstName,
     street: 'NA',
@@ -601,10 +607,44 @@ export const createPaymentSession = asyncHandler(async (req, res, next) => {
     await appendUserAddress(userId, resolved, { label, isDefault: setAsDefault ?? false });
   }
 
-  const startProvider = paymentProviders[provider];
-  if (!startProvider) return next(new ApiError('Invalid payment provider', 400));
+  const { paymentSession, providerPayload } = await startCardPayment({
+    provider,
+    checkout,
+    sessionDoc: { ...buildPaymentSessionDoc(userId, provider, checkout, locale, req.body.ref), adClient: adClientOf(req) },
+    payer: req.user,
+    req,
+  });
+  respondWithPaymentSession(res, { paymentSession, providerPayload });
+});
 
-  const paymentSession = await PaymentSession.create(buildPaymentSessionDoc(userId, provider, checkout, locale, req.body.ref));
+/**
+ * @desc    Start a card checkout without an account
+ * @route   POST /api/v1/orders/guest/payment-session
+ * @access  Public
+ */
+export const createGuestPaymentSession = asyncHandler(async (req, res, next) => {
+  const { provider, locale, ref } = req.body;
+  if (!(await PaymentGateway.isGatewayEnabled(provider))) {
+    return next(new ApiError(`Payment provider "${provider}" is currently disabled`, 400));
+  }
+  await releaseGuestHolds(normalizePhone(req.body.phone));
+  const checkout = await prepareGuestOrder(req.body);
+  const { paymentSession, providerPayload } = await startCardPayment({
+    provider,
+    checkout,
+    sessionDoc: { ...buildPaymentSessionDoc(null, provider, checkout, locale, ref), adClient: adClientOf(req) },
+    payer: { name: checkout.customerName, email: checkout.guest.email, phone: checkout.shippingAddress.phone },
+    req,
+  });
+  respondWithPaymentSession(res, { paymentSession, providerPayload, key: guestKey('payment', paymentSession._id) });
+});
+
+/** Save the session, set its stock aside and open the provider's page (undone if any step fails). */
+const startCardPayment = async ({ provider, checkout, sessionDoc, payer, req }) => {
+  const startProvider = paymentProviders[provider];
+  if (!startProvider) throw new ApiError('Invalid payment provider', 400);
+
+  const paymentSession = await PaymentSession.create(sessionDoc);
 
   // Set the stock aside while the shopper is on the payment page (all lines or none).
   try {
@@ -625,7 +665,7 @@ export const createPaymentSession = asyncHandler(async (req, res, next) => {
     providerPayload = await startProvider({
       paymentSession,
       totalPrice: checkout.totalPrice,
-      user: req.user,
+      user: payer,
       req,
     });
   } catch (err) {
@@ -633,20 +673,23 @@ export const createPaymentSession = asyncHandler(async (req, res, next) => {
     await PaymentSession.deleteOne({ _id: paymentSession._id });
     throw err;
   }
+  return { paymentSession, providerPayload };
+};
 
+const respondWithPaymentSession = (res, { paymentSession, providerPayload, key }) =>
   sendResponse(res, {
     statusCode: 201,
     message: 'Payment session created successfully',
     data: {
       paymentSessionId: paymentSession._id,
-      provider,
-      totalPrice: checkout.totalPrice,
+      ...(key ? { key } : {}),
+      provider: paymentSession.provider,
+      totalPrice: paymentSession.totalPrice,
       expiresAt: paymentSession.expiresAt,
       reservedUntil: paymentSession.reservedUntil,
       ...providerPayload,
     },
   });
-});
 
 /**
  * @desc    Stripe webhook
@@ -697,7 +740,7 @@ export const paymobRedirect = asyncHandler(async (req, res) => {
 /**
  * @desc    List enabled payment gateways for checkout
  * @route   GET /api/v1/payments/gateways/enabled
- * @access  Private (customer)
+ * @access  Public
  */
 export const getEnabledPaymentGateways = asyncHandler(async (req, res) => {
   await PaymentGateway.ensureDefaults();
@@ -724,7 +767,26 @@ export const getPaymentSessionStatus = asyncHandler(async (req, res, next) => {
   }).populate('order');
 
   if (!paymentSession) return next(sessionNotFound(req.params.id));
+  respondWithSessionStatus(res, paymentSession);
+});
 
+/**
+ * @desc    Poll a guest's payment session
+ * @route   GET /api/v1/orders/guest/payment-session/:id?key=
+ * @access  Public (key)
+ */
+export const getGuestPaymentSessionStatus = asyncHandler(async (req, res, next) => {
+  const { id } = req.params;
+  const paymentSession = isGuestKey('payment', id, req.query.key)
+    ? await PaymentSession.findOne({ _id: id, user: null }).populate('order')
+    : null;
+  if (!paymentSession) return next(sessionNotFound(id));
+  respondWithSessionStatus(res, paymentSession, {
+    orderKey: paymentSession.order ? guestKey('order', paymentSession.order._id) : null,
+  });
+});
+
+const respondWithSessionStatus = (res, paymentSession, extra = {}) =>
   sendResponse(res, {
     message: 'Payment session retrieved successfully',
     data: {
@@ -734,9 +796,9 @@ export const getPaymentSessionStatus = asyncHandler(async (req, res, next) => {
       provider: paymentSession.provider,
       totalPrice: paymentSession.totalPrice,
       order: paymentSession.order,
+      ...extra,
     },
   });
-});
 
 /** Validate Bosta webhook auth header against BOSTA_WEBHOOK_SECRET when set. */
 const verifyBostaWebhook = (req) => {

@@ -19,6 +19,7 @@ import PartnerChallenge from '../../models/PartnerChallenge.js';
 import ReturnRequest from '../../models/ReturnRequest.js';
 import User from '../../models/User.js';
 import WithdrawalRequest from '../../models/WithdrawalRequest.js';
+import { uniquePhones } from '../../utils/phoneNumber.js';
 import { demoSales, isDemoPartner } from './demo.js';
 import { memo } from './requestMemo.js';
 import { oid } from './shared.js';
@@ -156,11 +157,14 @@ export const recordOrderCommission = async (order) => {
     const ownerId = await ownerOf(order);
     if (!ownerId) return;
     const [owner, settings] = await Promise.all([
-      User.findById(ownerId).select('partner').lean(),
+      User.findById(ownerId).select('partner phone phones').lean(),
       getPartnerSettings(),
     ]);
     if (!isPartner(owner)) return;
-    const self = order.user && String(order.user) === ownerId;
+    // Ordering as a guest with the partner's own phone is still their own order.
+    const self = order.user
+      ? String(order.user) === ownerId
+      : Boolean(order.guest) && uniquePhones([owner.phone, ...(owner.phones ?? [])]).includes(order.shippingAddress?.phone);
     if (self && !settings.partnerSelfCommission) return;
 
     const { boost } = await activeBoost(ownerId, order.createdAt ?? new Date());

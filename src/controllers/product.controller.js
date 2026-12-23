@@ -4,6 +4,7 @@ import mongoose from "mongoose";
 import Order from "../models/Order.js";
 import Product from "../models/Product.js";
 import User from "../models/User.js";
+import { SEO_TEXT_FIELDS } from "../services/seo/pages.js";
 import ApiError from "../utils/apiError.js";
 import ApiFeatures from "../utils/apiFeatures.js";
 import sendResponse from "../utils/apiResponse.js";
@@ -19,8 +20,14 @@ import {
   stampAuditFields,
   withAuditPopulate,
 } from "../utils/adminActivity.js";
+import { syncBundles } from "../utils/bundles.js";
+import { videoViews } from "../services/productVideos.js";
+import { BUNDLE_PART_FIELDS } from "./productExtras.controller.js";
 import { refreshProductOffers } from "../utils/productOffer.js";
 import { searchProductIds } from "../utils/searchIndex.js";
+
+/** Never changed through the general product form. */
+const OWN_ENDPOINT_FIELDS = ["seo", "catalogId", "slugHistory", "slug", "bundleItems", "bundlePercent", "bundleValue", "videos"];
 
 /** Mongo filter for active (listed) products */
 const activeFilter = { isActive: true };
@@ -316,10 +323,16 @@ export const getAllProducts = asyncHandler(async (req, res) => {
         periodDays,
       )
     : new Map();
+  // The dashboard's table also says how many videos each product has.
+  const videoRows = wantsPerformance
+    ? await Product.find({ _id: { $in: products.map((p) => p._id) } }).select("videos._id").lean()
+    : [];
+  const videoCount = new Map(videoRows.map((row) => [String(row._id), row.videos?.length ?? 0]));
 
   const data = products.map((product) => ({
     ...product,
     performance: performanceById.get(String(product._id)) ?? 0,
+    ...(wantsPerformance ? { videoCount: videoCount.get(String(product._id)) ?? 0 } : {}),
   }));
 
   sendResponse(res, {
@@ -342,8 +355,9 @@ export const getProduct = asyncHandler(async (req, res, next) => {
       : { _id: req.params.id, ...activeFilter };
 
   const product = await Product.findOne(filter)
-    .select(`${productSelect} description advantages composition descriptionAr advantagesAr compositionAr catalog`)
-    .populate(productPopulate);
+    .select(`${productSelect} description advantages composition descriptionAr advantagesAr compositionAr catalog seo catalogId slugHistory bundleItems bundlePercent videos`)
+    .populate(productPopulate)
+    .populate("bundleItems.product", BUNDLE_PART_FIELDS);
 
   if (!product)
     return next(
@@ -369,7 +383,10 @@ export const getProduct = asyncHandler(async (req, res, next) => {
 
   sendResponse(res, {
     message: "Product retrieved successfully",
-    data: product,
+    data: {
+      ...product.toObject(),
+      videos: await videoViews(product.videos),
+    },
   });
 });
 
@@ -389,6 +406,7 @@ export const createProduct = asyncHandler(async (req, res) => {
     req.body.catalog = req.files.catalog[0].path;
   }
 
+  for (const key of OWN_ENDPOINT_FIELDS) delete req.body[key];
   stampAuditFields(req.body, req, { isCreate: true });
   const product = await Product.create(req.body);
   logAdminCreate(req, {
@@ -436,11 +454,18 @@ export const updateProduct = asyncHandler(async (req, res, next) => {
       new ApiError(`No product found with id: ${req.params.id}`, 404),
     );
 
+  // These have their own endpoints with their own checks.
+  for (const key of OWN_ENDPOINT_FIELDS) delete req.body[key];
+  // A bundle's stock comes from its parts, and so does its price when it is a percentage off.
+  if (previous.bundleItems?.length) {
+    for (const key of ["stock", "isBundle", ...(previous.bundlePercent ? ["price"] : [])]) delete req.body[key];
+  }
   stampAuditFields(req.body, req);
   const product = await Product.findByIdAndUpdate(req.params.id, req.body, {
     new: true,
     runValidators: true,
   }).populate(productPopulate);
+  await syncBundles([product._id]);
 
   logAdminUpdate(req, {
     tab: "products",
@@ -460,6 +485,38 @@ export const updateProduct = asyncHandler(async (req, res, next) => {
 });
 
 /**
+ * @desc    Search texts, catalogue id and old addresses of a product
+ * @route   PUT /api/v1/products/:id/seo
+ * @access  Private (admin)
+ */
+export const updateProductSeo = asyncHandler(async (req, res, next) => {
+  const product = await Product.findById(req.params.id);
+  if (!product) return next(new ApiError(`No product found with id: ${req.params.id}`, 404));
+  const previous = product.toObject();
+
+  for (const field of SEO_TEXT_FIELDS) {
+    if (req.body[field] !== undefined) product.set(`seo.${field}`, String(req.body[field] ?? '').trim());
+  }
+  if (req.body.catalogId !== undefined) product.catalogId = String(req.body.catalogId ?? '').trim();
+  if (req.body.slugHistory !== undefined) {
+    const slugs = [...new Set(req.body.slugHistory.map((s) => String(s).trim().toLowerCase()))].filter(
+      (s) => s && s !== product.slug,
+    );
+    const taken = await Product.findOne({ slug: { $in: slugs } }).select('slug').lean();
+    if (taken) return next(new ApiError(`"${taken.slug}" is the address of another product`, 409));
+    product.slugHistory = slugs;
+  }
+  product.updatedBy = req.user._id;
+  await product.save();
+
+  logAdminUpdate(req, { tab: "products", resourceType: "product", doc: product, previous });
+  sendResponse(res, {
+    message: "Product SEO updated successfully",
+    data: { seo: product.seo, catalogId: product.catalogId, slug: product.slug, slugHistory: product.slugHistory },
+  });
+});
+
+/**
  * @desc    Delete product
  * @route   DELETE /api/v1/products/:id
  * @access  Private (admin)
@@ -472,6 +529,8 @@ export const deleteProduct = asyncHandler(async (req, res, next) => {
     );
 
   const productId = product._id;
+  const bundle = await Product.findOne({ "bundleItems.product": productId }).select("name").lean();
+  if (bundle) return next(new ApiError(`This product is part of the bundle "${bundle.name}". Remove it from there first.`, 409));
 
   logAdminDelete(req, {
     tab: "products",

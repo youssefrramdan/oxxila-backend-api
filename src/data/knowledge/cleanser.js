@@ -2,6 +2,7 @@ import { askDoctor, eyes, ing, l, packFirst, patchTest, q, t } from './build.js'
 
 export default {
   slug: 'oxxila-ultimate-bright-cleanser-200ml',
+  otherSlugs: ['oxxila-ultimate-bright-cleanser-250ml'], // the slug above also keys what was seeded before the size changed
   guide: {
     nameAr: 'الغسول',
     nameEn: 'Cleanser',
