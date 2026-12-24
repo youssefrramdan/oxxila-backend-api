@@ -23,6 +23,7 @@ import WithdrawalRequest from '../../models/WithdrawalRequest.js';
 import { SALE_FIELDS, isOwnOrder, isSelfSale, ownerOfSale, soldBy } from './attribution.js';
 import { capsOf, markMargin, rateLimit, shownRate, underCap } from './caps.js';
 import { demoSales, isDemoPartner } from './demo.js';
+import { givePrize } from './budget.js';
 import { addRow, isSettled, releaseDue, settleOpenOrders, settleOrder, settleTo, withOpenReturn, withoutRefused } from './ledger.js';
 import { memo } from './requestMemo.js';
 import { DAY, oid } from './shared.js';
@@ -198,9 +199,10 @@ export const recordOrderCommission = async (order) => {
       ...(rate < own + boost ? { cappedFrom: own + boost } : {}),
       ...(split ? { lines: split.lines, campaignBoost: split.campaignBoost } : {}),
     });
-    if (created && split) {
-      const { addBoostUsage } = await import('./campaigns/index.js');
-      await addBoostUsage(split.usage, 1);
+    if (split) {
+      const { addBoostUsage, finishSpentBoosts } = await import('./campaigns/index.js');
+      if (created) await finishSpentBoosts([...split.usage.keys()]);
+      else await addBoostUsage(split.usage, -1);
     }
     if (created) await markMargin(order, created, settings).catch((error) => logger.error(`Margin check failed for order ${order._id}: ${error.message}`));
     if (created) {
@@ -403,19 +405,25 @@ export const evaluatePartner = async (partnerId, { user = null } = {}) => {
         const mine = known.filter((a) => String(a.challenge) === String(challenge._id) && a.periodKey === win.key);
         for (const { index, slot, revive } of duePrizes(challenge.levels, progresses[i].live, mine)) {
           const { target, rewardType, value } = challenge.levels[index];
+          // Reached again after a cancellation dropped it in the same period → back to pending.
+          const back = () => ChallengeAward.updateOne({ _id: revive._id, status: 'cancelled' }, { $set: { status: 'pending', cancelledAt: null, rewardType, value } });
+          let isNew = false;
+          const give = async () => {
+            try {
+              await ChallengeAward.create({ partner: partner._id, challenge: challenge._id, periodKey: win.key, periodStart: win.start, periodEnd: win.end, level: slot, target, rewardType, value });
+              isNew = true;
+            } catch (error) {
+              // Another request gave the same prize a moment ago.
+              if (error?.code !== 11000) throw error;
+            }
+          };
+          // Sample partners show the prize and never use a real budget.
+          const free = (await isDemoPartner(partner._id)) ? { ...challenge, budget: null } : challenge;
+          if (!(await givePrize(free, { rewardType, value }, revive ? back : give))) continue;
           changed = true;
-          if (revive) {
-            // Reached again after a cancellation dropped it in the same period → back to pending.
-            await ChallengeAward.updateOne({ _id: revive._id, status: 'cancelled' }, { $set: { status: 'pending', cancelledAt: null, rewardType, value } });
-            continue;
-          }
-          try {
-            await ChallengeAward.create({ partner: partner._id, challenge: challenge._id, periodKey: win.key, periodStart: win.start, periodEnd: win.end, level: slot, target, rewardType, value });
+          if (isNew) {
             const { announceWin } = await import('./challenges.js');
             await announceWin(partner._id, challenge, win, index);
-          } catch (error) {
-            // Another request gave the same prize a moment ago.
-            if (error?.code !== 11000) throw error;
           }
         }
       }
@@ -552,6 +560,8 @@ export const runPartnerMaintenance = async () => {
   const ids = new Set([...partners.map((p) => String(p._id)), ...withPending.map(String)]);
   for (const id of ids) await evaluatePartner(id);
   await finishAwards();
+  const { finishContests } = await import('./contest.js');
+  await finishContests();
   const { reviewLevels } = await import('./levels.js');
   await reviewLevels();
   const { finalizeEndedRounds } = await import('./challenges.js');

@@ -32,6 +32,8 @@ const partnerApplicationSchema = new mongoose.Schema(
     contentType: text(200),
     ideas: text(1000),
     locale: { type: String, enum: ['ar', 'en'], default: 'ar' },
+    /** The version of the program terms they accepted by applying, and when. null = from before versions were kept. */
+    terms: { type: new mongoose.Schema({ version: String, acceptedAt: Date }, { _id: false }), default: null },
     status: { type: String, enum: APPLICATION_STATUSES, default: 'pending', index: true },
     rejectReason: text(400),
     /** Optional advice for next time, shown and emailed under the reason. */

@@ -6,12 +6,30 @@ import { inAudience } from './basics.js';
 
 // ── Boost commission ──
 
+/** Take up to `amount` from the budget of a boost campaign, in one write. Returns what was taken. */
+const takeBoost = async (id, budget, amount) => {
+  if (budget == null) {
+    await PartnerCampaign.updateOne({ _id: id }, { $inc: { 'boost.used': amount } });
+    return amount;
+  }
+  const used = { $ifNull: ['$boost.used', 0] };
+  const before = await PartnerCampaign.findOneAndUpdate(
+    { _id: id, kind: 'boost' },
+    [{ $set: { 'boost.used': { $cond: [{ $eq: [{ $ifNull: ['$boost.budget', null] }, null] }, { $add: [used, amount] }, { $max: [used, { $min: ['$boost.budget', { $add: [used, amount] }] }] }] } } }],
+    { returnDocument: 'before', updatePipeline: true }
+  ).lean();
+  if (!before) return 0;
+  const left = before.boost.budget == null ? Infinity : Math.max(0, before.boost.budget - (before.boost.used || 0));
+  return roundMoney(Math.min(amount, left));
+};
+
 /**
  * Boosted lines of an order. Returns null, or { lines, amount, campaignBoost, usage: Map(campaignId → extra EGP) }.
  * The commission base is split by line (line total minus its share of the discount); a line in a
  * running boost campaign that covers this partner gets `rate + extraRate` (the highest extra wins).
  * No line goes over `limit`, the owner's cap on this order (null = none).
- * An extra that would pass the campaign budget is cut to what is left.
+ * An extra that would pass the campaign budget is cut to what is left. `usage` is already taken from the budgets: the
+ * caller gives it back (`addBoostUsage(usage, -1)`) when the commission is not saved.
  */
 export const boostFor = async (order, ownerId, owner, settings, rate, limit = null) => {
   const room = limit == null ? Infinity : Math.max(0, limit - rate);
@@ -44,37 +62,40 @@ export const boostFor = async (order, ownerId, owner, settings, rate, limit = nu
     return { product: i.product, base: roundMoney(Math.max(0, total - share)), rate, campaign: null, extra: best.get(String(i.product)) };
   });
 
-  // Budget: cut each campaign's extra to what is left of it.
+  const usage = new Map();
+  // Budget: each campaign gives what it has left. It is taken here in one write, so two sales never share the same pounds.
   const wanted = new Map();
   for (const l of lines) if (l.extra) wanted.set(String(l.extra.campaign._id), (wanted.get(String(l.extra.campaign._id)) || 0) + (l.base * l.extra.extra) / 100);
   const factor = new Map();
   for (const [id, amount] of wanted) {
     const c = mine.find((x) => same(x._id, id));
-    const budget = c.boost.budget;
-    const left = budget == null ? Infinity : Math.max(0, budget - (c.boost.used || 0));
-    factor.set(id, amount > 0 ? Math.min(1, left / amount) : 0);
+    const taken = await takeBoost(id, c.boost.budget, roundMoney(amount));
+    if (taken > 0) usage.set(id, taken);
+    factor.set(id, amount > 0 ? Math.min(1, taken / roundMoney(amount)) : 0);
   }
-  const usage = new Map();
   let boosted = null;
   const out = lines.map((l) => {
     if (!l.extra) return { product: l.product, base: l.base, rate: l.rate, campaign: null };
     const id = String(l.extra.campaign._id);
-    const extraRate = roundMoney(l.extra.extra * (factor.get(id) ?? 0));
+    // Down to the cent, so a cut line never pays more than what was taken.
+    const extraRate = Math.floor(l.extra.extra * (factor.get(id) ?? 0) * 100 + 1e-6) / 100;
     if (extraRate <= 0) return { product: l.product, base: l.base, rate: l.rate, campaign: null };
-    usage.set(id, (usage.get(id) || 0) + (l.base * extraRate) / 100);
     boosted = boosted || l.extra.campaign._id;
     return { product: l.product, base: l.base, rate: roundMoney(l.rate + extraRate), campaign: l.extra.campaign._id };
   });
-  if (!boosted) return null;
+  if (!boosted) {
+    await addBoostUsage(usage, -1);
+    return null;
+  }
   return {
     lines: out,
     amount: roundMoney(out.reduce((n, l) => n + (l.base * l.rate) / 100, 0)),
     campaignBoost: boosted,
-    usage: new Map([...usage].map(([id, extra]) => [id, roundMoney(extra)])),
+    usage,
   };
 };
 
-/** Add (or take back, with a negative sign) the extra commission to each campaign; a used-up budget ends the campaign. */
+/** Add (or give back, with a negative sign) the extra commission of each campaign; a used-up budget ends the campaign. */
 export const addBoostUsage = async (usage, sign = 1) => {
   for (const [id, extra] of usage) {
     const c = await PartnerCampaign.findOneAndUpdate({ _id: id, kind: 'boost' }, { $inc: { 'boost.used': sign * extra } }, { returnDocument: 'after' });
@@ -85,7 +106,7 @@ export const addBoostUsage = async (usage, sign = 1) => {
 };
 
 export const finishBoostIfSpent = async (c) => {
-  if (c.status === 'running' && c.boost.budget != null && c.boost.used >= c.boost.budget) {
+  if (c.status === 'running' && c.boost.budget != null && c.boost.budget - c.boost.used < 0.01) {
     await PartnerCampaign.updateOne({ _id: c._id, status: 'running' }, { $set: { status: 'done', doneAt: new Date() } });
   }
 };
@@ -99,4 +120,9 @@ export const boostUsageOfRow = (row) => {
     if (extra > 0) usage.set(String(l.campaign), (usage.get(String(l.campaign)) || 0) + extra);
   }
   return usage;
+};
+
+/** After a sale: end the boost campaigns whose budget it finished. */
+export const finishSpentBoosts = async (ids) => {
+  for (const c of await PartnerCampaign.find({ _id: { $in: ids }, kind: 'boost', status: 'running' })) await finishBoostIfSpent(c);
 };

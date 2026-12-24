@@ -132,7 +132,7 @@ export const newMediaPath = (id, mime, now = new Date()) =>
   path.posix.join(String(now.getUTCFullYear()), String(now.getUTCMonth() + 1).padStart(2, '0'), `${id}${extOf(mime)}`);
 
 /** Move a temp upload to its final place and record it. Returns the MediaFile doc. */
-export const saveUpload = async (file, { kind, content = null, partner = null, task = { kind: 'none' }, uploadedBy = null, source, adsOk = false, limits = {} }) => {
+export const saveUpload = async (file, { kind, content = null, partner = null, task = { kind: 'none' }, uploadedBy = null, source, limits = {} }) => {
   checkUpload(file, kind, limits);
   const _id = new mongoose.Types.ObjectId();
   const rel = newMediaPath(_id, file.mimetype);
@@ -146,7 +146,7 @@ export const saveUpload = async (file, { kind, content = null, partner = null, t
     await fs.promises.rm(file.path, { force: true });
   }
   try {
-    return await MediaFile.create({ _id, kind, content, partner, task, originalName: String(file.originalname || '').slice(0, 200), mime: file.mimetype, size: file.size, path: rel, uploadedBy, source, adsOk });
+    return await MediaFile.create({ _id, kind, content, partner, task, originalName: String(file.originalname || '').slice(0, 200), mime: file.mimetype, size: file.size, path: rel, uploadedBy, source });
   } catch (error) {
     await fs.promises.rm(target, { force: true });
     throw error;

@@ -31,7 +31,6 @@ const mediaFileSchema = new Schema(
     durationSec: { type: Number, default: null },
     uploadedBy: { type: Schema.Types.ObjectId, ref: 'User', default: null },
     source: { type: String, enum: ['admin_upload', 'partner_upload', 'meta_download'], required: true },
-    adsOk: { type: Boolean, default: false },
   },
   { timestamps: true }
 );

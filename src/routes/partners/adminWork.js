@@ -1,6 +1,6 @@
 // src/routes/partners/adminWork.js — the team: challenges, campaigns and PR batches.
 import { Router } from 'express';
-import { body, query } from 'express-validator';
+import { body, param, query } from 'express-validator';
 import {
   cancelCampaign,
   cloneCampaign,
@@ -16,7 +16,9 @@ import {
   listEntries,
   openCampaign,
   reopenCampaign,
+  returnCampaign,
   sendResults as sendCampaignResults,
+  setCampaignBudget,
   updateCampaign,
 } from '../../controllers/partners/campaignsAdmin.controller.js';
 import {
@@ -29,6 +31,7 @@ import {
   hubRoundExport,
   hubRounds,
   hubUpdate,
+  setChallengeBudget,
 } from '../../controllers/partners/challenges.controller.js';
 import {
   cancelGift,
@@ -49,6 +52,8 @@ import {
   updateBatch,
   updateRequest,
 } from '../../controllers/partners/pr.controller.js';
+import { getContest, pickWinner, rateContent, saveContestSettings } from '../../controllers/partners/contest.controller.js';
+import { getFreeProducts, getWorkReview } from '../../controllers/partners/workReview.controller.js';
 import { requirePermission } from '../../middlewares/permission.middleware.js';
 import validate from '../../middlewares/validate.middleware.js';
 import { CHALLENGE_PERIODS } from '../../models/PartnerChallenge.js';
@@ -56,14 +61,34 @@ import {
   mongoId,
   idParam,
   optionalText,
+  budgetValidator,
   campaignValidator,
   inviteValidator,
   batchValidator,
   hubChallengeValidator,
 } from '../../validators/partners.validator.js';
-import { read, update, create, remove } from './guards.js';
+import { cRead, cUpdate, read, update, create, remove, pay } from './guards.js';
+import { isMonth } from '../../services/partners/contest.js';
 
 const router = Router();
+
+// What is promised now: budgets, approvals, held stock, free products
+router.get('/work-review', read, getWorkReview);
+router.get('/free-products', read, query('page').optional().toInt().isInt({ min: 1 }), query('partner').optional().isMongoId(), validate, getFreeProducts);
+
+// Best video of the month
+router.get('/contest', cRead, query('month').optional().custom(isMonth), validate, getContest);
+router.put(
+  '/contest/settings',
+  pay,
+  body('enabled').optional().isBoolean({ strict: true }),
+  body('prize').optional().toFloat().isFloat({ min: 1, max: 100000 }).withMessage('Write the prize in EGP'),
+  body('teamWeight').optional().toInt().isInt({ min: 0, max: 100 }).withMessage('A share is 0 to 100'),
+  validate,
+  saveContestSettings
+);
+router.post('/contest/:month/winner', pay, param('month').custom(isMonth), body('content').isMongoId(), validate, pickWinner);
+router.put('/content/:id/rating', cUpdate, mongoId('id'), body('stars').optional({ values: 'null' }).toInt().isInt({ min: 1, max: 5 }), validate, rateContent);
 
 // Challenges hub (phase 3)
 router.get('/challenge-hub', read, hubList);
@@ -73,7 +98,8 @@ router.get('/challenge-hub/rounds', read, query('challenge').optional().isMongoI
 router.get('/challenge-hub/rounds/:id', read, idParam, hubRoundDetail);
 router.get('/challenge-hub/rounds/:id/export', read, idParam, hubRoundExport);
 router.put('/challenge-hub/:id', update, idParam, hubChallengeValidator(true), hubUpdate);
-router.post('/challenge-hub/:id/pause', update, mongoId('id'), body('paused').isBoolean().toBoolean(), validate, hubPause);
+router.post('/challenge-hub/:id/pause', update, mongoId('id'), body('paused').isBoolean().toBoolean(), optionalText('note', 300), validate, hubPause);
+router.put('/challenge-hub/:id/budget', pay, budgetValidator, setChallengeBudget);
 router.delete('/challenge-hub/:id', requirePermission('partners', 'delete'), idParam, hubRemove);
 
 // Campaigns (phase 4)
@@ -85,6 +111,8 @@ router.delete('/campaigns/:id', remove, idParam, deleteCampaign);
 for (const [name, handler] of [['open', openCampaign], ['close', closeCampaign], ['reopen', reopenCampaign], ['cancel', cancelCampaign], ['finish', finishCampaign], ['clone', cloneCampaign]]) {
   router.post(`/campaigns/:id/${name}`, name === 'clone' ? create : update, idParam, handler);
 }
+router.post('/campaigns/:id/return', update, mongoId('id'), optionalText('note', 300), validate, returnCampaign);
+router.put('/campaigns/:id/budget', pay, budgetValidator, setCampaignBudget);
 router.get('/campaigns/:id/entries', read, mongoId('id'), query('sort').optional().isIn(['sales', 'tier', 'date', 'active']), query('page').optional().toInt().isInt({ min: 1 }), query('limit').optional().toInt().isInt({ min: 1, max: 200 }), validate, listEntries);
 router.put(
   '/campaigns/:id/entries/:entryId',

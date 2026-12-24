@@ -5,9 +5,11 @@
 // Contract: docs/partners-hub/plans/phase5-api.md §6. Writes need an active partner (routes add that).
 import asyncHandler from 'express-async-handler';
 import MediaFile from '../../models/MediaFile.js';
+import MediaUpload from '../../models/MediaUpload.js';
 import PartnerContent from '../../models/PartnerContent.js';
+import { MAX_FILE_MB, PIECE_BYTES, addPiece, dropUpload, openUpload, receivedOf, uploadState } from '../../services/mediaLibrary.js';
 import { langOf } from '../../services/partners/campaigns/index.js';
-import { addByPartner, cfg, confirmByPartner, notifyTeam, partnerOwnsFile, resubmitByPartner, settleWaiting, taskLabel } from '../../services/partners/content/content.js';
+import { addByPartner, cfg, confirmByPartner, notifyTeam, partnerMaySendFile, partnerOwnsFile, resubmitByPartner, settleWaiting, taskLabel } from '../../services/partners/content/content.js';
 import { backfillDeliveries, extendByPartner, loadTask, quitAfterReceipt, refreshDelivery, reportProblem } from '../../services/partners/content/delivery.js';
 import { deliveredList, hasTasks, myContent, taskCards, taskLabels } from '../../services/partners/content/serialize.js';
 import { checkUpload, receiveFiles, saveUpload, streamMedia, uploaded } from '../../services/partners/content/storage.js';
@@ -18,7 +20,6 @@ import ApiError from '../../utils/apiError.js';
 import sendResponse from '../../utils/apiResponse.js';
 
 const err = (message, status, code, details) => new ApiError(message, status, { code, ...(details ? { details } : {}) });
-const bool = (v) => v === true || v === 'true' || v === '1' || v === 1 || v === 'on';
 
 /** Multipart middleware for the partner routes. */
 export const partnerUpload = (fields) => receiveFiles(fields, getPartnerSettings);
@@ -99,7 +100,6 @@ export const addContent = asyncHandler(async (req, res) => {
     platform: b.platform,
     format: b.format,
     task: parseTaskField(b.task),
-    adsConsent: bool(b.adsConsent),
     files: { screenshot: uploaded(req, 'screenshot'), story: uploaded(req, 'story') },
     settings,
   });
@@ -126,6 +126,48 @@ export const resubmitContent = asyncHandler(async (req, res) => {
   const settings = await getPartnerSettings();
   await resubmitByPartner(c, { url: req.body?.url, screenshot: uploaded(req, 'screenshot'), settings });
   sendResponse(res, { message: 'Sent again', data: myContent(c.toObject(), await taskLabels([c])) });
+});
+
+// ── The video itself, as it left the phone. It arrives in pieces and carries on after a cut (services/mediaLibrary.js). ──
+
+const ownUpload = async (req) => {
+  const upload = await MediaUpload.findOne({ _id: req.params.id, uploadedBy: req.user._id, source: 'partner_upload' });
+  if (!upload) throw notFound();
+  return upload;
+};
+const uploadView = (upload, received) => ({ _id: upload._id, content: upload.content, name: upload.name, size: upload.size, received, pieceSize: PIECE_BYTES, done: false });
+
+/** @route POST /api/v1/partners/me/content/:id/file { name, size, mime, lastModified? } — starts, or goes on with the same file. */
+export const startFile = asyncHandler(async (req, res) => {
+  const c = await ownContent(req);
+  if (c.format !== 'reel') throw err('Only a video is sent here', 409, 'BAD_STATE');
+  const saved = c.file?.mediaFile ? await MediaFile.findById(c.file.mediaFile).select('source').lean() : null;
+  if (!partnerMaySendFile(c, saved)) throw err('The team already has this file', 409, 'FILE_SAVED');
+  const { name, size, mime, lastModified } = req.body;
+  const upload = await openUpload({ content: c._id, name, size, mime, lastModified, uploadedBy: req.user._id, source: 'partner_upload' });
+  // One file at a time for each content: another one they started is dropped.
+  for (const other of await MediaUpload.find({ content: c._id, uploadedBy: req.user._id, _id: { $ne: upload._id } }).select('_id').lean()) await dropUpload(other._id);
+  sendResponse(res, { statusCode: 201, message: 'Upload', data: { ...uploadView(upload, await receivedOf(upload._id)), maxMb: MAX_FILE_MB } });
+});
+
+/** @route GET /api/v1/partners/me/uploads/:id */
+export const fileState = asyncHandler(async (req, res) => {
+  const { upload, received, file } = await uploadState(req.params.id, req.user._id);
+  if (!upload && !file) throw notFound();
+  sendResponse(res, { message: 'Upload', data: upload ? uploadView(upload, received) : { _id: file._id, done: true } });
+});
+
+/** @route PUT /api/v1/partners/me/uploads/:id?offset= (raw bytes) */
+export const putFilePiece = asyncHandler(async (req, res) => {
+  const upload = await ownUpload(req);
+  const { received, file } = await addPiece(upload, Number(req.query.offset), req);
+  sendResponse(res, { message: file ? 'We have the original' : 'Piece saved', data: file ? { _id: file._id, done: true, received } : uploadView(upload, received) });
+});
+
+/** @route DELETE /api/v1/partners/me/uploads/:id */
+export const cancelFile = asyncHandler(async (req, res) => {
+  await dropUpload((await ownUpload(req))._id);
+  sendResponse(res, { message: 'Upload cancelled' });
 });
 
 /** @route POST /api/v1/partners/me/deliveries/:kind/:item/extend { reason? } */

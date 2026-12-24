@@ -104,6 +104,8 @@ const userSchema = new Schema(
           tierSeenAt: { type: Date, default: null },
           /** The partner closed the "you won" dialog of challenges at this time. */
           challengeSeenAt: { type: Date, default: null },
+          /** The last change of the terms they were told about. A notice only: what they accepted is on their application. */
+          termsNotice: { type: new Schema({ version: String, sentAt: Date }, { _id: false }), default: null },
           /** The dashboard tours they finished or skipped (constants/partnerTours.js). */
           toursSeen: { type: [String], default: () => [] },
           /** Stopped by the team: the code gives no commission, the money stays withdrawable. */

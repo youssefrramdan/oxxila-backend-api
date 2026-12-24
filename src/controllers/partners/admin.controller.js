@@ -327,7 +327,7 @@ export const getPartnerPage = asyncHandler(async (req, res) => {
     ]),
     CommissionTransaction.find({ partner: id, kind: 'order' }).sort({ createdAt: -1 }).limit(30).populate('buyer', 'name phone').populate('order', 'orderStatus deliveredAt customerName').lean(),
     monthlyDelivered(user._id),
-    PartnerApplication.findOne({ user: user._id, status: 'approved' }).sort({ createdAt: -1 }).select('instagram facebook whatsapp bestContent governorate reviewedAt interests area tiktok followers contentType ideas').populate('reviewedBy', 'name').lean(),
+    PartnerApplication.findOne({ user: user._id, status: 'approved' }).sort({ createdAt: -1 }).select('instagram facebook whatsapp bestContent governorate reviewedAt interests area tiktok followers contentType ideas terms').populate('reviewedBy', 'name').lean(),
     money ? WithdrawalRequest.find({ partner: id }).sort({ createdAt: -1 }).limit(20).select('amount status reference adminNote createdAt paidAt').lean() : [],
     ChallengeAward.countDocuments({ partner: id, status: { $in: ['pending', 'confirmed'] } }),
   ]);
@@ -359,6 +359,8 @@ export const getPartnerPage = asyncHandler(async (req, res) => {
       bestContent: application?.bestContent ?? '',
       approvedBy: application?.reviewedBy?.name ?? null,
       approvedAt: application?.reviewedAt ?? null,
+      /** Accepted when they applied, or told about later. Both null = from before the terms were kept. */
+      agreed: { version: application?.terms?.version ?? null, at: application?.terms?.acceptedAt ?? null, toldVersion: user.partner.termsNotice?.version ?? null, toldAt: user.partner.termsNotice?.sentAt ?? null },
       notes: user.partner.notes || '',
       locale: user.partner.locale || 'ar',
     },

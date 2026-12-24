@@ -99,7 +99,6 @@ export const moveNextRequests = async () => {
         product: offered ? old.product : null,
         format: old.format,
         idea: old.idea,
-        adsConsent: old.adsConsent,
         rating: old.rating,
         note: old.note,
         movedFrom: old.batch,

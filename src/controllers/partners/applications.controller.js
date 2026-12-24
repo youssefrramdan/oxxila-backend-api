@@ -5,6 +5,7 @@
 import asyncHandler from 'express-async-handler';
 import Coupon from '../../models/Coupon.js';
 import Order from '../../models/Order.js';
+import { TERMS_VERSION } from '../../constants/partnerTerms.js';
 import PartnerApplication from '../../models/PartnerApplication.js';
 import PartnerNotification from '../../models/PartnerNotification.js';
 import User from '../../models/User.js';
@@ -86,7 +87,7 @@ export const applyToProgram = asyncHandler(async (req, res) => {
 
   let application;
   try {
-    application = await PartnerApplication.create({ ...data, user: account._id });
+    application = await PartnerApplication.create({ ...data, user: account._id, terms: { version: TERMS_VERSION, acceptedAt: new Date() } });
   } catch (error) {
     if (error?.code === 11000) throw new ApiError('Your application is already being reviewed', 409, { code: 'PENDING' });
     throw error;

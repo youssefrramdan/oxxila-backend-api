@@ -43,11 +43,11 @@ const partnerTitle = (label, l) => label || (l === 'en' ? 'your task' : 'الم�
 /** Bell + email to the partner about a task or a content. Never throws. */
 export const noticeTo = (partnerId, type, params = {}, mail = () => ({})) => tell(partnerId, type, { params, mail: (l) => mail(l) });
 
-/** Email the team members who can update content (daily upload reminder, new problem, story vanishing). */
-export const notifyTeam = async (subject, lines, { path = '/partners/content' } = {}) => {
+/** Email the team members who can update content (upload reminder, new problem, story vanishing), or who hold another permission. */
+export const notifyTeam = async (subject, lines, { path = '/partners/content', permission = 'partnerContent' } = {}) => {
   try {
     const admins = await User.find({ role: 'admin' }).populate('adminRole', 'slug isSystem permissions').select('name email adminRole').lean();
-    const to = admins.filter((a) => a.email && userHasPermission(a, 'partnerContent', 'update'));
+    const to = admins.filter((a) => a.email && userHasPermission(a, permission, 'update'));
     for (const a of to) {
       try {
         await sendEmail({ email: a.email, ...teamNoteEmail({ name: a.name, subject, lines, path }) });
@@ -102,7 +102,6 @@ export const linkToTask = async (c, task, { match = 'none', push = true, now = n
   const delivery = await ensureDelivery(task);
   c.task = { kind: task.kind, ref: task.parent._id, item: task.doc._id };
   c.match = match;
-  c.adsConsent = true;
   if (push && !delivery.items.some((id) => same(id, c._id))) {
     c.late = Boolean(delivery.deliverBy && +now > +new Date(delivery.deliverBy));
     delivery.items.push(c._id);
@@ -174,7 +173,7 @@ const assertNew = async (parsed, partnerId, exceptId = null) => {
  * A partner adds a post (type 'post': a link) or a story (a file and/or a screenshot).
  * `files`: { screenshot, story } temp uploads. Returns the new content. Throws 400/409 with codes.
  */
-export const addByPartner = async ({ user, type, url, platform, format, task: taskField, adsConsent, files = {}, settings }) => {
+export const addByPartner = async ({ user, type, url, platform, format, task: taskField, files = {}, settings }) => {
   const limits = cfg(settings).limits ?? {};
   let parsed = null;
   let fmt;
@@ -201,7 +200,7 @@ export const addByPartner = async ({ user, type, url, platform, format, task: ta
   const saved = [];
   try {
     const taskRef = task ? { kind: task.kind, ref: task.parent._id } : { kind: 'none' };
-    const base = { content: _id, partner: user._id, task: taskRef, uploadedBy: user._id, source: 'partner_upload', adsOk: task ? true : Boolean(adsConsent), limits };
+    const base = { content: _id, partner: user._id, task: taskRef, uploadedBy: user._id, source: 'partner_upload', limits };
     const screenshot = files.screenshot ? await saveUpload(files.screenshot, { ...base, kind: 'screenshot' }) : null;
     if (screenshot) saved.push(screenshot._id);
     const storyFile = files.story ? await saveUpload(files.story, { ...base, kind: 'story' }) : null;
@@ -221,7 +220,6 @@ export const addByPartner = async ({ user, type, url, platform, format, task: ta
       screenshot: screenshot?._id ?? null,
       storyFile: storyFile?._id ?? null,
       status: 'in_review',
-      adsConsent: Boolean(adsConsent),
     });
     addHistory(c, 'in_review', user._id);
     if (task) await linkToTask(c, task, { match: 'none', push: true, now });
@@ -363,7 +361,6 @@ export const confirmByPartner = async (c, { answer, task: taskField }) => {
   } else {
     c.task = { kind: 'none', ref: null, item: null };
     c.match = 'none';
-    c.adsConsent = false;
   }
   await c.save();
   if (task) await refreshDelivery(task);
@@ -434,7 +431,7 @@ export const resubmitByPartner = async (c, { url, screenshot, settings }) => {
   }
   let fresh = null;
   if (screenshot) {
-    fresh = await saveUpload(screenshot, { kind: 'screenshot', content: c._id, partner: c.partner, task: c.task?.kind && c.task.kind !== 'none' ? { kind: c.task.kind, ref: c.task.ref } : { kind: 'none' }, uploadedBy: c.partner, source: 'partner_upload', adsOk: c.adsConsent, limits });
+    fresh = await saveUpload(screenshot, { kind: 'screenshot', content: c._id, partner: c.partner, task: c.task?.kind && c.task.kind !== 'none' ? { kind: c.task.kind, ref: c.task.ref } : { kind: 'none' }, uploadedBy: c.partner, source: 'partner_upload', limits });
     const old = c.screenshot;
     c.screenshot = fresh._id;
     if (old) await removeMedia([old]).catch(() => {});
@@ -471,7 +468,7 @@ export const tryMetaDownload = async (c, settings) => {
     if (Number(res.headers.get('content-length') || 0) > maxMb * 1024 * 1024) return null;
     const buffer = Buffer.from(await res.arrayBuffer());
     if (buffer.length > maxMb * 1024 * 1024) return null;
-    return await saveBuffer(buffer, mime, { kind: 'content', content: c._id, partner: c.partner, task: c.task?.kind && c.task.kind !== 'none' ? { kind: c.task.kind, ref: c.task.ref } : { kind: 'none' }, uploadedBy: null, source: 'meta_download', adsOk: c.adsConsent, limits: cfg(settings).limits ?? {} });
+    return await saveBuffer(buffer, mime, { kind: 'content', content: c._id, partner: c.partner, task: c.task?.kind && c.task.kind !== 'none' ? { kind: c.task.kind, ref: c.task.ref } : { kind: 'none' }, uploadedBy: null, source: 'meta_download', limits: cfg(settings).limits ?? {} });
   } catch {
     return null;
   }
@@ -484,14 +481,14 @@ const copyStoryFile = async (c, settings) => {
     const story = await MediaFile.findById(c.storyFile);
     if (!story) return null;
     const task = c.task?.kind && c.task.kind !== 'none' ? { kind: c.task.kind, ref: c.task.ref } : { kind: 'none' };
-    return await copyMedia(story, { kind: 'content', content: c._id, partner: c.partner, task, uploadedBy: null, source: 'partner_upload', adsOk: c.adsConsent, limits: { ...(cfg(settings ?? {}).limits ?? {}), imageMb: 1e6, videoMb: 1e6 } });
+    return await copyMedia(story, { kind: 'content', content: c._id, partner: c.partner, task, uploadedBy: null, source: 'partner_upload', limits: { ...(cfg(settings ?? {}).limits ?? {}), imageMb: 1e6, videoMb: 1e6 } });
   } catch (error) {
     logger.error(`Could not copy the story file of ${c._id}: ${error.message}`);
     return null;
   }
 };
 
-const fileWith = (c, patch) => ({ state: c.file?.state ?? 'none', mediaFile: c.file?.mediaFile ?? null, taskAt: c.file?.taskAt ?? null, notNeededBy: c.file?.notNeededBy ?? null, ...patch });
+const fileWith = (c, patch) => ({ state: c.file?.state ?? 'none', mediaFile: c.file?.mediaFile ?? null, taskAt: c.file?.taskAt ?? null, notNeededBy: c.file?.notNeededBy ?? null, mark: c.file?.mark ?? null, askedAt: c.file?.askedAt ?? null, ...patch });
 
 export const approveContent = async (c, { by, saveFile = true, settings = null }) => {
   mustBe(c, ['in_review', 'changes']);
@@ -603,8 +600,9 @@ export const assignOwner = async (c, { partnerId, remember, by }) => {
 
 export const notPartner = async (c, { by }) => rejectContent(c, { by, note: 'Not a partner' });
 
-/** Admin edits: stats (become manual), format, relink. */
-export const editContent = async (c, { stats, task, format }) => {
+/** Admin edits: stats (become manual), format, products, relink. */
+export const editContent = async (c, { stats, task, format, products }) => {
+  if (products !== undefined) c.products = products;
   if (stats) {
     const merged = mergeStats(c.stats, c.statsSource, stats, 'manual');
     c.stats = merged.stats;
@@ -629,7 +627,7 @@ export const editContent = async (c, { stats, task, format }) => {
       c.task = { kind: 'none', ref: null, item: null };
       c.match = 'none';
     }
-    await MediaFile.updateMany({ content: c._id }, { $set: { adsOk: c.adsConsent, task: c.task.kind === 'none' ? { kind: 'none' } : { kind: c.task.kind, ref: c.task.ref } } });
+    await MediaFile.updateMany({ content: c._id }, { $set: { task: c.task.kind === 'none' ? { kind: 'none' } : { kind: c.task.kind, ref: c.task.ref } } });
   }
   await c.save();
   return c;
@@ -648,16 +646,39 @@ export const deleteContent = async (c) => {
 };
 
 const CAN_TAKE_FILE = ['approved', 'in_review', 'changes'];
+
+/**
+ * May the partner send the video itself? While nothing is saved, in place of a copy taken from the platform, or when
+ * the team asked for the original. A file the team chose is never replaced by them otherwise.
+ */
+export const partnerMaySendFile = (c, saved) => CAN_TAKE_FILE.includes(c.status) && (Boolean(c.file?.askedAt) || c.file?.state !== 'saved' || saved?.source === 'meta_download');
+
+/** Ask the partner for the file as it left their phone. */
+export const askOriginal = async (c) => {
+  if (!CAN_TAKE_FILE.includes(c.status) || !c.partner || c.format !== 'reel') throw err('This content cannot take a video now', 409, 'BAD_STATE', { status: c.status });
+  c.file = fileWith(c, { askedAt: new Date() });
+  await c.save();
+  await noticeTo(c.partner, 'originalAsked', { contentId: String(c._id), format: c.format }, () => ({ format: c.format, url: c.url }));
+  return c;
+};
+
+/** The team watched the file: is a platform's mark on it? */
+export const markFile = async (c, mark) => {
+  if (c.file?.state !== 'saved') throw err('There is no file yet', 409, 'BAD_STATE');
+  c.file = fileWith(c, { mark });
+  await c.save();
+  return c;
+};
 /** The content, if it can take a file now; otherwise null. */
 export const contentForFile = (id) => PartnerContent.findOne({ _id: id, status: { $in: CAN_TAKE_FILE } });
 
 /** What a library file keeps of the content it belongs to. */
-export const fileFields = (c) => ({ kind: 'content', content: c._id, partner: c.partner, task: c.task?.kind && c.task.kind !== 'none' ? { kind: c.task.kind, ref: c.task.ref } : { kind: 'none' }, adsOk: c.adsConsent });
+export const fileFields = (c) => ({ kind: 'content', content: c._id, partner: c.partner, task: c.task?.kind && c.task.kind !== 'none' ? { kind: c.task.kind, ref: c.task.ref } : { kind: 'none' } });
 
 /** Make a saved file the content's file. A file it replaces is removed, and products that showed it show the new one. */
 export const useFile = async (c, media) => {
   const old = c.file?.mediaFile;
-  c.file = fileWith(c, { state: 'saved', mediaFile: media._id, taskAt: c.file?.taskAt ?? new Date(), notNeededBy: null });
+  c.file = fileWith(c, { state: 'saved', mediaFile: media._id, taskAt: c.file?.taskAt ?? new Date(), notNeededBy: null, mark: null, askedAt: null });
   await c.save();
   if (old && !same(old, media._id)) {
     await Product.updateMany({ 'videos.file': old }, { $set: { 'videos.$[video].file': media._id } }, { arrayFilters: [{ 'video.file': old }] });
@@ -705,7 +726,7 @@ export const addByAdmin = async ({ by, partnerId, url, platform, format, task: t
   const saved = [];
   try {
     const taskRef = task ? { kind: task.kind, ref: task.parent._id } : { kind: 'none' };
-    const base = { content: _id, partner: partnerId, task: taskRef, uploadedBy: by, source: 'admin_upload', adsOk: Boolean(task), limits };
+    const base = { content: _id, partner: partnerId, task: taskRef, uploadedBy: by, source: 'admin_upload', limits };
     const screenshot = files.screenshot ? await saveUpload(files.screenshot, { ...base, kind: 'screenshot' }) : null;
     if (screenshot) saved.push(screenshot._id);
     const library = files.file ? await saveUpload(files.file, { ...base, kind: 'content' }) : null;

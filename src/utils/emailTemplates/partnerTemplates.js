@@ -331,6 +331,42 @@ export const contentChangesEmail = ({ locale = 'ar', name, title, note, format }
   });
 };
 
+/** The team needs the video itself. */
+export const originalAskedEmail = ({ locale = 'ar', name, format, url }) => {
+  const en = locale === 'en';
+  const who = esc(firstName(name));
+  return mail(en ? 'Send us the original video' : 'محتاجين الفيديو الأصلي', {
+    locale,
+    foot: FOOT.ask[locale],
+    body: `${h1(en ? `${who}, can you send the original?` : `يا ${who}، ممكن تبعت النسخة الأصلية؟`)}${p(en ? `We need your ${formatName(format, en)} as it is on your phone: full quality, with no app logo on it.` : `محتاجين ${formatName(format, en)} زي ما هو على موبايلك: بالجودة الكاملة ومن غير علامة أي تطبيق.`)}${url ? p(`<a href="${esc(url)}">${esc(url)}</a>`) : ''}${button(en ? 'Send the video' : 'ابعت الفيديو', dashUrl('/deliveries'))}${small(en ? 'Pick the file from your photos, not a copy saved from the app.' : 'اختار الملف من صور الموبايل، مش نسخة متحملة من التطبيق.')}`,
+  });
+};
+
+const monthName = (month, en) => new Intl.DateTimeFormat(en ? 'en' : 'ar-EG-u-nu-latn', { month: 'long', year: 'numeric', timeZone: 'UTC' }).format(new Date(`${month}-01T00:00:00Z`));
+
+/** Best video of the month. */
+export const contestWonEmail = ({ locale = 'ar', name, month, prize }) => {
+  const en = locale === 'en';
+  const who = esc(firstName(name));
+  const n = Number(prize).toLocaleString('en');
+  return mail(en ? 'Your video is the best of the month' : 'فيديوك أفضل فيديو في الشهر', {
+    locale,
+    foot: FOOT.ask[locale],
+    body: `${h1(en ? `Congrats ${who}, you won` : `مبروك يا ${who}، كسبت`)}${p(en ? `Your video is the best of ${monthName(month, en)}. <b>${n} EGP</b> is in your wallet now.` : `فيديوك طلع أفضل فيديو في ${monthName(month, en)}، و<b>${n} ج</b> نزلوا في محفظتك.`)}${button(en ? 'Open my money' : 'افتح فلوسي', dashUrl('/money'))}`,
+  });
+};
+
+/** The program terms changed. It informs; it does not ask for anything. */
+export const termsUpdatedEmail = ({ locale = 'ar', name }) => {
+  const en = locale === 'en';
+  const who = esc(firstName(name));
+  return mail(en ? 'We updated the partner program terms' : 'حدّثنا شروط برنامج الشركاء', {
+    locale,
+    foot: FOOT.ask[locale],
+    body: `${h1(en ? 'The program terms are clearer now' : 'شروط البرنامج بقت أوضح')}${p(en ? `Hi ${who}, content you send us as a partner can be republished by Oxxila and used in its paid ads, with no end date.` : `أهلاً ${who}، المحتوى اللي بتبعته لنا كشريك، أوكسيلا تقدر تعيد نشره وتستخدمه في إعلاناتها المدفوعة، من غير مدة محددة.`)}${p(en ? 'If you have a question or do not agree, reply to this email and we will talk.' : 'لو عندك سؤال أو مش موافق، رد على الإيميل ده ونتكلم.')}${button(en ? 'Read the terms' : 'اقرا الشروط', `${clientUrl()}/terms`)}`,
+  });
+};
+
 /** "N days left" for a delivery. */
 export const deliveryReminderEmail = ({ locale = 'ar', name, title, deliverBy, daysLeft = 3 }) => {
   const en = locale === 'en';

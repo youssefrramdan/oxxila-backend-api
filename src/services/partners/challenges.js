@@ -10,6 +10,7 @@ import Order from '../../models/Order.js';
 import PartnerChallenge from '../../models/PartnerChallenge.js';
 import User from '../../models/User.js';
 import { SALE_FIELDS, isSelfSale, ownerOfSale, soldBy } from './attribution.js';
+import { challengeSpend, isSpent } from './budget.js';
 import { demoPartnerIds, demoSales, realPartners } from './demo.js';
 import { withoutRefused } from './ledger.js';
 import { DELIVERED, commissionBase, firstOrders, getPartnerSettings, measure, periodWindow, roundMoney, LIVE_ORDER } from './program.js';
@@ -257,6 +258,7 @@ export const partnerItem = async (user, challenge, settings, now = new Date()) =
     reached: progress.live >= lv.target,
     award: awards.find((a) => stepOf(challenge.levels, a) === i && a.status !== 'cancelled')?.status ?? null, // 'pending' | 'confirmed' | null
   }));
+  const limited = challenge.budget?.cash != null || challenge.budget?.points != null;
   const next = levels.find((l) => !l.reached) ?? null;
   const goal = (next ?? levels.at(-1)).target;
   let state = 'notStarted';
@@ -282,6 +284,8 @@ export const partnerItem = async (user, challenge, settings, now = new Date()) =
     missing: next ? roundMoney(Math.max(0, goal - progress.live)) : 0,
     percent: Math.min(100, Math.round((progress.live / goal) * 100)),
     state,
+    /** Its prizes ran out: what was won is paid, nothing new can be. */
+    spent: limited ? isSpent(challenge, (await challengeSpend([challenge._id])).get(String(challenge._id))) : false,
     roundKey: win.key,
     startsAt: win.start,
     endsAt: win.end,

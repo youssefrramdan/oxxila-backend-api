@@ -28,7 +28,6 @@ const requestSchema = new Schema(
       ),
       default: () => ({}),
     },
-    adsConsent: { type: Boolean, default: false },
     rating: { type: String, enum: ['strong', 'good', 'weak', null], default: null },
     note: { type: String, trim: true, maxlength: 300, default: '' },
     decision: { type: String, enum: ['accepted', 'next', 'declined', null], default: null },

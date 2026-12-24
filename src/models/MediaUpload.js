@@ -18,6 +18,8 @@ const mediaUploadSchema = new Schema(
     width: { type: Number, default: null },
     height: { type: Number, default: null },
     durationSec: { type: Number, default: null },
+    /** Sent by the team, or by the partner whose content it is. */
+    source: { type: String, enum: ['admin_upload', 'partner_upload'], default: 'admin_upload' },
     uploadedBy: { type: Schema.Types.ObjectId, ref: 'User', required: true, index: true },
     /** Last time a piece arrived. Abandoned uploads are cleared by it. */
     lastPieceAt: { type: Date, default: Date.now, index: true },

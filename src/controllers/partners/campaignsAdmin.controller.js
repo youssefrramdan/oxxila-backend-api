@@ -8,25 +8,29 @@ import CampaignEntry from '../../models/CampaignEntry.js';
 import CommissionTransaction from '../../models/CommissionTransaction.js';
 import PartnerCampaign from '../../models/PartnerCampaign.js';
 import User from '../../models/User.js';
+import { assertCampaignBudget, choosing, placesHeld } from '../../services/partners/budget.js';
+import { notifyTeam } from '../../services/partners/content/content.js';
 import { standing } from '../../services/partners/ledger.js';
 import { assertBundleStock, assertReadyToOpen, campaignCard, campaignCounts, loadProducts, mayApply, notifyOpened, orderBriefs, partnerRefs, payEntry, placesTaken, productRef, releaseOrder, sendCampaignResults, stockNumbers, tell, campaignParams } from '../../services/partners/campaigns/index.js';
 import { forceDone, loadTask } from '../../services/partners/content/delivery.js';
 import { tierIndex, sortedTiers } from '../../services/partners/levels.js';
-import { canSeePartnerMoney } from '../../services/partners/permissions.js';
+import { canDecidePayouts, canSeePartnerMoney } from '../../services/partners/permissions.js';
 import { getPartnerSettings, isPartner, roundMoney } from '../../services/partners/program.js';
 import { pick } from '../../services/partners/shared.js';
-import { recordAdminActivity } from '../../utils/adminActivity.js';
-import { userHasPermission } from '../../utils/adminRole.js';
+import { diffFields, recordAdminActivity } from '../../utils/adminActivity.js';
 import ApiError from '../../utils/apiError.js';
 import sendResponse from '../../utils/apiResponse.js';
 import { assertPrStock, holdPrStock } from '../../utils/prOrders.js';
 
-const FIELDS = ['kind', 'titleAr', 'titleEn', 'descAr', 'descEn', 'goalAr', 'goalEn', 'dos', 'donts', 'coverImage', 'exampleUrl', 'content', 'sales', 'boost', 'places', 'reward', 'audience', 'minTier', 'partners', 'applyUntil', 'resultAt', 'shipAt', 'startsAt', 'endsAt'];
+const FIELDS = ['kind', 'titleAr', 'titleEn', 'descAr', 'descEn', 'goalAr', 'goalEn', 'dos', 'donts', 'coverImage', 'exampleUrl', 'content', 'sales', 'boost', 'places', 'reward', 'budget', 'audience', 'minTier', 'partners', 'applyUntil', 'resultAt', 'shipAt', 'startsAt', 'endsAt'];
 const TEXT = ['titleAr', 'titleEn', 'descAr', 'descEn', 'goalAr', 'goalEn', 'dos', 'donts', 'coverImage', 'exampleUrl'];
 const DATES = ['applyUntil', 'resultAt', 'shipAt', 'startsAt', 'endsAt'];
 const AUDIENCE = ['audience', 'minTier', 'partners'];
-const log = (req, action, c, summary) => recordAdminActivity(req, { tab: 'partners', action, resourceType: 'partnerCampaign', resourceId: c._id, resourceLabel: c.titleEn, summary });
-const canSetMoney = (req) => userHasPermission(req.user, 'partnerPayouts', 'update');
+const log = (req, action, c, summary, changes = null) => recordAdminActivity(req, { tab: 'partners', action, resourceType: 'partnerCampaign', resourceId: c._id, resourceLabel: c.titleEn, summary, changes });
+/** Who may set money and approve a campaign before it goes live. */
+const canSetMoney = canDecidePayouts;
+/** What a campaign can cost, for the activity log. */
+const terms = (c) => ({ places: c.places ?? null, cash: c.reward?.cash ?? null, products: (c.reward?.bundle ?? []).map((b) => `${b.product} × ${b.qty}`).join(', '), budgetCash: c.kind === 'boost' ? c.boost?.budget ?? null : c.budget?.cash ?? null, budgetUnits: c.budget?.units ?? null, extraRate: c.boost?.extraRate ?? null, endsAt: c.endsAt ? new Date(c.endsAt).toISOString() : null });
 const clamp = (text, n) => String(text || '').slice(0, n);
 
 const find = async (id) => {
@@ -86,6 +90,8 @@ const listItem = (c, { counts, products, left, money, tasks }) => ({
   need: need(c),
   held: heldFor(c, left),
   tasks: tasks?.get(String(c._id)) ?? NO_TASKS,
+  approval: c.approval ? { state: c.approval.state, askedAt: c.approval.askedAt, note: c.approval.note } : null,
+  ...(money ? { budget: { cash: (c.kind === 'boost' ? c.boost.budget : c.budget?.cash) ?? null, units: c.budget?.units ?? null } } : {}),
   applyUntil: c.applyUntil ?? null,
   resultAt: c.resultAt ?? null,
   startsAt: c.startsAt ?? null,
@@ -142,6 +148,7 @@ const applyBody = async (req, c, body) => {
   const patch = pick(body, FIELDS);
   let allowed;
   if (c.status === 'draft') allowed = FIELDS;
+  else if (c.status === 'review') throw new ApiError('This campaign waits for approval. Take it back to a draft to change it', 409, { code: 'IN_REVIEW' });
   else if (c.status === 'open' || c.status === 'closed') allowed = [...TEXT, ...DATES, 'places', ...AUDIENCE];
   else if (c.status === 'running') allowed = c.kind === 'boost' ? [...TEXT, 'endsAt', ...AUDIENCE] : TEXT;
   else throw new ApiError(`A ${c.status} campaign cannot be edited`, 409, { code: 'NOT_EDITABLE' });
@@ -152,6 +159,10 @@ const applyBody = async (req, c, body) => {
   if (!money) {
     if (patch.reward) patch.reward = { ...patch.reward, cash: c.reward?.cash ?? 0 };
     if (patch.boost) patch.boost = { ...patch.boost, budget: c.boost?.budget ?? null };
+    delete patch.budget;
+    // What was approved is what runs: a live campaign grows only with the same right.
+    const longer = c.status === 'running' && patch.endsAt && c.endsAt && +new Date(patch.endsAt) > +new Date(c.endsAt);
+    if (c.status !== 'draft' && ((patch.places ?? 0) > (c.places ?? 0) || longer)) throw new ApiError('Someone who approves money has to make it bigger or longer', 403, { code: 'NEEDS_APPROVAL' });
   }
   if (patch.boost) patch.boost = { ...patch.boost, used: c.boost?.used ?? 0 };
   const kind = patch.kind ?? c.kind;
@@ -165,7 +176,7 @@ const applyBody = async (req, c, body) => {
     }
   }
   if (patch.places != null && c.status !== 'draft') {
-    const accepted = await CampaignEntry.countDocuments({ campaign: c._id, $or: [{ status: { $in: ['accepted', 'done', 'invited'] } }, { status: 'applied', decision: 'accepted' }] });
+    const accepted = await placesHeld(c._id);
     if (patch.places < accepted) throw new ApiError('There are more chosen partners than places', 409, { code: 'PLACES_BELOW_ACCEPTED', details: { accepted } });
   }
   if (patch.audience === 'some' && !(patch.partners ?? c.partners).length) throw new ApiError('Choose at least one partner', 400, { code: 'NO_PARTNERS' });
@@ -181,7 +192,7 @@ const applyBody = async (req, c, body) => {
 export const listCampaigns = asyncHandler(async (req, res) => {
   const money = canSeePartnerMoney(req);
   const { status = 'active', kind } = req.query;
-  const filter = { ...(kind ? { kind } : {}), ...(status === 'active' ? { status: { $in: ['draft', 'open', 'closed', 'running'] } } : status === 'done' ? { status: { $in: ['done', 'cancelled'] } } : {}) };
+  const filter = { ...(kind ? { kind } : {}), ...(status === 'active' ? { status: { $in: ['draft', 'review', 'open', 'closed', 'running'] } } : status === 'done' ? { status: { $in: ['done', 'cancelled'] } } : {}) };
   const rows = await PartnerCampaign.find(filter).sort({ createdAt: -1 }).lean();
   const ctx = await context(rows, money);
   sendResponse(res, { message: 'Campaigns', data: { rows: rows.map((c) => listItem(c, { counts: ctx.counts.get(String(c._id)), products: ctx.products, left: ctx.left, money, tasks: ctx.tasks })) } });
@@ -203,19 +214,48 @@ export const getCampaign = asyncHandler(async (req, res) => {
   sendResponse(res, { message: 'Campaign', data });
 });
 
-/** Open: draft → open (boost: running). Checks the fields and the PR stock, then tells the partners. */
-const doOpen = async (c) => {
+/** Everything a campaign needs before it is approved: its fields, a budget that covers it, and stock. */
+const assertCanOpen = async (c) => {
   assertReadyToOpen(c);
+  assertCampaignBudget(c);
   if (c.kind !== 'boost') await assertBundleStock(c);
+};
+
+/** Open: draft or waiting → open (boost: running). Checks it, holds the PR stock, then tells the partners. */
+const doOpen = async (c, req) => {
+  await assertCanOpen(c);
+  const { status: before, approval } = c;
+  c.approval = { state: 'approved', askedBy: approval?.askedBy ?? null, askedAt: approval?.askedAt ?? null, by: req.user._id, at: new Date() };
   c.status = c.kind === 'boost' ? 'running' : 'open';
   c.openedAt = new Date();
   await c.save();
   await holdPrStock((c.reward?.bundle ?? []).map((b) => b.product), async () => {
-    c.status = 'draft';
+    c.status = before;
+    c.approval = approval;
     c.openedAt = null;
     await c.save();
   });
   void notifyOpened(c.toObject());
+};
+
+/** Without the right to approve money, «open» sends the campaign to those who have it. */
+const askApproval = async (c, req) => {
+  await assertCanOpen(c);
+  c.status = 'review';
+  c.approval = { state: 'waiting', askedBy: req.user._id, askedAt: new Date() };
+  await c.save();
+  void notifyTeam(`حملة مستنية اعتماد: ${c.titleAr}`, [`${req.user.name} جهّز حملة «${c.titleAr}» ومستنية اعتمادك قبل ما تتفتح للشركاء.`], { path: `/partners/campaigns/${c._id}`, permission: 'partnerPayouts' });
+};
+const openOrAsk = async (c, req) => {
+  if (canSetMoney(req)) await doOpen(c, req);
+  else await askApproval(c, req);
+  return c.status !== 'review';
+};
+
+/** One change at a time: two approvals, or an edit during one, never mix. */
+const alone = async (req, fn) => {
+  await find(req.params.id);
+  return choosing(req.params.id, fn);
 };
 
 /** @route POST /api/v1/partners/campaigns[?open=1] */
@@ -226,7 +266,7 @@ export const createCampaign = asyncHandler(async (req, res) => {
   await c.save();
   if (req.query.open === '1' || req.query.open === 'true') {
     try {
-      await doOpen(c);
+      await openOrAsk(c, req);
     } catch (error) {
       await c.deleteOne();
       throw error;
@@ -237,15 +277,17 @@ export const createCampaign = asyncHandler(async (req, res) => {
 });
 
 /** @route PUT /api/v1/partners/campaigns/:id */
-export const updateCampaign = asyncHandler(async (req, res) => {
+export const updateCampaign = asyncHandler((req, res) => alone(req, async () => {
   const c = await find(req.params.id);
+  const before = terms(c);
   const patch = await applyBody(req, c, req.body);
   Object.assign(c, patch);
+  if (!['draft', 'cancelled', 'done'].includes(c.status)) assertCampaignBudget(c);
   if (['open', 'closed'].includes(c.status) && c.kind !== 'boost' && (patch.places != null || patch.reward)) await assertBundleStock(c);
   await c.save();
-  log(req, 'update', c, `Updated campaign "${c.titleEn}"`);
+  log(req, 'update', c, `Updated campaign "${c.titleEn}"`, diffFields(before, terms(c)));
   sendResponse(res, { message: 'Campaign saved', data: await view(c.toObject(), canSeePartnerMoney(req), true) });
-});
+}));
 
 /** @route DELETE /api/v1/partners/campaigns/:id — drafts only. */
 export const deleteCampaign = asyncHandler(async (req, res) => {
@@ -257,14 +299,49 @@ export const deleteCampaign = asyncHandler(async (req, res) => {
   sendResponse(res, { message: 'Campaign deleted' });
 });
 
-/** @route POST /api/v1/partners/campaigns/:id/open */
-export const openCampaign = asyncHandler(async (req, res) => {
+/** @route POST /api/v1/partners/campaigns/:id/open — opens or approves it; from someone who cannot approve money, asks for the approval. */
+export const openCampaign = asyncHandler((req, res) => alone(req, async () => {
   const c = await find(req.params.id);
-  if (c.status !== 'draft') throw badState(c, 'open');
-  await doOpen(c);
-  log(req, 'activate', c, `Opened campaign "${c.titleEn}"`);
-  sendResponse(res, { message: 'Campaign opened', data: await view(c.toObject(), canSeePartnerMoney(req), true) });
-});
+  if (c.status === 'review' && !canSetMoney(req)) throw new ApiError('This campaign waits for approval', 409, { code: 'IN_REVIEW' });
+  if (!['draft', 'review'].includes(c.status)) throw badState(c, 'open');
+  const approving = c.status === 'review';
+  const opened = await openOrAsk(c, req);
+  log(req, opened ? 'activate' : 'update', c, `${!opened ? 'Sent for approval' : approving ? 'Approved and opened' : 'Opened'} campaign "${c.titleEn}"`, opened ? { approved: { from: null, to: terms(c) } } : null);
+  sendResponse(res, { message: opened ? 'Campaign opened' : 'Sent for approval', data: await view(c.toObject(), canSeePartnerMoney(req), true) });
+}));
+
+/** @route POST /api/v1/partners/campaigns/:id/return { note? } — a waiting campaign goes back to a draft. */
+export const returnCampaign = asyncHandler((req, res) => alone(req, async () => {
+  const c = await find(req.params.id);
+  if (c.status !== 'review') throw badState(c, 'go back to a draft');
+  c.status = 'draft';
+  // Taken back by the team, or sent back by whoever approves with what to change.
+  c.approval = canSetMoney(req) ? { state: 'returned', askedBy: c.approval?.askedBy ?? null, askedAt: c.approval?.askedAt ?? null, by: req.user._id, at: new Date(), note: clamp(req.body?.note, 300) } : null;
+  await c.save();
+  log(req, 'update', c, `Sent campaign "${c.titleEn}" back to a draft`);
+  sendResponse(res, { message: 'Back to a draft', data: await view(c.toObject(), canSeePartnerMoney(req), true) });
+}));
+
+/** @route PUT /api/v1/partners/campaigns/:id/budget { cash?, units? } — any time before it ends. */
+export const setCampaignBudget = asyncHandler((req, res) => alone(req, async () => {
+  const c = await find(req.params.id);
+  if (['done', 'cancelled'].includes(c.status)) throw badState(c, 'change its budget');
+  const before = terms(c);
+  const { cash = null, units = null } = req.body;
+  if (c.kind === 'boost') {
+    const used = c.boost.used || 0;
+    if (cash != null && cash < used) throw new ApiError('More than that is already used', 409, { code: 'BELOW_USED', details: { used } });
+    // Only this field: a sale may add to `used` at this moment.
+    await PartnerCampaign.updateOne({ _id: c._id }, { $set: { 'boost.budget': cash } });
+    c.boost.budget = cash;
+  } else {
+    c.budget = { cash, units };
+    assertCampaignBudget(c);
+    await PartnerCampaign.updateOne({ _id: c._id }, { $set: { budget: { cash, units } } });
+  }
+  log(req, 'update', c, `Changed the budget of "${c.titleEn}"`, diffFields(before, terms(c)));
+  sendResponse(res, { message: 'Budget saved', data: await view(c.toObject(), true, true) });
+}));
 
 /** @route POST /api/v1/partners/campaigns/:id/close */
 export const closeCampaign = asyncHandler(async (req, res) => {
@@ -290,7 +367,7 @@ export const reopenCampaign = asyncHandler(async (req, res) => {
 /** @route POST /api/v1/partners/campaigns/:id/cancel — draft / open / closed. Entries and invitations are cancelled. */
 export const cancelCampaign = asyncHandler(async (req, res) => {
   const c = await find(req.params.id);
-  if (!['draft', 'open', 'closed'].includes(c.status)) throw badState(c, 'be cancelled');
+  if (!['draft', 'review', 'open', 'closed'].includes(c.status)) throw badState(c, 'be cancelled');
   const entries = await CampaignEntry.find({ campaign: c._id, status: { $in: ['invited', 'applied', 'accepted'] } });
   for (const e of entries) {
     if (e.order) await releaseOrder(e).catch(() => {});
@@ -328,6 +405,10 @@ export const cloneCampaign = asyncHandler(async (req, res) => {
     titleAr: clamp(`${c.titleAr} (نسخة)`, 80),
     titleEn: clamp(`${c.titleEn} (copy)`, 80),
     status: 'draft',
+    approval: null,
+    // A copy of a sample or starter campaign is a normal one.
+    demo: false,
+    seedKey: null,
     openedAt: null,
     resultSentAt: null,
     doneAt: null,
@@ -393,23 +474,26 @@ export const listEntries = asyncHandler(async (req, res) => {
   sendResponse(res, { message: 'Entries', data: { rows, counts: counts.get(String(c._id)) }, pagination: { page, limit, total: all.length, pages: Math.ceil(all.length / limit) } });
 });
 
+/** 409 PLACES_FULL when every place is held. Call it inside `choosing`. */
+const assertPlace = async (campaignId, except = null) => {
+  const [{ places }, taken] = await Promise.all([PartnerCampaign.findById(campaignId).select('places').lean(), placesHeld(campaignId, except)]);
+  if (places && taken >= places) throw new ApiError('All places are taken', 409, { code: 'PLACES_FULL', details: { places } });
+};
+
 /** @route PUT /api/v1/partners/campaigns/:id/entries/:entryId { decision, reason? } */
 export const decideEntry = asyncHandler(async (req, res) => {
-  const money = canSeePartnerMoney(req);
   const c = await find(req.params.id);
-  const entry = await CampaignEntry.findOne({ _id: req.params.entryId, campaign: c._id });
-  if (!entry) throw new ApiError('Entry not found', 404, { code: 'NOT_FOUND' });
-  if (entry.status !== 'applied') throw new ApiError('Only applications waiting for an answer can be decided', 409, { code: 'NOT_PENDING', details: { status: entry.status } });
   const { decision = null, reason } = req.body;
-  if (decision === 'accepted') {
-    const taken = await CampaignEntry.countDocuments({ campaign: c._id, _id: { $ne: entry._id }, $or: [{ status: { $in: ['accepted', 'done', 'invited'] } }, { status: 'applied', decision: 'accepted' }] });
-    if (c.places && taken + 1 > c.places) throw new ApiError('All places are taken', 409, { code: 'PLACES_FULL', details: { places: c.places } });
-  }
-  entry.decision = decision;
-  entry.reason = decision === 'declined' ? clamp(reason, 300) : '';
-  await entry.save();
+  const entry = await choosing(c._id, async () => {
+    const e = await CampaignEntry.findOne({ _id: req.params.entryId, campaign: c._id });
+    if (!e) throw new ApiError('Entry not found', 404, { code: 'NOT_FOUND' });
+    if (e.status !== 'applied') throw new ApiError('Only applications waiting for an answer can be decided', 409, { code: 'NOT_PENDING', details: { status: e.status } });
+    if (decision === 'accepted') await assertPlace(c._id, e._id);
+    e.decision = decision;
+    e.reason = decision === 'declined' ? clamp(reason, 300) : '';
+    return e.save();
+  });
   const ref = (await partnerRefs([entry.partner])).get(String(entry.partner));
-  void money;
   sendResponse(res, { message: 'Saved', data: { _id: entry._id, partner: ref, status: entry.status, decision: entry.decision, reason: entry.reason, effective: effectiveStatus(entry) } });
 });
 
@@ -434,7 +518,7 @@ export const inviteToCampaign = asyncHandler(async (req, res) => {
   if (+new Date(reservedUntil) <= Date.now()) throw new ApiError('Choose a date in the future', 400, { code: 'BAD_DATE' });
   const settings = await getPartnerSettings();
   const users = await User.find({ _id: { $in: partners } }).select('name email partner').lean();
-  let taken = await CampaignEntry.countDocuments({ campaign: c._id, $or: [{ status: { $in: ['accepted', 'done', 'invited'] } }, { status: 'applied', decision: 'accepted' }] });
+  const taken = await placesHeld(c._id);
   const invited = [];
   const skipped = [];
   const reinvitable = ['expired', 'invite_declined', 'withdrawn'];
@@ -456,16 +540,19 @@ export const inviteToCampaign = asyncHandler(async (req, res) => {
       skipped.push({ partner: id, reason: 'no_tab' });
       continue;
     }
-    const existing = await CampaignEntry.findOne({ campaign: c._id, partner: id });
-    if (existing && !reinvitable.includes(existing.status)) {
+    const added = await choosing(c._id, async () => {
+      const existing = await CampaignEntry.findOne({ campaign: c._id, partner: id });
+      if (existing && !reinvitable.includes(existing.status)) return false;
+      await assertPlace(c._id);
+      const data = { source: 'invited', status: 'invited', decision: null, reason: '', invite: { message: clamp(message, 300), reservedUntil, by: req.user._id }, withdrawnAt: null };
+      if (existing) Object.assign(existing, data, { order: null, needsAddress: false });
+      await (existing ?? new CampaignEntry({ campaign: c._id, partner: id, ...data })).save();
+      return true;
+    });
+    if (!added) {
       skipped.push({ partner: id, reason: 'already_in' });
       continue;
     }
-    if (c.places && taken >= c.places) throw new ApiError('All places are taken', 409, { code: 'PLACES_FULL', details: { places: c.places, invited: invited.length } });
-    const data = { source: 'invited', status: 'invited', decision: null, reason: '', invite: { message: clamp(message, 300), reservedUntil, by: req.user._id }, withdrawnAt: null };
-    if (existing) Object.assign(existing, data, { order: null, needsAddress: false });
-    await (existing ?? new CampaignEntry({ campaign: c._id, partner: id, ...data })).save();
-    taken += 1;
     invited.push(id);
     await tell(id, 'campaignInvite', {
       params: { ...campaignParams(c), message: clamp(message, 300), reservedUntil },

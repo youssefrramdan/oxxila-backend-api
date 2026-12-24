@@ -18,7 +18,6 @@ const entrySchema = new Schema(
     decision: { type: String, enum: ['accepted', 'declined', null], default: null },
     reason: { type: String, trim: true, maxlength: 300, default: '' },
     pitch: { type: String, trim: true, maxlength: 500, default: '' },
-    adsConsent: { type: Boolean, default: false },
     invite: {
       type: new Schema(
         {

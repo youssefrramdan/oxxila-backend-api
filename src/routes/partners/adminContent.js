@@ -4,6 +4,7 @@ import { body, query } from 'express-validator';
 import {
   adminUpload,
   answerTaskProblem,
+  askForOriginal,
   approve as approveContentItem,
   badges as contentBadgesList,
   searchPartners as contentPartnerSearch,
@@ -19,6 +20,7 @@ import {
   libraryFolder,
   libraryZip,
   aiRead,
+  markContentFile,
   metaSync,
   metaTest,
   missedTask,
@@ -66,7 +68,7 @@ router.post('/content/library/upload', cUpdate, adminUpload(['file']), body('con
 router.get('/content/files/:id', cRead, mongoId('id'), validate, serveFile);
 router.post('/content', cUpdate, adminUpload(['screenshot', 'file']), body('partner').isMongoId(), optionalText('url', 500), body('format').optional().isIn(['reel', 'post', 'story']), validate, createContent);
 router.get('/content/:id', cRead, idParam, getContent);
-router.put('/content/:id', cUpdate, mongoId('id'), body('stats').optional().isObject(), body('format').optional().isIn(['reel', 'post']), validate, updateContent);
+router.put('/content/:id', cUpdate, mongoId('id'), body('stats').optional().isObject(), body('format').optional().isIn(['reel', 'post']), body('products').optional({ values: 'null' }).isArray({ max: 10 }), body('products.*').isMongoId(), validate, updateContent);
 router.post('/content/:id/approve', cUpdate, mongoId('id'), body('saveFile').optional().isBoolean().toBoolean(), validate, approveContentItem);
 router.post('/content/:id/changes', cUpdate, mongoId('id'), body('note').isString().trim().isLength({ min: 2, max: 500 }).withMessage('Write what to change'), validate, changesContentItem);
 router.post('/content/:id/reject', cUpdate, mongoId('id'), optionalText('note', 500), validate, rejectContentItem);
@@ -75,6 +77,8 @@ router.post('/content/:id/gone', cUpdate, idParam, goneContentItem);
 router.post('/content/:id/owner', cUpdate, mongoId('id'), body('partner').isMongoId(), body('remember').optional().isBoolean().toBoolean(), validate, setOwner);
 router.post('/content/:id/not-partner', cUpdate, idParam, notAPartner);
 router.post('/content/:id/ai-read', cUpdate, idParam, aiRead);
+router.post('/content/:id/file/ask-original', cUpdate, idParam, askForOriginal);
+router.post('/content/:id/file/mark', cUpdate, mongoId('id'), body('mark').optional({ values: 'null' }).isIn(['clean', 'watermark']), validate, markContentFile);
 router.post('/content/:id/file/not-needed', cUpdate, idParam, noFileNeeded);
 router.post('/content/:id/file', cUpdate, mongoId('id'), adminUpload(['file']), uploadFile);
 router.delete('/content/:id', cDelete, idParam, removeContent);

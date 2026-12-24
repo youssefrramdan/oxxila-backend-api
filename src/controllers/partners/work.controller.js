@@ -122,7 +122,6 @@ const mineView = (doc, source, brief, products, lang) => {
     source: doc.source,
     ...(isBatch ? { idea: doc.idea, format: doc.format } : { pitch: doc.pitch }),
     product: p ? { _id: p._id, name: pickLang(lang, p.nameAr, p.nameEn), nameAr: p.nameAr, nameEn: p.nameEn, image: p.images?.[0] ?? null } : null,
-    adsConsent: doc.adsConsent,
     reason: doc.status === 'declined' ? doc.reason : '',
     invite: doc.invite ? { message: doc.invite.message, reservedUntil: doc.invite.reservedUntil } : null,
     appliedAt: doc.appliedAt ?? doc.createdAt,
@@ -259,7 +258,7 @@ export const myCampaigns = asyncHandler(async (req, res) => {
 
 const loadCampaign = async (id) => {
   const c = await PartnerCampaign.findById(id).lean();
-  if (!c || c.status === 'draft') throw notFound();
+  if (!c || ['draft', 'review'].includes(c.status)) throw notFound();
   return c;
 };
 
@@ -354,7 +353,7 @@ export const myBatch = asyncHandler(async (req, res) => {
 
 // ── Apply ──
 
-/** @route POST /api/v1/partners/me/campaigns/:id/apply { pitch?, adsConsent } */
+/** @route POST /api/v1/partners/me/campaigns/:id/apply { pitch? } */
 export const applyCampaign = asyncHandler(async (req, res) => {
   const { user, settings } = await context(req);
   const c = await loadCampaign(req.params.id);
@@ -362,13 +361,13 @@ export const applyCampaign = asyncHandler(async (req, res) => {
   if (c.status !== 'open' || (c.applyUntil && +new Date(c.applyUntil) <= Date.now())) throw new ApiError('Applications are closed', 409, { code: 'CLOSED' });
   const existing = await CampaignEntry.findOne({ campaign: c._id, partner: user._id });
   if (existing && !AGAIN.includes(existing.status)) throw new ApiError('You are already in this campaign', 409, { code: 'ALREADY_IN' });
-  const data = { source: 'applied', status: 'applied', decision: null, reason: '', pitch: clamp(req.body.pitch, 500), adsConsent: true, appliedAt: new Date(), withdrawnAt: null, withdrawReason: '', invite: null };
+  const data = { source: 'applied', status: 'applied', decision: null, reason: '', pitch: clamp(req.body.pitch, 500), appliedAt: new Date(), withdrawnAt: null, withdrawReason: '', invite: null };
   const entry = existing ? Object.assign(existing, data) : new CampaignEntry({ campaign: c._id, partner: user._id, ...data });
   await entry.save();
   sendResponse(res, { statusCode: 201, message: 'Applied', data: { _id: entry._id, status: entry.status, source: entry.source, appliedAt: entry.appliedAt } });
 });
 
-/** @route POST /api/v1/partners/me/batches/:id/apply { product, format, idea, adsConsent } */
+/** @route POST /api/v1/partners/me/batches/:id/apply { product, format, idea } */
 export const applyBatch = asyncHandler(async (req, res) => {
   const { user, tabs } = await context(req);
   const b = await loadBatchFor(req, 'id');
@@ -384,7 +383,6 @@ export const applyBatch = asyncHandler(async (req, res) => {
     product,
     format,
     idea: { hook: clamp(idea.hook, 300), shows: clamp(idea.shows, 500), why: clamp(idea.why, 300), extra: clamp(idea.extra, 300) },
-    adsConsent: true,
     decision: null,
     reason: '',
     rating: null,
@@ -404,7 +402,7 @@ const inviteState = (doc) => {
   return doc.invite?.reservedUntil && +new Date(doc.invite.reservedUntil) <= Date.now() ? 'expired' : 'live';
 };
 
-/** @route POST /api/v1/partners/me/campaigns/:id/invite { accept, adsConsent? } */
+/** @route POST /api/v1/partners/me/campaigns/:id/invite { accept } */
 export const answerCampaignInvite = asyncHandler(async (req, res) => {
   const { user } = await context(req);
   const c = await loadCampaign(req.params.id);
@@ -421,11 +419,9 @@ export const answerCampaignInvite = asyncHandler(async (req, res) => {
     await entry.save();
     return sendResponse(res, { message: 'Declined', data: { _id: entry._id, status: entry.status } });
   }
-  if (req.body.adsConsent !== true) throw new ApiError('Allow Oxxila to use your content in ads to continue', 400, { code: 'CONSENT_REQUIRED' });
   const now = new Date();
   entry.status = 'accepted';
   entry.decision = 'accepted';
-  entry.adsConsent = true;
   entry.acceptedAt = now;
   entry.resultSentAt = now;
   if (c.kind === 'sales') entry.sales = { value: 0, reached: false, reachedAt: null, ...salesWindow(c, now) };
@@ -434,7 +430,7 @@ export const answerCampaignInvite = asyncHandler(async (req, res) => {
   sendResponse(res, { message: 'Accepted', data: { _id: entry._id, status: entry.status, needsAddress: entry.needsAddress, order: entry.order } });
 });
 
-/** @route POST /api/v1/partners/me/batches/:id/invite { accept, product?, adsConsent? } */
+/** @route POST /api/v1/partners/me/batches/:id/invite { accept, product? } */
 export const answerBatchInvite = asyncHandler(async (req, res) => {
   const { user } = await context(req);
   const b = await loadBatchFor(req, 'id');
@@ -450,7 +446,6 @@ export const answerBatchInvite = asyncHandler(async (req, res) => {
     await request.save();
     return sendResponse(res, { message: 'Declined', data: { _id: request._id, status: request.status } });
   }
-  if (req.body.adsConsent !== true) throw new ApiError('Allow Oxxila to use your content in ads to continue', 400, { code: 'CONSENT_REQUIRED' });
   const offered = request.invite?.products?.length ? request.invite.products : b.products.map((l) => l.product);
   const product = req.body.product;
   if (!product || !offered.some((id) => same(id, product)) || !b.products.some((l) => same(l.product, product))) throw new ApiError('Choose one of the offered products', 409, { code: 'PRODUCT_NOT_IN_BATCH' });
@@ -462,7 +457,6 @@ export const answerBatchInvite = asyncHandler(async (req, res) => {
   request.decision = 'accepted';
   request.product = product;
   request.format = request.format ?? b.content?.min ?? 'reel';
-  request.adsConsent = true;
   request.acceptedAt = now;
   request.resultSentAt = now;
   await request.save();

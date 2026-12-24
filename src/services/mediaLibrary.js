@@ -33,13 +33,13 @@ export const receivedOf = async (id) => {
 };
 
 /** Start an upload, or carry on with the one this person left unfinished for the same file. */
-export const openUpload = async ({ folder = null, content = null, name, size, mime, lastModified = 0, width = null, height = null, durationSec = null, uploadedBy }) => {
+export const openUpload = async ({ folder = null, content = null, name, size, mime, lastModified = 0, width = null, height = null, durationSec = null, uploadedBy, source = 'admin_upload' }) => {
   if (size > MAX_FILE_MB * MB) throw new ApiError(`A video can be up to ${MAX_FILE_MB} MB`, 413, { code: 'FILE_TOO_BIG' });
-  const left = await MediaUpload.findOneAndUpdate({ uploadedBy, name, size, mime, lastModified }, { $set: { folder, content, lastPieceAt: new Date() } }, { returnDocument: 'after' });
+  const left = await MediaUpload.findOneAndUpdate({ uploadedBy, name, size, mime, lastModified, ...(source === 'partner_upload' ? { source, content } : {}) }, { $set: { folder, content, lastPieceAt: new Date() } }, { returnDocument: 'after' });
   if (left) return left;
   const free = await freeBytes();
   if (free !== null && free - size < KEEP_FREE_BYTES) throw new ApiError('The server disk is full', 507, { code: 'DISK_FULL' });
-  return MediaUpload.create({ folder, content, name, size, mime, lastModified, width, height, durationSec, uploadedBy });
+  return MediaUpload.create({ folder, content, name, size, mime, lastModified, width, height, durationSec, uploadedBy, source });
 };
 
 const readPart = async (handle, from, length) => {
@@ -74,7 +74,8 @@ const finish = async (upload) => {
   // A partner's video also belongs to their content (loaded here only: most uploads never need it).
   const partners = upload.content ? await import('./partners/content/content.js') : null;
   const owner = partners ? await partners.contentForFile(upload.content) : null;
-  if (partners && !owner) {
+  const allowed = owner && (upload.source !== 'partner_upload' || partners.partnerMaySendFile(owner, owner.file?.mediaFile ? await MediaFile.findById(owner.file.mediaFile).select('source').lean() : null));
+  if (partners && !allowed) {
     await dropUpload(upload._id);
     throw new ApiError('This content cannot take a file now', 409, { code: 'BAD_STATE' });
   }
@@ -84,7 +85,7 @@ const finish = async (upload) => {
   // The record first: if the move then fails, the part file is still there and the next call repeats it.
   const file = await MediaFile.findOneAndUpdate(
     { _id: upload._id },
-    { $setOnInsert: { ...(owner ? partners.fileFields(owner) : { kind: 'store', folder: upload.folder }), originalName: upload.name, mime: upload.mime, size: upload.size, path: rel, width: upload.width, height: upload.height, durationSec: upload.durationSec, uploadedBy: upload.uploadedBy, source: 'admin_upload', hevc } },
+    { $setOnInsert: { ...(owner ? partners.fileFields(owner) : { kind: 'store', folder: upload.folder }), originalName: upload.name, mime: upload.mime, size: upload.size, path: rel, width: upload.width, height: upload.height, durationSec: upload.durationSec, uploadedBy: upload.uploadedBy, source: upload.source ?? 'admin_upload', hevc } },
     { upsert: true, returnDocument: 'after' }
   );
   await fs.promises.rename(part, target);

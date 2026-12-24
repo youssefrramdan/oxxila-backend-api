@@ -1,5 +1,6 @@
 // src/models/PartnerChallenge.js
 import mongoose from 'mongoose';
+import { approvalField, lockField } from './workFields.js';
 
 export const CHALLENGE_PERIODS = ['day', 'week', 'month', 'range'];
 export const CHALLENGE_METRICS = ['orders', 'newCustomers', 'sales', 'content'];
@@ -40,6 +41,17 @@ const partnerChallengeSchema = new mongoose.Schema(
       type: [levelSchema],
       validate: [(v) => Array.isArray(v) && v.length >= 1 && v.length <= 8, 'Add 1 to 8 levels'],
     },
+    /** The most its prizes may add up to over its whole life; null = no limit. `fullAt`: when a prize was refused for it. */
+    budget: {
+      type: new mongoose.Schema(
+        { cash: { type: Number, min: 0, default: null }, points: { type: Number, min: 0, default: null }, fullAt: { type: Date, default: null } },
+        { _id: false }
+      ),
+      default: () => ({}),
+    },
+    /** While it waits for approval `isActive` is false. */
+    approval: approvalField,
+    lock: lockField,
     /** all = every partner (minus the ones who have it hidden); some = only `partners`. */
     audience: { type: String, enum: ['all', 'some'], default: 'all' },
     partners: { type: [{ type: mongoose.Schema.Types.ObjectId, ref: 'User' }], default: [] },

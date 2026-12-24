@@ -65,7 +65,10 @@ const contentSchema = new Schema(
       type: [new Schema({ status: String, at: Date, by: { type: Schema.Types.ObjectId, ref: 'User', default: null }, note: { type: String, default: '' } }, { _id: false })],
       default: [],
     },
-    adsConsent: { type: Boolean, default: false },
+    /** The products it is about. null = those of its task. */
+    products: { type: [{ type: Schema.Types.ObjectId, ref: 'Product' }], default: null },
+    /** The team's rating for the monthly contest (services/partners/contest.js). */
+    rating: { type: new Schema({ stars: { type: Number, min: 1, max: 5 }, by: { type: Schema.Types.ObjectId, ref: 'User' }, at: Date }, { _id: false }), default: null },
     file: {
       type: new Schema(
         {
@@ -73,6 +76,10 @@ const contentSchema = new Schema(
           mediaFile: { type: Schema.Types.ObjectId, ref: 'MediaFile', default: null },
           taskAt: { type: Date, default: null },
           notNeededBy: { type: Schema.Types.ObjectId, ref: 'User', default: null },
+          /** What the team saw when they watched it: no platform mark on it, or one. */
+          mark: { type: String, enum: ['clean', 'watermark', null], default: null },
+          /** The partner was asked for the original file, and did not send it yet. */
+          askedAt: { type: Date, default: null },
         },
         { _id: false }
       ),

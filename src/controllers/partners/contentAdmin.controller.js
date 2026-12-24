@@ -17,8 +17,9 @@ import User from '../../models/User.js';
 import { inAudience, orderBriefs, partnerRefs } from '../../services/partners/campaigns/index.js';
 import { fileViews } from '../../services/mediaCatalog.js';
 import { aiAvailable, readContent } from '../../services/partners/content/ai.js';
-import { addByAdmin, approveContent, assignOwner, attachFile, cfg, deleteContent, editContent, fileNotNeeded, markGone, noticeTo, notPartner, rejectContent, reopenContent, requestChanges, taskLabel } from '../../services/partners/content/content.js';
+import { addByAdmin, approveContent, askOriginal, assignOwner, attachFile, cfg, deleteContent, editContent, fileNotNeeded, markFile, markGone, noticeTo, notPartner, rejectContent, reopenContent, requestChanges, taskLabel } from '../../services/partners/content/content.js';
 import { contentBadges } from '../../services/partners/content/counts.js';
+import { contentProducts } from '../../services/partners/content/products.js';
 import { answerProblem, extendByAdmin, loadTask, markMissed, openTasksOf, refreshDelivery, requiredText, backfillDeliveries } from '../../services/partners/content/delivery.js';
 import { runMetaSync } from '../../services/partners/content/maintenance.js';
 import { igUserId, pageId, graph, MetaError, tokenSet } from '../../services/partners/content/metaClient.js';
@@ -104,13 +105,13 @@ const relinkTasks = async (c) => {
 export const getContent = asyncHandler(async (req, res) => {
   const c = await find(req.params.id);
   const card = await cardOf(c);
-  sendResponse(res, { message: 'Content', data: { ...card, history: c.history, tasks: await relinkTasks(c) } });
+  sendResponse(res, { message: 'Content', data: { ...card, history: c.history, tasks: await relinkTasks(c), about: await contentProducts(c, { money: canSeePartnerMoney(req) }) } });
 });
 
 /** @route PUT /api/v1/partners/content/:id { stats?, task?, format? } */
 export const updateContent = asyncHandler(async (req, res) => {
   const c = await find(req.params.id);
-  await editContent(c, { stats: req.body.stats, task: parseTaskField(req.body.task), format: req.body.format });
+  await editContent(c, { stats: req.body.stats, task: parseTaskField(req.body.task), format: req.body.format, products: req.body.products });
   log(req, 'update', c, 'Edited a content');
   sendResponse(res, { message: 'Saved', data: await cardOf(c) });
 });
@@ -136,6 +137,10 @@ export const gone = act('Marked gone', (c, req) => markGone(c, { by: req.user._i
 export const setOwner = act('Owner saved', (c, req) => assignOwner(c, { partnerId: req.body.partner, remember: Boolean(req.body.remember), by: req.user._id }), 'Set the owner of a content');
 
 export const notAPartner = act('Rejected', (c, req) => notPartner(c, { by: req.user._id }), 'Marked a content as not from a partner');
+
+export const askForOriginal = act('Asked', (c) => askOriginal(c), 'Asked a partner for the original video');
+
+export const markContentFile = act('Saved', (c, req) => markFile(c, req.body.mark ?? null), 'Checked a video for a platform mark');
 
 /** @route POST /api/v1/partners/content/:id/ai-read */
 export const aiRead = asyncHandler(async (req, res) => {

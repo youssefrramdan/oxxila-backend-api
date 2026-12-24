@@ -11,12 +11,13 @@ import PrRequest from '../../../models/PrRequest.js';
 import Product from '../../../models/Product.js';
 import User from '../../../models/User.js';
 import { DAY, pickLang, same } from '../shared.js';
+import { partnerMaySendFile } from './content.js';
 import { OPEN_STATES, isApprovedItem, requiredText, tasksOf } from './delivery.js';
 
 export const ADMIN_FILES = '/api/v1/partners/content/files';
 export const PARTNER_FILES = '/api/v1/partners/me/files';
 
-export const fileRef = (m, base = ADMIN_FILES) => (m ? { _id: m._id, mime: m.mime, size: m.size, url: `${base}/${m._id}`, name: m.originalName || '' } : null);
+export const fileRef = (m, base = ADMIN_FILES) => (m ? { _id: m._id, mime: m.mime, size: m.size, url: `${base}/${m._id}`, name: m.originalName || '', source: m.source ?? null } : null);
 
 /** "قدّم بفكرة: عرض الشتا · سيروم فيتامين سي" for batch tasks, the title for campaign tasks. Map(taskItemId → label). */
 export const taskLabels = async (contents) => {
@@ -46,7 +47,7 @@ export const cardContext = async (contents) => {
   const fileIds = [...new Set(contents.flatMap((c) => [c.screenshot, c.storyFile, c.file?.mediaFile]).filter(Boolean).map(String))];
   const [users, files, labels] = await Promise.all([
     userIds.length ? User.find({ _id: { $in: userIds } }).select('name referralCode partner.instagram').lean() : [],
-    fileIds.length ? MediaFile.find({ _id: { $in: fileIds } }).select('mime size originalName').lean() : [],
+    fileIds.length ? MediaFile.find({ _id: { $in: fileIds } }).select('mime size originalName source').lean() : [],
     taskLabels(contents),
   ]);
   return { users: new Map(users.map((u) => [String(u._id), u])), files: new Map(files.map((f) => [String(f._id), f])), labels };
@@ -80,8 +81,8 @@ export const contentCard = (c, ctx, now = new Date()) => {
     ai: { status: plain.ai?.status ?? 'off', unclear: plain.ai?.unclear ?? [] },
     screenshot: fileRef(ctx.files.get(String(plain.screenshot))),
     storyFile: fileRef(ctx.files.get(String(plain.storyFile))),
-    adsConsent: plain.adsConsent,
-    file: { state: plain.file?.state ?? 'none', mediaFile: fileRef(ctx.files.get(String(plain.file?.mediaFile))) },
+    rating: plain.rating?.stars ?? null,
+    file: { state: plain.file?.state ?? 'none', mark: plain.file?.mark ?? null, askedAt: plain.file?.askedAt ?? null, mediaFile: fileRef(ctx.files.get(String(plain.file?.mediaFile))) },
     review: plain.review,
     late: plain.late,
     gone: plain.gone,
@@ -104,7 +105,6 @@ export const contentLite = (card) => ({
   url: card.url,
   status: card.status,
   task: card.task,
-  adsConsent: card.adsConsent,
   file: card.file,
   expiresAt: card.expiresAt,
   hoursLeft: card.hoursLeft,
@@ -113,8 +113,14 @@ export const contentLite = (card) => ({
 
 // ── Partner side ──
 
+/** Map(fileId → where it came from) of the saved library files. */
+export const savedFiles = async (contents) => {
+  const ids = contents.map((c) => c.file?.mediaFile).filter(Boolean);
+  return new Map((ids.length ? await MediaFile.find({ _id: { $in: ids } }).select('source').lean() : []).map((f) => [String(f._id), f]));
+};
+
 /** What a partner sees of one of their contents. */
-export const myContent = (c, labels = new Map()) => {
+export const myContent = (c, labels = new Map(), files = new Map()) => {
   const key = c.task?.item ? String(c.task.item) : c.task?.ref ? String(c.task.ref) : null;
   return {
     _id: c._id,
@@ -128,6 +134,8 @@ export const myContent = (c, labels = new Map()) => {
     note: c.status === 'changes' ? c.review?.note ?? '' : '',
     late: c.late,
     authorHandle: c.authorHandle,
+    /** `send`: the partner can upload the video itself. `asked`: the team is waiting for it. */
+    file: { send: c.format === 'reel' && partnerMaySendFile(c, files.get(String(c.file?.mediaFile))), asked: Boolean(c.file?.askedAt), original: files.get(String(c.file?.mediaFile))?.source === 'partner_upload' },
     screenshot: c.screenshot ? { _id: c.screenshot, url: `${PARTNER_FILES}/${c.screenshot}` } : null,
   };
 };
@@ -154,7 +162,7 @@ export const taskCards = async (partnerId, { lang = 'ar', settings, only = null,
   const products = new Map(
     (await Product.find({ _id: { $in: live.map((t) => (t.kind === 'batch' ? t.doc.product : t.parent.reward?.bundle?.[0]?.product)).filter(Boolean) } }).select('nameAr nameEn name images').lean()).map((p) => [String(p._id), p])
   );
-  const labels = await taskLabels([...contents, ...awaiting]);
+  const [labels, files] = await Promise.all([taskLabels([...contents, ...awaiting]), savedFiles(contents)]);
   const extendDays = settings?.partnersHub?.content?.extendDays ?? 7;
   return live.map(({ kind, doc, parent }) => {
     const d = doc.delivery;
@@ -194,7 +202,7 @@ export const taskCards = async (partnerId, { lang = 'ar', settings, only = null,
         { key: 'delivered', at: counted.length >= d.count ? new Date(lastSubmit) : null, done: counted.length >= d.count },
         { key: 'review', at: d.doneAt ?? null, state: d.state === 'done' || approved.length >= d.count ? 'approved' : d.state === 'changes' ? 'changes' : 'wait' },
       ],
-      contents: mine.map((c) => myContent(c, labels)),
+      contents: mine.map((c) => myContent(c, labels, files)),
       waiting: waiting ? myContent(waiting, labels) : null,
       note: mine.find((c) => c.status === 'changes')?.review?.note ?? '',
     };
@@ -204,8 +212,8 @@ export const taskCards = async (partnerId, { lang = 'ar', settings, only = null,
 /** Free + task content of a partner for the "delivered" list (last 30). */
 export const deliveredList = async (partnerId) => {
   const rows = await PartnerContent.find({ partner: partnerId, status: { $nin: ['owner_unknown', 'awaiting_partner'] } }).sort({ createdAt: -1 }).limit(30).lean();
-  const labels = await taskLabels(rows);
-  return rows.map((c) => myContent(c, labels));
+  const [labels, files] = await Promise.all([taskLabels(rows), savedFiles(rows)]);
+  return rows.map((c) => myContent(c, labels, files));
 };
 
 /** Does the partner own any task (so deliveries never disappear while work is running)? */

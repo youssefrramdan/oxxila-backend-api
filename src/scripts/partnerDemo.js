@@ -298,7 +298,7 @@ const writeWork = async (user, campaigns, products, now) => {
 
   // Posts. Links open the brand's own pages.
   const post = (n, platform, format, status, days, extra = {}) => ({
-    _id: newId(), partner, platform, format, status, source: 'partner_link', demo: true, adsConsent: true,
+    _id: newId(), partner, platform, format, status, source: 'partner_link', demo: true,
     url: `https://www.${platform === 'tiktok' ? 'tiktok.com/@oxxila.pharma' : `${platform}.com/oxxila.pharma`}/?demo=${n}`,
     postedAt: at(days), createdAt: at(days, 3), updatedAt: at(days, 3), task: { kind: 'none' }, match: 'none',
     file: { state: 'not_needed' }, review: ['approved', 'changes'].includes(status) ? { at: at(Math.min(days + 1, 0), -1), note: '' } : {},
@@ -322,7 +322,7 @@ const writeWork = async (user, campaigns, products, now) => {
   const deliver = (state, extra) => ({ anyOf: ['reel'], count: 1, items: [], state, ...extra });
   const entries = [
     {
-      campaign: acneReel._id, partner, source: 'applied', status: 'accepted', decision: 'accepted', adsConsent: true,
+      campaign: acneReel._id, partner, source: 'applied', status: 'accepted', decision: 'accepted',
       pitch: 'هصوّر روتيني الصبح قبل الشغل، وأوري إن القوام خفيف على البشرة.',
       appliedAt: at(-15), resultSentAt: at(-10), acceptedAt: at(-10), receivedAt: at(-2), deliverBy: at(5),
       order: order('campaign', acneReel._id, ['acne'], { deliveredAt: at(-2), createdAt: at(-9), trackingNumber: 'DEMO-1001' }),
@@ -334,7 +334,7 @@ const writeWork = async (user, campaigns, products, now) => {
       createdAt: at(-1), updatedAt: at(-1), demo: true,
     },
     {
-      _id: creamEntry, campaign: creamDone._id, partner, source: 'applied', status: 'done', decision: 'accepted', adsConsent: true,
+      _id: creamEntry, campaign: creamDone._id, partner, source: 'applied', status: 'done', decision: 'accepted',
       pitch: 'أسبوع مع الكريم، ورأيي بصراحة في الآخر.',
       appliedAt: at(-55), resultSentAt: at(-50), acceptedAt: at(-50), receivedAt: at(-45), deliverBy: at(-35), doneAt: at(-34),
       order: order('campaign', creamDone._id, ['cream'], { deliveredAt: at(-45), createdAt: at(-49), trackingNumber: 'DEMO-1000' }),

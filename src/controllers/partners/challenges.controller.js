@@ -10,19 +10,24 @@ import ChallengeRound from '../../models/ChallengeRound.js';
 import PartnerChallenge from '../../models/PartnerChallenge.js';
 import User from '../../models/User.js';
 import { ensureRounds, partnerItem, partnerPool, eligiblePartners, rankRound, rankingWithAwards, roundRewards, winNotice, wonHistory } from '../../services/partners/challenges.js';
+import { challengeSpend, isSpent } from '../../services/partners/budget.js';
+import { contestForPartner } from '../../services/partners/contest.js';
+import { notifyTeam } from '../../services/partners/content/content.js';
 import { isDemoPartner, realPartners } from '../../services/partners/demo.js';
 import { addSheet } from '../../services/partners/excel.js';
-import { canSeePartnerMoney } from '../../services/partners/permissions.js';
+import { canDecidePayouts, canSeePartnerMoney } from '../../services/partners/permissions.js';
 import { challengesFor, evaluatePartner, getPartnerSettings, isPartner, periodWindow, roundMoney } from '../../services/partners/program.js';
 import { monthOf } from '../../services/partners/levels.js';
 import { stepOf } from '../../services/partners/prizes.js';
 import { oid, pick } from '../../services/partners/shared.js';
 import { effectiveTabs } from '../../services/partners/view.js';
-import { recordAdminActivity } from '../../utils/adminActivity.js';
+import { diffFields, recordAdminActivity } from '../../utils/adminActivity.js';
 import ApiError from '../../utils/apiError.js';
 import sendResponse from '../../utils/apiResponse.js';
 
-const FIELDS = ['nameAr', 'nameEn', 'descAr', 'descEn', 'rules', 'period', 'metric', 'levels', 'audience', 'partners', 'startsAt', 'endsAt', 'isActive', 'sortOrder'];
+const FIELDS = ['nameAr', 'nameEn', 'descAr', 'descEn', 'rules', 'period', 'metric', 'levels', 'audience', 'partners', 'startsAt', 'endsAt', 'isActive', 'sortOrder', 'budget'];
+/** What decides how much a challenge can cost: changing it needs the approval again. */
+const COSTLY = ['period', 'metric', 'levels', 'audience', 'partners', 'startsAt', 'endsAt'];
 const PERIOD_ORDER = { day: 0, week: 1, month: 2, range: 3 };
 
 /** The level's names instead of its key, for the ranking tables. */
@@ -32,6 +37,7 @@ const withTierNames = (rows, settings) => {
 };
 
 const statusOf = (c, now) => {
+  if (c.approval?.state === 'waiting') return 'waiting';
   if (!c.isActive) return 'paused';
   if (c.period === 'range') {
     if (c.startsAt > now) return 'upcoming';
@@ -55,6 +61,7 @@ const definition = (c) => ({
   startsAt: c.startsAt,
   endsAt: c.endsAt,
   isActive: c.isActive,
+  approval: c.approval ? { state: c.approval.state, askedAt: c.approval.askedAt, note: c.approval.note } : null,
   sortOrder: c.sortOrder,
   createdAt: c.createdAt,
 });
@@ -87,8 +94,10 @@ export const hubList = asyncHandler(async (req, res) => {
   const live = list.filter((c) => statusOf(c, now) === 'running');
   const winners = live.length ? await ChallengeAward.distinct('partner', { ...real, status: { $ne: 'cancelled' }, $or: live.map((c) => ({ challenge: c._id, periodKey: wins.get(String(c._id)).key })) }) : [];
   const paid = (type) => roundMoney(spent.find((s) => s._id === type)?.value ?? 0);
+  const spend = await challengeSpend(list.map((c) => c._id));
   const items = [];
   for (const c of list) {
+    const used = spend.get(String(c._id));
     const win = wins.get(String(c._id));
     const users = await eligiblePartners(c, pool);
     const { stats } = win ? await rankRound(c, win, { settings, users, upcoming: win.start > now }) : { stats: { eligible: users.length, joined: 0, reached: 0, close: 0, notStarted: users.length } };
@@ -101,7 +110,8 @@ export const hubList = asyncHandler(async (req, res) => {
       rewards: win ? rewards.get(c._id, win.key) : null,
       totals: { awards: t?.awards ?? 0, ...(money ? { paid: roundMoney(t?.paid ?? 0) } : {}) },
       hiddenFor: c.audience === 'all' ? pool.length - users.length : 0,
-      ...(money ? { maxCost: roundMoney(stats.eligible * perPartner(c, 'cash')), maxPoints: stats.eligible * perPartner(c, 'points') } : {}),
+      ...(money ? { maxCost: roundMoney(stats.eligible * perPartner(c, 'cash')), maxPoints: stats.eligible * perPartner(c, 'points'), budget: { cash: c.budget?.cash ?? null, points: c.budget?.points ?? null }, used } : {}),
+      spent: isSpent(c, used),
     });
   }
   sendResponse(res, { message: 'Challenges', data: { money, activePartners: pool.length, winners: winners.length, ...(money ? { month: { cash: paid('cash'), points: paid('points') } } : {}), challenges: items } });
@@ -115,16 +125,42 @@ const checkAudience = (body, current) => {
   if (audience === 'some' && !partners.length) throw new ApiError('Choose at least one partner', 400, { code: 'NO_PARTNERS' });
 };
 
-const log = (req, action, c, summary) =>
-  recordAdminActivity(req, { tab: 'partners', action, resourceType: 'partnerChallenge', resourceId: c._id, resourceLabel: c.nameEn, summary });
+const log = (req, action, c, summary, changes = null) =>
+  recordAdminActivity(req, { tab: 'partners', action, resourceType: 'partnerChallenge', resourceId: c._id, resourceLabel: c.nameEn, summary, changes });
+
+/** What an approval covers, for comparing and for the activity log. */
+const terms = (c) => ({
+  period: c.period,
+  metric: c.metric,
+  levels: c.levels.map((l) => `${l.target}: ${l.value} ${l.rewardType}`).join(', '),
+  audience: c.audience,
+  partners: c.audience === 'some' ? c.partners.map(String).sort().join(', ') : '',
+  startsAt: c.startsAt ? new Date(c.startsAt).toISOString() : null,
+  endsAt: c.endsAt ? new Date(c.endsAt).toISOString() : null,
+});
+const budgetTerms = (c) => ({ budgetCash: c.budget?.cash ?? null, budgetPoints: c.budget?.points ?? null });
+
+const waiting = (req) => ({ state: 'waiting', askedBy: req.user._id, askedAt: new Date() });
+const approved = (req, was) => ({ state: 'approved', askedBy: was?.askedBy ?? null, askedAt: was?.askedAt ?? null, by: req.user._id, at: new Date() });
+const tellApprovers = (req, c) => {
+  void notifyTeam(`تحدي مستني اعتماد: ${c.nameAr}`, [`${req.user.name} جهّز تحدي «${c.nameAr}» ومستني اعتمادك قبل ما يظهر للشركاء.`], { path: '/partners/work-review', permission: 'partnerPayouts' });
+};
 
 /** @route POST /api/v1/partners/challenge-hub — one modal payload. */
 export const hubCreate = asyncHandler(async (req, res) => {
   checkAudience(req.body);
-  const challenge = await PartnerChallenge.create({ ...pick(req.body, FIELDS), createdBy: req.user._id });
-  log(req, 'create', challenge, `Created partner challenge "${challenge.nameEn}"`);
+  const may = canDecidePayouts(req);
+  const fields = pick(req.body, FIELDS);
+  if (!may) delete fields.budget;
+  const live = fields.isActive !== false;
+  const challenge = await PartnerChallenge.create({ ...fields, createdBy: req.user._id, isActive: live && may, approval: !live ? null : may ? approved(req) : waiting(req) });
+  if (live && !may) tellApprovers(req, challenge);
+  log(req, 'create', challenge, `Created partner challenge "${challenge.nameEn}"`, diffFields({}, { ...terms(challenge), ...budgetTerms(challenge) }));
   sendResponse(res, { statusCode: 201, message: 'Challenge created', data: definition(challenge) });
 });
+
+/** Was this challenge, as it is, already agreed to? The ones running since before approvals count as agreed. */
+const isApproved = (c, live = c.isActive) => c.approval?.state === 'approved' || (!c.approval && live);
 
 /** @route PUT /api/v1/partners/challenge-hub/:id — edits count from now; awards already given keep their numbers. */
 export const hubUpdate = asyncHandler(async (req, res) => {
@@ -136,9 +172,28 @@ export const hubUpdate = asyncHandler(async (req, res) => {
   if (moved && (await ChallengeAward.exists({ challenge: challenge._id, status: { $ne: 'cancelled' } }))) {
     throw new ApiError('Someone already won this challenge. Copy it to change what it counts or how often it repeats', 409, { code: 'CHALLENGE_WON' });
   }
-  challenge.set(pick(req.body, FIELDS));
+  const may = canDecidePayouts(req);
+  const before = { ...terms(challenge), ...budgetTerms(challenge) };
+  const wasLive = challenge.isActive;
+  const fields = pick(req.body, may ? FIELDS : FIELDS.filter((k) => k !== 'budget'));
+  // Raised or not, the next prize checks the budget again.
+  if (fields.budget) fields.budget = { cash: fields.budget.cash ?? null, points: fields.budget.points ?? null, fullAt: null };
+  challenge.set(fields);
+  const costly = COSTLY.some((k) => fields[k] !== undefined) && diffFields(before, { ...terms(challenge), ...budgetTerms(challenge) }) !== null;
+  const wasWaiting = challenge.approval?.state === 'waiting';
+  const wants = fields.isActive ?? (wasLive || wasWaiting);
+  if (may) {
+    if (wants) challenge.approval = wasLive && !costly ? challenge.approval : approved(req, challenge.approval);
+    else if (wasWaiting) challenge.approval = null;
+    challenge.isActive = wants;
+  } else if (wants && (costly || !isApproved(challenge, wasLive))) {
+    // It stops until someone who approves money agrees. What partners already won stays theirs.
+    challenge.isActive = false;
+    challenge.approval = waiting(req);
+  } else if (costly) challenge.approval = null;
   await challenge.save();
-  log(req, 'update', challenge, `Updated partner challenge "${challenge.nameEn}"`);
+  if (!may && challenge.approval?.state === 'waiting' && !wasWaiting) tellApprovers(req, challenge);
+  log(req, 'update', challenge, `Updated partner challenge "${challenge.nameEn}"`, diffFields(before, { ...terms(challenge), ...budgetTerms(challenge) }));
   sendResponse(res, { message: 'Challenge updated', data: definition(challenge) });
 });
 
@@ -146,10 +201,38 @@ export const hubUpdate = asyncHandler(async (req, res) => {
 export const hubPause = asyncHandler(async (req, res) => {
   const challenge = await PartnerChallenge.findOne({ _id: req.params.id, archivedAt: null });
   if (!challenge) throw new ApiError('Challenge not found', 404);
-  challenge.isActive = !req.body.paused;
+  const may = canDecidePayouts(req);
+  const { paused } = req.body;
+  if (paused) {
+    // Paused by the team, or sent back by whoever approves, with what to change.
+    if (challenge.approval?.state === 'waiting') challenge.approval = may ? { ...approved(req, challenge.approval), state: 'returned', note: String(req.body.note ?? '').slice(0, 300) } : null;
+    // It was running since before approvals: pausing keeps it agreed.
+    else if (!challenge.approval && challenge.isActive) challenge.approval = { state: 'approved', at: new Date() };
+    challenge.isActive = false;
+  } else if (may || isApproved(challenge)) {
+    if (may) challenge.approval = approved(req, challenge.approval);
+    challenge.isActive = true;
+  } else {
+    if (challenge.approval?.state === 'waiting') throw new ApiError('This challenge waits for approval', 409, { code: 'IN_REVIEW' });
+    challenge.approval = waiting(req);
+    tellApprovers(req, challenge);
+  }
   await challenge.save();
-  log(req, 'update', challenge, `${req.body.paused ? 'Paused' : 'Resumed'} partner challenge "${challenge.nameEn}"`);
-  sendResponse(res, { message: req.body.paused ? 'Challenge paused' : 'Challenge resumed', data: definition(challenge) });
+  const asked = challenge.approval?.state === 'waiting';
+  log(req, 'update', challenge, `${paused ? 'Paused' : asked ? 'Sent for approval' : 'Started'} partner challenge "${challenge.nameEn}"`);
+  sendResponse(res, { message: paused ? 'Challenge paused' : asked ? 'Sent for approval' : 'Challenge resumed', data: definition(challenge) });
+});
+
+/** @route PUT /api/v1/partners/challenge-hub/:id/budget { cash?, points? } */
+export const setChallengeBudget = asyncHandler(async (req, res) => {
+  const challenge = await PartnerChallenge.findOne({ _id: req.params.id, archivedAt: null });
+  if (!challenge) throw new ApiError('Challenge not found', 404);
+  const before = budgetTerms(challenge);
+  const { cash = null, points = null } = req.body;
+  challenge.budget = { cash, points, fullAt: null };
+  await challenge.save();
+  log(req, 'update', challenge, `Changed the budget of partner challenge "${challenge.nameEn}"`, diffFields(before, budgetTerms(challenge)));
+  sendResponse(res, { message: 'Budget saved', data: definition(challenge) });
 });
 
 /** @route DELETE /api/v1/partners/challenge-hub/:id — one that already paid someone is archived (history stays). */
@@ -374,8 +457,8 @@ export const myChallenges = asyncHandler(async (req, res) => {
   const list = await challengesFor(user);
   const items = (await Promise.all(list.map((c) => partnerItem(user, c, settings, now)))).filter((i) => i && !(i.period === 'range' && i.ended));
   items.sort((a, b) => PERIOD_ORDER[a.period] - PERIOD_ORDER[b.period]);
-  const [win, won] = await Promise.all([winNotice(user), ChallengeAward.countDocuments({ partner: user._id, status: { $ne: 'cancelled' } })]);
-  sendResponse(res, { message: 'Challenges', data: { active: items, wonCount: won, win } });
+  const [win, won, contest] = await Promise.all([winNotice(user), ChallengeAward.countDocuments({ partner: user._id, status: { $ne: 'cancelled' } }), contestForPartner(user, settings, now)]);
+  sendResponse(res, { message: 'Challenges', data: { active: items, wonCount: won, win, contest } });
 });
 
 /** @route GET /api/v1/partners/me/challenges/won?page=1&limit=20 */

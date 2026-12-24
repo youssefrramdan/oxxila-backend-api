@@ -173,6 +173,9 @@ export const bilingualList = (name) => [
   body(`${name}.*.en`).optional().isString().trim().isLength({ max: 200 }),
 ];
 
+/** An amount that may be left empty (null = no limit). */
+const money = (field) => [body(field).optional({ values: 'null' }).toFloat().isFloat({ min: 0, max: 10_000_000 }).withMessage('Write a number, or leave it empty')];
+
 export const campaignValidator = (optional) => {
   const maybe = (chain) => (optional ? chain.optional() : chain);
   return [
@@ -201,6 +204,9 @@ export const campaignValidator = (optional) => {
     body('boost.products.*').optional().isMongoId(),
     body('boost.extraRate').optional().toFloat().isFloat({ min: 1, max: 30 }),
     body('boost.budget').optional({ values: 'null' }).toFloat().isFloat({ min: 0 }),
+    body('budget').optional().isObject(),
+    ...money('budget.cash'),
+    ...money('budget.units'),
     body('places').optional({ values: 'null' }).toInt().isInt({ min: 1, max: 500 }),
     body('reward').optional().isObject(),
     body('reward.cash').optional().toFloat().isFloat({ min: 0, max: 1000000 }),
@@ -215,6 +221,8 @@ export const campaignValidator = (optional) => {
     validate,
   ];
 };
+
+export const budgetValidator = [mongoId('id'), ...['cash', 'units', 'points'].flatMap(money), validate];
 
 export const inviteValidator = [
   body('partners').isArray({ min: 1, max: 50 }).withMessage('Choose 1 to 50 partners'),
@@ -248,8 +256,6 @@ export const batchValidator = (optional) => {
   ];
 };
 
-export const consent = body('adsConsent').custom((v) => v === true).withMessage('Allow Oxxila to use your content in ads');
-
 export const hubChallengeValidator = (optional) => {
   const maybe = (chain) => (optional ? chain.optional() : chain);
   return [
@@ -275,6 +281,9 @@ export const hubChallengeValidator = (optional) => {
     body('partners.*').optional().isMongoId(),
     body('startsAt').optional({ values: 'null' }).isISO8601(),
     body('endsAt').optional({ values: 'null' }).isISO8601(),
+    body('budget').optional().isObject(),
+    ...money('budget.cash'),
+    ...money('budget.points'),
     body('isActive').optional().isBoolean().toBoolean(),
     body('sortOrder').optional().toInt().isInt(),
     validate,

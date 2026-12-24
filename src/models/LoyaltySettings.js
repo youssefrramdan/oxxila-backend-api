@@ -120,6 +120,12 @@ const loyaltySettingsSchema = new mongoose.Schema(
       },
       /** The template a new partner starts with. */
       defaultView: { type: String, enum: ['full', 'sales'], default: 'full' },
+      /** The best video of the month (services/partners/contest.js). */
+      contest: {
+        enabled: { type: Boolean, default: false },
+        prize: { type: Number, min: 1, max: 100000, default: 1000 },
+        teamWeight: { type: Number, min: 0, max: 100, default: 60 },
+      },
       /** Phase 5: deliveries, content review, Meta and AI (docs/partners-hub/plans/phase5-api.md §1.5). */
       content: {
         meta: {

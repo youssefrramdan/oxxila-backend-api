@@ -3,9 +3,10 @@
 // A campaign the team publishes for partners: content (apply, get chosen, post), sales (reach a
 // target with the code) or boost (extra commission on chosen products). See docs/partners-hub/plans/phase4-api.md.
 import mongoose from 'mongoose';
+import { approvalField, lockField } from './workFields.js';
 
 export const CAMPAIGN_KINDS = ['content', 'sales', 'boost'];
-export const CAMPAIGN_STATUSES = ['draft', 'open', 'closed', 'running', 'done', 'cancelled'];
+export const CAMPAIGN_STATUSES = ['draft', 'review', 'open', 'closed', 'running', 'done', 'cancelled'];
 
 const { Schema } = mongoose;
 const dual = new Schema({ ar: { type: String, trim: true, maxlength: 200, default: '' }, en: { type: String, trim: true, maxlength: 200, default: '' } }, { _id: false });
@@ -68,6 +69,13 @@ const campaignSchema = new Schema(
       ),
       default: () => ({ cash: 0, bundle: [] }),
     },
+    /** The most the campaign may promise, in EGP and in product units; null = no limit. A boost's is `boost.budget`. */
+    budget: {
+      type: new Schema({ cash: { type: Number, min: 0, default: null }, units: { type: Number, min: 0, default: null } }, { _id: false }),
+      default: () => ({}),
+    },
+    approval: approvalField,
+    lock: lockField,
     audience: { type: String, enum: ['all', 'minTier', 'some'], default: 'all' },
     minTier: { type: String, trim: true, maxlength: 30, default: null },
     partners: { type: [{ type: Schema.Types.ObjectId, ref: 'User' }], default: [] },
