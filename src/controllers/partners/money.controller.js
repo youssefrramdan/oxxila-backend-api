@@ -14,6 +14,7 @@ import { notifyPartner } from '../../services/partners/notify.js';
 import { methodView } from '../../services/partners/payouts.js';
 import { canSeePartnerMoney } from '../../services/partners/permissions.js';
 import { OPEN_WITHDRAWAL, baseRateFor, getPartnerSettings, isPartner, partnerBalance, roundMoney } from '../../services/partners/program.js';
+import { stepOf } from '../../services/partners/prizes.js';
 import { DAY, oid, pick } from '../../services/partners/shared.js';
 import { savePartnerTerms } from '../../services/partners/terms.js';
 import { recordAdminActivity } from '../../utils/adminActivity.js';
@@ -314,7 +315,7 @@ const buildReport = async (query) => {
       .lean(),
     WithdrawalRequest.find({ partner: { $in: ids }, ...range }).populate('partner', 'name').sort({ createdAt: -1 }).lean(),
     ChallengeAward.find({ partner: { $in: ids }, ...range, status: { $ne: 'cancelled' } })
-      .populate('challenge', 'nameAr')
+      .populate('challenge', 'nameAr levels')
       .populate('partner', 'name')
       .lean(),
   ]);
@@ -429,7 +430,7 @@ const buildReport = async (query) => {
     challenges: awards.map((a) => ({
       partner: a.partner?.name ?? '',
       challenge: a.challenge?.nameAr ?? '',
-      level: a.level + 1,
+      level: stepOf(a.challenge?.levels, a) + 1,
       target: a.target,
       rewardType: a.rewardType,
       value: a.value,

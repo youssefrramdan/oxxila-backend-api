@@ -13,6 +13,8 @@ import { ensureRounds, partnerItem, partnerPool, eligiblePartners, rankRound, ra
 import { addSheet } from '../../services/partners/excel.js';
 import { canSeePartnerMoney } from '../../services/partners/permissions.js';
 import { challengesFor, evaluatePartner, getPartnerSettings, isPartner, periodWindow, roundMoney } from '../../services/partners/program.js';
+import { monthOf } from '../../services/partners/levels.js';
+import { stepOf } from '../../services/partners/prizes.js';
 import { oid, pick } from '../../services/partners/shared.js';
 import { effectiveTabs } from '../../services/partners/view.js';
 import { recordAdminActivity } from '../../utils/adminActivity.js';
@@ -58,7 +60,8 @@ const definition = (c) => ({
 
 const roundView = (win, now) => ({ key: win.key, start: win.start, end: win.end, secondsLeft: Math.max(0, Math.round((+win.end - +now) / 1000)), upcoming: win.start > now, ended: win.end <= now });
 
-const cashPerPartner = (c) => c.levels.filter((l) => l.rewardType === 'cash').reduce((n, l) => n + l.value, 0);
+/** What one partner gets when they reach every step. */
+const perPartner = (c, type) => c.levels.filter((l) => l.rewardType === type).reduce((n, l) => n + l.value, 0);
 
 // ── Admin: the list ──
 
@@ -66,7 +69,8 @@ const cashPerPartner = (c) => c.levels.filter((l) => l.rewardType === 'cash').re
 export const hubList = asyncHandler(async (req, res) => {
   const money = canSeePartnerMoney(req);
   const now = new Date();
-  const [list, pool, settings, totals] = await Promise.all([
+  const month = monthOf(now);
+  const [list, pool, settings, totals, spent] = await Promise.all([
     PartnerChallenge.find({ archivedAt: null }).populate('partners', 'name referralCode').sort({ isActive: -1, sortOrder: 1, createdAt: -1 }).lean(),
     partnerPool(),
     getPartnerSettings(),
@@ -74,9 +78,13 @@ export const hubList = asyncHandler(async (req, res) => {
       { $match: { status: { $in: ['pending', 'confirmed'] } } },
       { $group: { _id: '$challenge', awards: { $sum: 1 }, paid: { $sum: { $cond: [{ $and: [{ $eq: ['$status', 'confirmed'] }, { $eq: ['$rewardType', 'cash'] }] }, '$value', 0] } } } },
     ]),
+    money ? ChallengeAward.aggregate([{ $match: { status: 'confirmed', confirmedAt: { $gte: month.start, $lt: month.end } } }, { $group: { _id: '$rewardType', value: { $sum: '$value' } } }]) : [],
   ]);
   const wins = new Map(list.map((c) => [String(c._id), periodWindow(c, now)]));
   const rewards = await roundRewards(list.map((c) => c._id), [...wins.values()].filter(Boolean).map((w) => w.key), { money });
+  const live = list.filter((c) => statusOf(c, now) === 'running');
+  const winners = live.length ? await ChallengeAward.distinct('partner', { status: { $ne: 'cancelled' }, $or: live.map((c) => ({ challenge: c._id, periodKey: wins.get(String(c._id)).key })) }) : [];
+  const paid = (type) => roundMoney(spent.find((s) => s._id === type)?.value ?? 0);
   const items = [];
   for (const c of list) {
     const win = wins.get(String(c._id));
@@ -91,10 +99,10 @@ export const hubList = asyncHandler(async (req, res) => {
       rewards: win ? rewards.get(c._id, win.key) : null,
       totals: { awards: t?.awards ?? 0, ...(money ? { paid: roundMoney(t?.paid ?? 0) } : {}) },
       hiddenFor: c.audience === 'all' ? pool.length - users.length : 0,
-      ...(money ? { maxCost: roundMoney(stats.eligible * cashPerPartner(c)) } : {}),
+      ...(money ? { maxCost: roundMoney(stats.eligible * perPartner(c, 'cash')), maxPoints: stats.eligible * perPartner(c, 'points') } : {}),
     });
   }
-  sendResponse(res, { message: 'Challenges', data: { money, activePartners: pool.length, challenges: items } });
+  sendResponse(res, { message: 'Challenges', data: { money, activePartners: pool.length, winners: winners.length, ...(money ? { month: { cash: paid('cash'), points: paid('points') } } : {}), challenges: items } });
 });
 
 // ── Admin: create / edit / pause / remove ──
@@ -121,6 +129,11 @@ export const hubUpdate = asyncHandler(async (req, res) => {
   const challenge = await PartnerChallenge.findOne({ _id: req.params.id, archivedAt: null });
   if (!challenge) throw new ApiError('Challenge not found', 404);
   checkAudience(req.body, challenge);
+  // The prizes already given were counted this way; another way could cancel them. A copy starts clean.
+  const moved = ['metric', 'period'].some((k) => req.body[k] !== undefined && req.body[k] !== challenge[k]);
+  if (moved && (await ChallengeAward.exists({ challenge: challenge._id, status: { $ne: 'cancelled' } }))) {
+    throw new ApiError('Someone already won this challenge. Copy it to change what it counts or how often it repeats', 409, { code: 'CHALLENGE_WON' });
+  }
   challenge.set(pick(req.body, FIELDS));
   await challenge.save();
   log(req, 'update', challenge, `Updated partner challenge "${challenge.nameEn}"`);
@@ -417,7 +430,7 @@ export const myChallenge = asyncHandler(async (req, res) => {
       open: Boolean(mine) && !item.ended,
       rules: (challenge.rules ?? []).map((r) => ({ ar: r.ar, en: r.en })),
       code,
-      history: history.map((a) => ({ _id: a._id, roundKey: a.periodKey, periodStart: a.periodStart, periodEnd: a.periodEnd, level: a.level, rewardType: a.rewardType, value: a.value, status: a.status, at: a.createdAt, paidAt: a.confirmedAt })),
+      history: history.map((a) => ({ _id: a._id, roundKey: a.periodKey, periodStart: a.periodStart, periodEnd: a.periodEnd, level: stepOf(a.challenge?.levels, a), rewardType: a.rewardType, value: a.value, status: a.status, at: a.createdAt, paidAt: a.confirmedAt })),
     },
   });
 });

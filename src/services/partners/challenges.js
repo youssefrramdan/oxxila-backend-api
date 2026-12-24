@@ -11,6 +11,7 @@ import PartnerChallenge from '../../models/PartnerChallenge.js';
 import User from '../../models/User.js';
 import { demoSales } from './demo.js';
 import { DELIVERED, commissionBase, getPartnerSettings, measure, periodWindow, roundMoney, LIVE_ORDER } from './program.js';
+import { stepOf } from './prizes.js';
 import { oid } from './shared.js';
 
 
@@ -252,14 +253,14 @@ export const partnerItem = async (user, challenge, settings, now = new Date()) =
   const [progress, awards] = await Promise.all([
     // `measure` gives the same numbers as measureMany for one partner, and shares this request's reads.
     upcoming ? { live: 0, delivered: 0 } : measure(user._id, challenge.metric, win.start, win.end, settings),
-    ChallengeAward.find({ partner: user._id, challenge: challenge._id, periodKey: win.key }).select('level status').lean(),
+    ChallengeAward.find({ partner: user._id, challenge: challenge._id, periodKey: win.key }).select('level target status').lean(),
   ]);
   const levels = challenge.levels.map((lv, i) => ({
     target: lv.target,
     rewardType: lv.rewardType,
     value: lv.value,
     reached: progress.live >= lv.target,
-    award: awards.find((a) => a.level === i && a.status !== 'cancelled')?.status ?? null, // 'pending' | 'confirmed' | null
+    award: awards.find((a) => stepOf(challenge.levels, a) === i && a.status !== 'cancelled')?.status ?? null, // 'pending' | 'confirmed' | null
   }));
   const next = levels.find((l) => !l.reached) ?? null;
   const goal = (next ?? levels.at(-1)).target;
@@ -301,7 +302,7 @@ const winShape = (a) => ({
   roundKey: a.periodKey,
   periodStart: a.periodStart,
   periodEnd: a.periodEnd,
-  level: a.level,
+  level: stepOf(a.challenge?.levels, a),
   levelCount: a.challenge?.levels?.length ?? null,
   target: a.target,
   rewardType: a.rewardType,
