@@ -67,6 +67,17 @@ const loyaltySettingsSchema = new mongoose.Schema(
       windowDays: { type: Number, min: 0, max: 90, default: 30 },
       winner: { type: String, enum: ['code', 'link'], default: 'code' },
     },
+    /** When an order or a partner is reported to the team (services/partners/risk.js); null = that rule is off. */
+    partnerRisk: {
+      hold: { type: Boolean, default: true },
+      sameCustomerOrders: { type: Number, min: 2, max: 100, default: 3 },
+      partnerOrders: { type: Number, min: 2, max: 100, default: 20 },
+      burstHours: { type: Number, min: 1, max: 168, default: 24 },
+      minOrders: { type: Number, min: 1, max: 1000, default: 10 },
+      cancelRate: { type: Number, min: 0, max: 100, default: 30 },
+      refuseRate: { type: Number, min: 0, max: 100, default: 25 },
+      returnRate: { type: Number, min: 0, max: 100, default: 25 },
+    },
     partnerTiers: { type: [partnerTierSchema], default: () => DEFAULT_PARTNER_TIERS },
     /** Days the team promises to transfer a withdrawal in. */
     partnerPayoutDays: { type: Number, min: 1, max: 30, default: 3 },

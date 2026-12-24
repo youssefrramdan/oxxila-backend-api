@@ -268,6 +268,7 @@ export const recentOrders = async (partnerId, limit) => {
     commission: row.amount,
     /** onway = not delivered yet · holding = delivered, inside the returns window · available = yours · cancelled = cancelled or returned */
     state: rowState(row),
+    review: reviewOf(row),
     releaseAt: row.releaseAt ?? null,
   }));
 };
@@ -297,6 +298,7 @@ export const ledgerRow = (row) => ({
   /** Taken back after it was available: the row stays as it was and a reversal row beside it takes the money. */
   state: row.voidedAt ? 'available' : rowState(row),
   takenBack: Boolean(row.voidedAt),
+  review: reviewOf(row),
   of: row.reverses?.kind ?? null,
   campaign: row.campaign?.titleAr ? { nameAr: row.campaign.titleAr, nameEn: row.campaign.titleEn } : null,
   note: row.note || '',
@@ -354,6 +356,8 @@ export const socialOf = async (user) => {
 };
 
 const STATES = { pending: 'onway', holding: 'holding', available: 'available', reversed: 'cancelled' };
+/** open = the team is reviewing the order, refused = they cancelled its commission. */
+export const reviewOf = (row) => (['open', 'refused'].includes(row.review) ? row.review : null);
 export const rowState = (row) => STATES[standing(row)];
 
 // ── Home ──

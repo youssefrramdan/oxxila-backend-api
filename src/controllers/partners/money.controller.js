@@ -10,6 +10,7 @@ import User from '../../models/User.js';
 import WithdrawalRequest from '../../models/WithdrawalRequest.js';
 import { notifyPayoutMethodAdded } from '../../services/partners/emails.js';
 import { attributionRules } from '../../services/partners/attribution.js';
+import { RISK_NUMBERS, riskRules } from '../../services/partners/risk.js';
 import { CAP_KEYS, capsOf, levelsOverCaps, lowMarginFilter } from '../../services/partners/caps.js';
 import { demoPartnerIds, realPartners } from '../../services/partners/demo.js';
 import { buildPartnersWorkbook, buildStatementWorkbook } from '../../services/partners/excel.js';
@@ -48,6 +49,8 @@ const publicSettings = (s) => ({
   caps: capsOf(s),
   /** Whose sale it is: { windowDays, winner } (services/partners/attribution.js). */
   attribution: attributionRules(s),
+  /** When an order or a partner is reported to the team; null = off (services/partners/risk.js). */
+  risk: riskRules(s),
 });
 
 /** The settings, with the levels that promise more than the limits allow. */
@@ -55,7 +58,7 @@ const settingsView = (s) => ({ ...publicSettings(s), overCaps: levelsOverCaps(s)
 
 
 /** Each limit and attribution rule on its own line of the activity log. */
-const flatSettings = ({ caps, attribution, ...rest }) => ({ ...rest, linkWindowDays: attribution.windowDays, linkOrCode: attribution.winner, ...Object.fromEntries(CAP_KEYS.map((key) => [`cap_${key}`, caps[key]])) });
+const flatSettings = ({ caps, attribution, risk, ...rest }) => ({ ...rest, ...Object.fromEntries(Object.entries(risk).map(([key, value]) => [`risk_${key}`, value])), linkWindowDays: attribution.windowDays, linkOrCode: attribution.winner, ...Object.fromEntries(CAP_KEYS.map((key) => [`cap_${key}`, caps[key]])) });
 
 const requirePartner = async (req) => {
   const user = await User.findById(req.user._id).select('name email partner referralCode referralCoupon');
@@ -102,6 +105,7 @@ export const updateSettings = asyncHandler(async (req, res) => {
   if (req.body.reapplyDays !== undefined) settings.set('partnersHub.reapplyDays', req.body.reapplyDays);
   if (req.body.caps) for (const key of CAP_KEYS) if (req.body.caps[key] !== undefined) settings.set(`partnerCaps.${key}`, req.body.caps[key]);
   for (const key of ['windowDays', 'winner']) if (req.body.attribution?.[key] !== undefined) settings.set(`partnerAttribution.${key}`, req.body.attribution[key]);
+  if (req.body.risk) for (const key of ['hold', ...RISK_NUMBERS]) if (req.body.risk[key] !== undefined) settings.set(`partnerRisk.${key}`, req.body.risk[key]);
   const after = publicSettings(settings);
   await settings.save();
   await saveAdminActivity(req, {

@@ -46,6 +46,10 @@ const commissionTransactionSchema = new mongoose.Schema(
     /** What the store kept of the order after goods and commission, in %; null = not checked, or a cost is missing. */
     margin: { type: Number, default: null },
     lowMargin: { type: Boolean, default: false },
+    /** The team's review of the order (services/partners/risk.js): open = waits for a decision, whatever the date. */
+    review: { type: String, enum: ['open', 'released', 'refused', null], default: null },
+    /** When the order was checked for a sale that is not one. */
+    checkedAt: { type: Date, default: null },
     /** Part of `base` that was returned. */
     returnedBase: { type: Number, default: 0 },
     /** Order rows: when it was delivered, and when its returns window ends. */
@@ -71,6 +75,7 @@ const commissionTransactionSchema = new mongoose.Schema(
 
 commissionTransactionSchema.index({ partner: 1, createdAt: -1 });
 commissionTransactionSchema.index({ status: 1, releaseAt: 1 });
+commissionTransactionSchema.index({ review: 1 }, { partialFilterExpression: { review: { $type: 'string' } } });
 commissionTransactionSchema.index({ key: 1 }, { unique: true, partialFilterExpression: { key: { $type: 'string' } } });
 commissionTransactionSchema.index({ reverses: 1 }, { partialFilterExpression: { reverses: { $type: 'objectId' } } });
 commissionTransactionSchema.index(

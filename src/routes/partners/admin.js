@@ -56,6 +56,7 @@ import {
   rejectWithdrawal,
   setReceipt,
 } from '../../controllers/partners/withdrawals.controller.js';
+import { countOpenCases, decideCase, listCases } from '../../controllers/partners/risk.controller.js';
 import { requirePermission } from '../../middlewares/permission.middleware.js';
 import validate from '../../middlewares/validate.middleware.js';
 import { HUB_FEATURE_STATES } from '../../models/LoyaltySettings.js';
@@ -228,6 +229,19 @@ router.put(
 );
 
 router.get('/low-margin', payouts, listLowMargin);
+router.get('/risk/count', read, countOpenCases);
+router.get('/risk', read, query('status').optional().isIn(['open', 'closed']), query('partner').optional().isMongoId(), query('page').optional().isInt({ min: 1 }), validate, listCases);
+router.post(
+  '/risk/:id/decide',
+  pay,
+  mongoId('id'),
+  body('decision').isIn(['released', 'refused']),
+  body('note').optional().isString().trim().isLength({ max: 300 }),
+  body('note').if(body('decision').equals('refused')).isString().trim().isLength({ min: 2 }).withMessage('Write the reason'),
+  validate,
+  decideCase
+);
+
 router.get('/withdrawals', payoutsOrTransfers, listWithdrawals);
 router.post('/withdrawals/:id/approve', pay, idParam, approveWithdrawal);
 router.post(

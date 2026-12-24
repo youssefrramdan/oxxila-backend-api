@@ -11,6 +11,7 @@ import PartnerChallenge from '../../models/PartnerChallenge.js';
 import User from '../../models/User.js';
 import { SALE_FIELDS, isSelfSale, ownerOfSale, soldBy } from './attribution.js';
 import { demoPartnerIds, demoSales, realPartners } from './demo.js';
+import { withoutRefused } from './ledger.js';
 import { DELIVERED, commissionBase, firstOrders, getPartnerSettings, measure, periodWindow, roundMoney, LIVE_ORDER } from './program.js';
 import { stepOf } from './prizes.js';
 import { oid } from './shared.js';
@@ -33,7 +34,7 @@ export const measureMany = async (ids, metric, start, end, settings) => {
   }
   let orders = (await Promise.all([Order.find({ pr: null, ...soldBy(ids), createdAt: { $gte: start, $lt: end }, ...LIVE_ORDER })
     .select(`${SALE_FIELDS} orderStatus subtotal discountAmount returnedAmount createdAt shippingAddress.phone`)
-    .lean(), demoSales(ids, start, end)])).flat();
+    .lean().then(withoutRefused), demoSales(ids, start, end)])).flat();
   if (!settings.partnerSelfCommission) orders = orders.filter((o) => !isSelfSale(o));
 
   let counted = orders;

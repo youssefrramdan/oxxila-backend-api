@@ -6,6 +6,7 @@
 //    after that, a `reversal` row is added that points at the first one (`reverses`).
 //  - Before that (pending, holding) the row itself is corrected.
 //  - An order's commission waits for the returns window, and longer while a return of that order is open.
+//  - An order under review (`review: open`, risk.js) waits for the team; one they refused pays nothing.
 //  - Every row has a unique `key`, so the same event twice writes one row. Production's MongoDB is a single server with
 //    no transactions: each step is one write that can be run again and lands on the same balance.
 import CommissionTransaction from '../../models/CommissionTransaction.js';
@@ -24,10 +25,10 @@ const DELIVERED = ['delivered', 'partially_returned'];
 /** Orders that still stand as a sale: not cancelled, not fully returned. */
 export const LIVE_SALE = Object.freeze({ kind: 'order', status: { $ne: 'reversed' }, voidedAt: null });
 
-/** Order rows delivered inside [start, end). Rows from before `deliveredAt` existed became available on delivery. */
+/** Order rows delivered inside [start, end), without those waiting for a review. Rows from before `deliveredAt` existed became available on delivery. */
 export const deliveredBetween = (start, end) => {
   const range = { $gte: start, $lt: end };
-  return { ...LIVE_SALE, status: { $in: ['holding', 'available'] }, $or: [{ deliveredAt: range }, { deliveredAt: null, availableAt: range }] };
+  return { ...LIVE_SALE, review: { $ne: 'open' }, status: { $in: ['holding', 'available'] }, $or: [{ deliveredAt: range }, { deliveredAt: null, availableAt: range }] };
 };
 
 /** What a sale is worth after the goods that came back, inside an aggregation. */
@@ -62,14 +63,14 @@ export const commissionAfterReturns = (row, order, returned = []) => {
  * available keeps its own amount and gets a reversal row for the difference.
  */
 export const planOrderRow = ({ row, order, returned = [], openReturn = false, now = new Date() }) => {
-  const dead = isDead(order);
+  const dead = isDead(order) || row.review === 'refused';
   const { amount, returnedBase } = commissionAfterReturns(row, order, returned);
   if (row.status === 'available') return { status: 'available', net: dead ? 0 : amount, returnedBase, dead };
   if (dead) return { status: 'reversed', net: 0, dead };
   if (!DELIVERED.includes(order.orderStatus)) return { status: 'pending', net: amount, returnedBase, releaseAt: null, deliveredAt: null, dead };
   const deliveredAt = order.deliveredAt ?? row.deliveredAt ?? now;
   const releaseAt = getReturnWindowEnd(deliveredAt);
-  const free = +releaseAt <= +now && !openReturn;
+  const free = +releaseAt <= +now && !openReturn && row.review !== 'open';
   return { status: free ? 'available' : 'holding', net: amount, returnedBase, releaseAt, deliveredAt, dead };
 };
 
@@ -133,6 +134,7 @@ const giveBackBoost = async (row, sign) => {
   await addBoostUsage(boostUsageOfRow(row), sign);
 };
 
+const REFUSED = 'Cancelled after a review';
 const NOTES = { returned: 'Order returned', cancelled: 'Order cancelled' };
 const sameDay = (a, b) => (a ? +new Date(a) : null) === (b ? +new Date(b) : null);
 
@@ -165,7 +167,7 @@ export const settleOrder = async (orderId, now = new Date()) => {
       now,
     });
     const shrunk = plan.dead || plan.returnedBase > 0;
-    const note = plan.dead ? NOTES[order.orderStatus] ?? 'Order refunded' : 'Part of the order was returned';
+    const note = plan.dead ? (isDead(order) ? NOTES[order.orderStatus] ?? 'Order refunded' : REFUSED) : 'Part of the order was returned';
 
     if (row.status === 'available') {
       if (!(await correct(row, fixes, plan.net, note))) continue;
@@ -216,6 +218,7 @@ export const releaseDue = async (partnerId = null, now = new Date()) => {
   const due = await CommissionTransaction.find({
     kind: 'order',
     status: 'holding',
+    review: { $ne: 'open' },
     $or: [{ releaseAt: null }, { releaseAt: { $lte: now } }],
     ...(partnerId ? { partner: oid(partnerId) } : {}),
   })
@@ -234,10 +237,20 @@ export const settleOpenOrders = async (now = new Date()) => {
   for (const orderId of await CommissionTransaction.distinct('order', { kind: 'order', status: { $in: ['pending', 'holding'] } })) await settleOrder(orderId, now);
 };
 
-/** Which of these orders have a return in progress. */
-export const withOpenReturn = async (orderIds) =>
-  new Set(orderIds.length ? (await ReturnRequest.distinct('order', { order: { $in: orderIds }, refundStatus: { $in: OPEN_RETURN } })).map(String) : []);
+const reviewed = (orderIds, review) => (orderIds.length ? CommissionTransaction.distinct('order', { order: { $in: orderIds }, kind: 'order', review }) : []);
 
-/** The order can no longer come back: delivered, past the returns window, with no return in progress. */
+/** Which of these orders can still change: a return in progress, or the team's review. */
+export const withOpenReturn = async (orderIds) => {
+  const returns = orderIds.length ? ReturnRequest.distinct('order', { order: { $in: orderIds }, refundStatus: { $in: OPEN_RETURN } }) : [];
+  return new Set((await Promise.all([returns, reviewed(orderIds, 'open')])).flat().map(String));
+};
+
+/** Sales the team refused count for no prize, challenge or campaign. */
+export const withoutRefused = async (orders) => {
+  const refused = new Set((await reviewed(orders.map((o) => o._id), 'refused')).map(String));
+  return refused.size ? orders.filter((o) => !refused.has(String(o._id))) : orders;
+};
+
+/** The order can no longer come back: delivered, past the returns window, with no return or review in progress. */
 export const isSettled = (order, open, now = new Date()) =>
   DELIVERED.includes(order.orderStatus) && Boolean(order.deliveredAt) && +getReturnWindowEnd(order.deliveredAt) <= +now && !open.has(String(order._id));

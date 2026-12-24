@@ -17,10 +17,11 @@ import { contactEmail } from '../../services/partners/access.js';
 import { overviewContent } from '../../services/partners/content/counts.js';
 import { ownPostsMany } from '../../services/partners/content/challengeMetric.js';
 import { commitment, commitmentMany, recentTasks } from '../../services/partners/content/delivery.js';
-import { buildAccount, buildHome, buildLevels, buildMoney, monthlyDelivered, rowState } from '../../services/partners/dashboard.js';
+import { buildAccount, buildHome, buildLevels, buildMoney, monthlyDelivered, reviewOf, rowState } from '../../services/partners/dashboard.js';
 import { demoPartnerIds, isDemoPartner, realPartners } from '../../services/partners/demo.js';
 import { lowMarginFilter } from '../../services/partners/caps.js';
 import { LIVE_SALE, NET_BASE } from '../../services/partners/ledger.js';
+import { casesOf, countCases } from '../../services/partners/risk.js';
 import { trackingOf } from '../../services/partners/tracking.js';
 import { WITH_CUSTOMER } from '../../services/partners/sources.js';
 import { deliveredSalesByPartner, endOfNextMonth, evaluateTier, levelStatus, monthOf, nearCounts, previousMonthOf, sortedTiers, tierForSales, tierIndex } from '../../services/partners/levels.js';
@@ -138,6 +139,7 @@ export const getOverview = asyncHandler(async (req, res) => {
     waiting: {
       applications: { count: pendingCount, oldestAt: pendingApps[0]?.createdAt ?? null, items: pendingApps },
       withdrawals: null,
+      risk: await countCases(),
     },
     topPartners: top.map((t) => {
       const user = topUsers.find((u) => String(u._id) === String(t._id));
@@ -331,6 +333,8 @@ export const getPartnerPage = asyncHandler(async (req, res) => {
   ]);
   const data = {
     demo: await isDemoPartner(user._id),
+    /** Cases waiting for the team about this partner or their orders. */
+    risk: await countCases(casesOf(user._id)),
     profile: {
       _id: user._id,
       name: user.name,
@@ -387,6 +391,7 @@ export const getPartnerPage = asyncHandler(async (req, res) => {
       customer: row.buyer?.name ?? row.order?.customerName ?? row.demo?.customer ?? '—',
       base: row.base,
       state: rowState(row),
+      review: reviewOf(row),
       releaseAt: row.releaseAt ?? null,
       ...(money ? { rate: row.rate, boost: row.boost, commission: row.amount } : {}),
     })),

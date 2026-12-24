@@ -23,7 +23,7 @@ import WithdrawalRequest from '../../models/WithdrawalRequest.js';
 import { SALE_FIELDS, isOwnOrder, isSelfSale, ownerOfSale, soldBy } from './attribution.js';
 import { capsOf, markMargin, rateLimit, shownRate, underCap } from './caps.js';
 import { demoSales, isDemoPartner } from './demo.js';
-import { addRow, isSettled, releaseDue, settleOpenOrders, settleOrder, settleTo, withOpenReturn } from './ledger.js';
+import { addRow, isSettled, releaseDue, settleOpenOrders, settleOrder, settleTo, withOpenReturn, withoutRefused } from './ledger.js';
 import { memo } from './requestMemo.js';
 import { DAY, oid } from './shared.js';
 import { duePrizes, stepOf } from './prizes.js';
@@ -203,6 +203,10 @@ export const recordOrderCommission = async (order) => {
       await addBoostUsage(split.usage, 1);
     }
     if (created) await markMargin(order, created, settings).catch((error) => logger.error(`Margin check failed for order ${order._id}: ${error.message}`));
+    if (created) {
+      const { assessOrder } = await import('./risk.js');
+      await assessOrder(order._id).catch((error) => logger.error(`Risk check failed for order ${order._id}: ${error.message}`));
+    }
     await evaluatePartner(ownerId);
   } catch (error) {
     logger.error(`Partner commission failed for order ${order?._id}: ${error.message}`);
@@ -215,6 +219,8 @@ export const reconcileOrderCommission = async (orderId) => {
     const done = await settleOrder(orderId);
     if (!done?.order) return;
     const { row, order, shrunk } = done;
+    const { onOrderSettled } = await import('./risk.js');
+    await onOrderSettled(row, order);
     if (shrunk) await reviewPaidAwards(row.partner, order.createdAt);
     await evaluatePartner(row.partner);
     // A delivered order can lift the partner to the next level right away.
@@ -282,7 +288,7 @@ export const measure = async (partnerId, metric, start, end, settings, { settled
   };
   // Read only: the same orders serve every metric counted over the same window in this request.
   const sales = await memo(`measureOrders|${partnerId}|${+start}|${+end}`, async () =>
-    (await Promise.all([Order.find(match).select(`${SALE_FIELDS} orderStatus subtotal discountAmount returnedAmount deliveredAt createdAt shippingAddress.phone`).lean(), demoSales([partnerId], start, end)])).flat()
+    (await Promise.all([Order.find(match).select(`${SALE_FIELDS} orderStatus subtotal discountAmount returnedAmount deliveredAt createdAt shippingAddress.phone`).lean().then(withoutRefused), demoSales([partnerId], start, end)])).flat()
   );
   const orders = settings.partnerSelfCommission ? sales : sales.filter((o) => !isSelfSale(o));
   const value = (list) => (metric === 'sales' ? roundMoney(list.reduce((s, o) => s + commissionBase(o), 0)) : list.length);
@@ -538,6 +544,8 @@ export const applyPartnerDiscount = async (user, settings) => {
 
 /** Run the safety net for everyone: release due money and recount challenges. */
 export const runPartnerMaintenance = async () => {
+  const { runRiskMaintenance } = await import('./risk.js');
+  await runRiskMaintenance();
   await settleOpenOrders();
   const partners = await User.find({ 'partner.isPartner': true }).select('_id').lean();
   const withPending = await ChallengeAward.distinct('partner', { status: 'pending' });

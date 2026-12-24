@@ -6,7 +6,7 @@ import Order from '../../../models/Order.js';
 import PartnerCampaign from '../../../models/PartnerCampaign.js';
 import { SALE_FIELDS, isSelfSale, ownerOfSale, soldBy } from '../attribution.js';
 import { demoSales } from '../demo.js';
-import { addRow, isSettled, settleTo, standing, withOpenReturn } from '../ledger.js';
+import { addRow, isSettled, settleTo, standing, withOpenReturn, withoutRefused } from '../ledger.js';
 import { DELIVERED, commissionBase, getPartnerSettings, roundMoney } from '../program.js';
 import { DAY } from '../shared.js';
 import { tell } from './basics.js';
@@ -24,7 +24,7 @@ export const salesWindow = (campaign, at = new Date()) => {
 /** { value, settled }: what was delivered, and how much of it can no longer come back (what the reward is paid on). */
 const salesValue = async (partnerId, campaign, start, end, settings) => {
   const match = { pr: null, ...soldBy([partnerId]), createdAt: { $gte: start, $lt: end }, orderStatus: { $in: DELIVERED } };
-  const [placed, sample] = await Promise.all([Order.find(match).select(`${SALE_FIELDS} subtotal discountAmount returnedAmount orderStatus deliveredAt`).lean(), demoSales([partnerId], start, end)]);
+  const [placed, sample] = await Promise.all([Order.find(match).select(`${SALE_FIELDS} subtotal discountAmount returnedAmount orderStatus deliveredAt`).lean().then(withoutRefused), demoSales([partnerId], start, end)]);
   const real = settings.partnerSelfCommission ? placed : placed.filter((o) => !isSelfSale(o));
   const orders = [...real, ...sample.filter((o) => DELIVERED.includes(o.orderStatus))];
   const count = (list) => roundMoney(campaign.sales.metric === 'sales' ? list.reduce((n, o) => n + commissionBase(o), 0) : list.length);
