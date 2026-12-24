@@ -56,7 +56,7 @@ export const getMoney = asyncHandler(async (req, res) => {
   sendResponse(res, { message: 'Money', data: await buildMoney(req.user, { filter, page, limit }) });
 });
 
-// One withdrawal at a time per partner inside this process; the count check below covers other processes.
+// One withdrawal at a time per partner inside this process; the unique `openKey` covers other processes.
 const locks = new Map();
 
 const withLock = async (key, work) => {
@@ -97,19 +97,16 @@ export const withdraw = asyncHandler(async (req, res) => {
     if (amount > balance.available) {
       throw new ApiError('The amount is more than your available balance', 400, { code: 'ABOVE_BALANCE', details: { available: balance.available } });
     }
-    const created = await WithdrawalRequest.create({
+    // `openKey` is unique: of two processes at once, one gets the request.
+    return WithdrawalRequest.create({
       partner: fresh._id,
+      openKey: String(fresh._id),
       amount,
       method: { type: method.type, account: method.account, holderName: method.holderName, bankName: method.bankName, provider: method.provider },
       demo: await isDemoPartner(fresh._id),
     });
-    // Two processes at once: the older request wins, the newer one is withdrawn.
-    const open = await WithdrawalRequest.find({ partner: fresh._id, status: { $in: OPEN_WITHDRAWAL } }).sort({ createdAt: 1, _id: 1 }).select('_id').lean();
-    if (open.length > 1 && String(open[0]._id) !== String(created._id)) {
-      await WithdrawalRequest.deleteOne({ _id: created._id });
-      throw new ApiError('You already have a withdrawal request in progress', 409, { code: 'OPEN_REQUEST' });
-    }
-    return created;
+  }).catch((error) => {
+    throw error?.code === 11000 ? new ApiError('You already have a withdrawal request in progress', 409, { code: 'OPEN_REQUEST' }) : error;
   });
   void notifyWithdrawalRequested({ user: fresh, request });
   const payoutDays = settings.partnerPayoutDays ?? 3;

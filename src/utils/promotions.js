@@ -207,8 +207,8 @@ export const evaluatePromotions = (active, { lines, subtotal, otherDiscount = 0 
   };
 };
 
-/** Load live promotions, enrich the lines and evaluate (what cart and order code call). */
-export const applyPromotions = async ({ lines, subtotal, otherDiscount = 0 }) => {
+/** Load live promotions once, and evaluate them for any coupon discount (utils/orderDiscounts.js calls it). */
+export const promotionEvaluator = async ({ lines, subtotal }) => {
   const [active, enriched] = await Promise.all([getActivePromotions(), enrichPromotionLines(lines)]);
-  return evaluatePromotions(active, { lines: enriched, subtotal, otherDiscount });
+  return (otherDiscount = 0) => evaluatePromotions(active, { lines: enriched, subtotal, otherDiscount });
 };

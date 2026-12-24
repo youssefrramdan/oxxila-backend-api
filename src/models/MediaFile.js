@@ -2,6 +2,7 @@
 //
 // A file on disk under PARTNER_MEDIA_DIR (never in the repo). `kind: 'content'` files form the
 // partner library; screenshots, stories and problem photos are attachments of their owner.
+// `kind: 'receipt'` is the proof of a withdrawal, shown only through that withdrawal.
 // `kind: 'store'` files are the store's own media library and sit in a MediaFolder.
 import mongoose from 'mongoose';
 
@@ -9,7 +10,7 @@ const { Schema } = mongoose;
 
 const mediaFileSchema = new Schema(
   {
-    kind: { type: String, enum: ['content', 'screenshot', 'story', 'problem', 'store'], required: true, index: true },
+    kind: { type: String, enum: ['content', 'screenshot', 'story', 'problem', 'store', 'receipt'], required: true, index: true },
     folder: { type: Schema.Types.ObjectId, ref: 'MediaFolder', default: null, index: true },
     content: { type: Schema.Types.ObjectId, ref: 'PartnerContent', default: null, index: true },
     partner: { type: Schema.Types.ObjectId, ref: 'User', default: null, index: true },

@@ -28,7 +28,7 @@ import orderConfirmationTemplate from '../utils/emailTemplates/orderConfirmation
 import adminNewOrderTemplate from '../utils/emailTemplates/adminNewOrderTemplate.js';
 import logger from '../config/logger.js';
 import { refreshProductOffers, resolveProductPrice } from '../utils/productOffer.js';
-import { applyPromotions } from '../utils/promotions.js';
+import { priceDiscounts } from '../utils/orderDiscounts.js';
 import { orderSource } from '../constants/shareSources.js';
 import { adClientOf, sendPurchase } from '../services/metaCapi.js';
 import { couponSnapshot, recordOrderPoints, reconcileOrderPoints } from '../utils/loyalty.js';
@@ -802,35 +802,26 @@ const priceCheckout = async ({ lines, couponId, userId, addressInput }) => {
     orderItems.reduce((sum, item) => sum + item.price * item.quantity, 0),
   );
 
-  let discountAmount = 0;
+  let coupon = null;
   let couponCode = null;
-  let freeShipping = false;
   let couponFields = couponSnapshot(null);
   if (couponId) {
-    const coupon = await Coupon.findById(couponId);
+    coupon = await Coupon.findById(couponId);
     // Lazy import avoids a hard circular-import edge at module-eval time; cart.controller.js owns coupon validation.
-    const { assertCouponApplicable, calculateCouponDiscount, isFreeShippingCoupon } = await import(
-      './cart.controller.js'
-    );
+    const { assertCouponApplicable } = await import('./cart.controller.js');
     if (assertCouponApplicable(coupon, userId, subtotal, orderItems)) {
       throw new ApiError('Cart coupon is no longer valid. Remove it and try again.', 400, { code: 'COUPON_INVALID' });
     }
     couponCode = coupon.code;
-    freeShipping = isFreeShippingCoupon(coupon);
-    discountAmount = calculateCouponDiscount(coupon, subtotal, orderItems);
     couponFields = couponSnapshot(coupon);
   }
 
-  // Automatic store promotions stack on top of the coupon (combined cap = subtotal).
-  const promotions = await applyPromotions({
-    lines: orderItems.map((item) => ({ product: item.product, price: item.price, quantity: item.quantity })),
-    subtotal,
-    otherDiscount: discountAmount,
-  });
-  const couponDiscountAmount = roundMoney(discountAmount);
-  const promotionDiscountAmount = promotions.promotionDiscount;
-  discountAmount = roundMoney(discountAmount + promotions.promotionDiscount);
-  freeShipping = freeShipping || promotions.freeShipping;
+  // The store's promotions stack on top of the coupon, a partner's code stops at the owner's caps.
+  const priced = await priceDiscounts({ coupon, lines: orderItems, subtotal });
+  const couponDiscountAmount = priced.couponDiscount;
+  const promotionDiscountAmount = priced.promotionDiscount;
+  const discountAmount = roundMoney(couponDiscountAmount + promotionDiscountAmount);
+  const { freeShipping } = priced;
 
   const shippingSnapshot = await buildShippingSnapshot(addressInput);
   // freeShipping coupons / promotions waive zone/governorate shipping fees entirely
@@ -1470,15 +1461,14 @@ const prepareB2BCheckout = async ({
       code: String(couponCode).toUpperCase(),
       isActive: true,
     });
-    const { assertCouponApplicable, calculateCouponDiscount, isFreeShippingCoupon } = await import(
-      './cart.controller.js'
-    );
+    const { assertCouponApplicable } = await import('./cart.controller.js');
     // Per-user coupon rules apply only when the order is for a registered customer.
     if (!coupon || assertCouponApplicable(coupon, userId, subtotal)) {
       throw new ApiError('Invalid or inapplicable coupon', 400);
     }
-    freeShipping = freeShipping || isFreeShippingCoupon(coupon);
-    discountAmount = calculateCouponDiscount(coupon, subtotal);
+    const priced = await priceDiscounts({ coupon, lines: null, subtotal, withPromotions: false });
+    freeShipping = freeShipping || priced.freeShipping;
+    discountAmount = priced.couponDiscount;
     couponId = coupon._id;
     normalizedCouponCode = coupon.code;
     couponFields = couponSnapshot(coupon);

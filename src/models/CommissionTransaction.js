@@ -41,6 +41,11 @@ const commissionTransactionSchema = new mongoose.Schema(
     /** Order rows: commission base (after discounts, no shipping) and the % used. */
     base: { type: Number, default: null },
     rate: { type: Number, default: null },
+    /** The rate before a limit of the owner cut it (services/partners/caps.js); null = not cut. */
+    cappedFrom: { type: Number, default: null },
+    /** What the store kept of the order after goods and commission, in %; null = not checked, or a cost is missing. */
+    margin: { type: Number, default: null },
+    lowMargin: { type: Boolean, default: false },
     /** Part of `base` that was returned. */
     returnedBase: { type: Number, default: 0 },
     /** Order rows: when it was delivered, and when its returns window ends. */

@@ -14,6 +14,7 @@ import { findAccountByEmail, isPlaceholderEmail, onboardingUrl, sendPartnerAcces
 import { howTopics } from '../../services/partners/knowledge/library.js';
 import { unreadMessagesOf } from '../../services/partners/messages.js';
 import { notifyPartner } from '../../services/partners/notify.js';
+import { shownRate } from '../../services/partners/caps.js';
 import { LIVE_ORDER, baseRateFor, getPartnerSettings, isPartner } from '../../services/partners/program.js';
 import { DAY, escapeRegex, pick } from '../../services/partners/shared.js';
 import { savePartnerTerms } from '../../services/partners/terms.js';
@@ -49,8 +50,8 @@ const latestApplication = ({ userId, emailKey }) =>
 export const getProgram = asyncHandler(async (req, res) => {
   const s = await getPartnerSettings();
   const tiers = s.partnersHub?.tiersEnabled
-    ? s.partnerTiers.map((t) => ({ key: t.key, nameAr: t.nameAr, nameEn: t.nameEn, minMonthlySales: t.minMonthlySales, commissionRate: t.commissionRate }))
-    : [{ key: 'basic', nameAr: 'أساسي', nameEn: 'Basic', minMonthlySales: 0, commissionRate: s.partnerCommissionRate }];
+    ? s.partnerTiers.map((t) => ({ key: t.key, nameAr: t.nameAr, nameEn: t.nameEn, minMonthlySales: t.minMonthlySales, commissionRate: shownRate(s, t.commissionRate) }))
+    : [{ key: 'basic', nameAr: 'أساسي', nameEn: 'Basic', minMonthlySales: 0, commissionRate: shownRate(s, s.partnerCommissionRate) }];
   sendResponse(res, {
     message: 'Partner program',
     data: {

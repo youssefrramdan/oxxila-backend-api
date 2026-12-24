@@ -21,6 +21,7 @@ import PartnerChallenge from '../../models/PartnerChallenge.js';
 import User from '../../models/User.js';
 import WithdrawalRequest from '../../models/WithdrawalRequest.js';
 import { uniquePhones } from '../../utils/phoneNumber.js';
+import { capsOf, markMargin, rateLimit, shownRate, underCap } from './caps.js';
 import { demoSales, isDemoPartner } from './demo.js';
 import { addRow, isSettled, releaseDue, settleOpenOrders, settleOrder, settleTo, withOpenReturn } from './ledger.js';
 import { memo } from './requestMemo.js';
@@ -118,11 +119,13 @@ export const planRate = (partner, levelRate, fallback = 20) => {
   return levelRate != null ? Math.max(levelRate, own ?? 0) : own ?? fallback;
 };
 
-/** What the partner earns now, before challenge boosts. */
-export const baseRateFor = (user, settings) => {
+const agreedRateFor = (user, settings) => {
   const tier = settings.partnersHub?.tiersEnabled ? tierFor(user, settings) : null;
   return planRate(user?.partner, tier?.commissionRate ?? null, settings.partnerCommissionRate ?? 20);
 };
+
+/** What the partner earns now, before challenge boosts, and never over the owner's commission limit. */
+export const baseRateFor = (user, settings) => shownRate(settings, agreedRateFor(user, settings));
 
 /** Extra % won from challenge boosts that is active at `at`. */
 export const activeBoost = async (partnerId, at = new Date()) => {
@@ -171,13 +174,15 @@ export const recordOrderCommission = async (order) => {
     if (self && !settings.partnerSelfCommission) return;
 
     const { boost } = await activeBoost(ownerId, order.createdAt ?? new Date());
-    const rate = baseRateFor(owner, settings) + boost;
+    const own = agreedRateFor(owner, settings);
+    const limit = rateLimit(capsOf(settings), order);
+    const rate = underCap(own + boost, limit);
     const base = commissionBase(order);
     // A running boost campaign pays more on some products: the commission is then split by line.
     let split = null;
     try {
       const { boostFor } = await import('./campaigns/index.js');
-      split = await boostFor(order, ownerId, owner, settings, rate);
+      split = await boostFor(order, ownerId, owner, settings, rate, limit);
     } catch (error) {
       logger.error(`Boost campaign lookup failed for order ${order._id}: ${error.message}`);
     }
@@ -192,13 +197,15 @@ export const recordOrderCommission = async (order) => {
       via: order.couponVia ?? null,
       base,
       rate,
-      boost,
+      boost: Math.max(0, Math.min(boost, roundMoney(rate - own))),
+      ...(rate < own + boost ? { cappedFrom: own + boost } : {}),
       ...(split ? { lines: split.lines, campaignBoost: split.campaignBoost } : {}),
     });
     if (created && split) {
       const { addBoostUsage } = await import('./campaigns/index.js');
       await addBoostUsage(split.usage, 1);
     }
+    if (created) await markMargin(order, created, settings).catch((error) => logger.error(`Margin check failed for order ${order._id}: ${error.message}`));
     await evaluatePartner(ownerId);
   } catch (error) {
     logger.error(`Partner commission failed for order ${order?._id}: ${error.message}`);

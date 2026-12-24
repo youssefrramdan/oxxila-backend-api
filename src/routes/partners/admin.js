@@ -35,20 +35,26 @@ import {
 } from '../../controllers/partners/applications.controller.js';
 import {
   adjustPartner,
-  approveWithdrawal,
   exportPartnersReport,
   exportStatement,
   getPartnerSummary,
   getPartnersReport,
   getSettings,
   getStatement,
-  listWithdrawals,
-  payWithdrawal,
-  rejectWithdrawal,
+  listLowMargin,
   setChallengeVisibility,
   updatePartner,
   updateSettings,
 } from '../../controllers/partners/money.controller.js';
+import {
+  approveWithdrawal,
+  getReceipt,
+  listWithdrawals,
+  payWithdrawal,
+  receiptUpload,
+  rejectWithdrawal,
+  setReceipt,
+} from '../../controllers/partners/withdrawals.controller.js';
 import { requirePermission } from '../../middlewares/permission.middleware.js';
 import validate from '../../middlewares/validate.middleware.js';
 import { HUB_FEATURE_STATES } from '../../models/LoyaltySettings.js';
@@ -65,7 +71,8 @@ import {
   audienceRules,
   messageValidator,
 } from '../../validators/partners.validator.js';
-import { read, update, payouts, pay } from './guards.js';
+import { referenceKeyOf } from '../../services/partners/payouts.js';
+import { read, update, payouts, pay, payOrTransfer, payoutsOrTransfers, transfer } from './guards.js';
 
 const router = Router();
 
@@ -218,19 +225,23 @@ router.put(
   setChallengeVisibility
 );
 
-router.get('/withdrawals', payouts, listWithdrawals);
+router.get('/low-margin', payouts, listLowMargin);
+router.get('/withdrawals', payoutsOrTransfers, listWithdrawals);
 router.post('/withdrawals/:id/approve', pay, idParam, approveWithdrawal);
 router.post(
   '/withdrawals/:id/pay',
-  pay,
+  transfer,
   idParam,
-  body('reference').isString().trim().isLength({ min: 2, max: 120 }).withMessage('Enter the transfer reference'),
+  receiptUpload,
+  body('reference').isString().trim().isLength({ max: 120 }).custom((value) => referenceKeyOf(value).length >= 2).withMessage('Enter the transfer reference'),
   validate,
   payWithdrawal
 );
+router.post('/withdrawals/:id/receipt', transfer, idParam, receiptUpload, setReceipt);
+router.get('/withdrawals/:id/receipt', payoutsOrTransfers, idParam, getReceipt);
 router.post(
   '/withdrawals/:id/reject',
-  pay,
+  payOrTransfer,
   idParam,
   body('note').isString().trim().isLength({ min: 2, max: 300 }).withMessage('Write the reason'),
   validate,

@@ -280,8 +280,8 @@ export const levelUpNotice = (user, settings) => {
   const to = settings.partnerTiers.find((t) => t.key === tier);
   if (!from || !to || to.minMonthlySales <= from.minMonthlySales) return null;
   return {
-    from: { key: from.key, nameAr: from.nameAr, nameEn: from.nameEn, commissionRate: planRate(user.partner, from.commissionRate) },
-    to: { key: to.key, nameAr: to.nameAr, nameEn: to.nameEn, commissionRate: planRate(user.partner, to.commissionRate) },
+    from: { key: from.key, nameAr: from.nameAr, nameEn: from.nameEn, commissionRate: shownRate(settings, planRate(user.partner, from.commissionRate)) },
+    to: { key: to.key, nameAr: to.nameAr, nameEn: to.nameEn, commissionRate: shownRate(settings, planRate(user.partner, to.commissionRate)) },
     at: tierSince,
     keptUntil: user.partner.tierKeptUntil ?? null,
   };
@@ -306,7 +306,8 @@ export const ledgerRow = (row) => ({
   deliveredAt: row.order?.deliveredAt ?? row.demo?.deliveredAt ?? null,
   availableAt: row.availableAt,
   base: row.base,
-  rate: row.rate,
+  // `rate` + `boost` is what the order pays, so a challenge's extra comes off the saved rate, which has it inside.
+  rate: row.lines?.length || row.rate == null ? row.rate : roundMoney(row.rate - (row.boost ?? 0)),
   // A boost campaign pays a higher rate on some lines: show the blended rate as rate + extra.
   boost: row.lines?.length && row.base > 0 ? Math.max(0, Math.round((row.amount / row.base * 100 - (row.rate ?? 0)) * 10) / 10) : row.boost,
   customer: ((name) => (name ? maskName(name) : null))(row.buyer?.name ?? row.order?.customerName ?? row.demo?.customer),
@@ -321,8 +322,8 @@ export const withdrawalRow = (w, payoutDays) => ({
   type: 'withdrawal',
   at: w.createdAt,
   amount: -w.amount,
-  /** requested → approved → paid, or rejected */
-  state: { pending: 'requested', approved: 'approved', paid: 'paid', rejected: 'rejected' }[w.status],
+  /** requested → approved → paid, or rejected, or cancelled by the partner */
+  state: { pending: 'requested', approved: 'approved', paid: 'paid', rejected: 'rejected', cancelled: 'cancelled' }[w.status],
   note: w.status === 'rejected' ? w.adminNote : '',
   orderId: null,
   orderRef: null,
@@ -339,6 +340,7 @@ export const withdrawalRow = (w, payoutDays) => ({
   dueAt: ['pending', 'approved'].includes(w.status) ? new Date(+w.createdAt + payoutDays * DAY) : null,
   paidAt: w.paidAt,
   canCancel: w.status === 'pending',
+  hasReceipt: w.status === 'paid' && Boolean(w.receipt),
 });
 
 export const socialOf = async (user) => {

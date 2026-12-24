@@ -42,6 +42,8 @@ export const settingsValidator = [
   body('applicationsOpen').optional().isBoolean().toBoolean(),
   body('partnerPayoutDays').optional().toInt().isInt({ min: 1, max: 30 }),
   body('reviewDays').optional().toInt().isInt({ min: 1, max: 30 }),
+  body('caps').optional().isObject(),
+  body(['caps.commission', 'caps.discount', 'caps.total', 'caps.margin']).optional({ values: 'null' }).toFloat().isFloat({ min: 0, max: 100 }),
   body('reapplyDays').optional().toInt().isInt({ min: 0, max: 365 }),
   validate,
 ];

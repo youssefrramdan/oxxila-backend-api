@@ -176,7 +176,8 @@ export const removeContent = asyncHandler(async (req, res) => {
 
 /** @route GET /api/v1/partners/content/files/:id (admin, Range supported, ?download=1) */
 export const serveFile = asyncHandler(async (req, res) => {
-  const media = await MediaFile.findById(req.params.id);
+  // A transfer receipt opens only through its withdrawal, with its own permission.
+  const media = await MediaFile.findOne({ _id: req.params.id, kind: { $ne: 'receipt' } });
   if (!media) throw err('File not found', 404, 'NOT_FOUND');
   await streamMedia(req, res, media, { download: req.query.download === '1' });
 });

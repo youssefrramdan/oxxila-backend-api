@@ -14,6 +14,7 @@ import CommissionTransaction from '../../models/CommissionTransaction.js';
 import User from '../../models/User.js';
 import { NET_BASE, deliveredBetween } from './ledger.js';
 import { notifyPartner } from './notify.js';
+import { shownRate } from './caps.js';
 import { applyPartnerDiscount, baseRateFor, getPartnerSettings, isPartner, periodWindow, planRate, roundMoney } from './program.js';
 import { DAY, oid } from './shared.js';
 
@@ -290,7 +291,7 @@ export const levelStatus = async (user, settings, { now = new Date() } = {}) => 
     nameAr: t.nameAr,
     nameEn: t.nameEn,
     minMonthlySales: t.minMonthlySales,
-    commissionRate: planRate(user.partner, t.commissionRate),
+    commissionRate: shownRate(settings, planRate(user.partner, t.commissionRate)),
     levelRate: t.commissionRate,
     customerDiscount: user.partner?.discountValue ?? t.customerDiscount,
     levelDiscount: t.customerDiscount,

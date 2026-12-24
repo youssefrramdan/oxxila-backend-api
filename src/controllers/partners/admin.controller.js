@@ -19,6 +19,7 @@ import { ownPostsMany } from '../../services/partners/content/challengeMetric.js
 import { commitment, commitmentMany, recentTasks } from '../../services/partners/content/delivery.js';
 import { buildAccount, buildHome, buildLevels, buildMoney, monthlyDelivered, rowState } from '../../services/partners/dashboard.js';
 import { demoPartnerIds, isDemoPartner, realPartners } from '../../services/partners/demo.js';
+import { lowMarginFilter } from '../../services/partners/caps.js';
 import { LIVE_SALE, NET_BASE } from '../../services/partners/ledger.js';
 import { WITH_CUSTOMER } from '../../services/partners/sources.js';
 import { deliveredSalesByPartner, endOfNextMonth, evaluateTier, levelStatus, monthOf, nearCounts, previousMonthOf, sortedTiers, tierForSales, tierIndex } from '../../services/partners/levels.js';
@@ -158,6 +159,7 @@ export const getOverview = asyncHandler(async (req, res) => {
     const sum = (list, keys) => list.filter((w) => keys.includes(w._id)).reduce((s, w) => s + w.amount, 0);
     const requested = sum(withdrawals, OPEN_WITHDRAWAL);
     data.headline.owed = { amount: roundMoney((ledger[0]?.amount ?? 0) - requested - sum(withdrawals, ['paid'])), requested: roundMoney(requested) };
+    data.waiting.lowMargin = await CommissionTransaction.countDocuments(lowMarginFilter(real));
     data.waiting.withdrawals = {
       count: openRows.length,
       amount: roundMoney(requested),
@@ -314,7 +316,7 @@ export const getPartnerPage = asyncHandler(async (req, res) => {
     CommissionTransaction.find({ partner: id, kind: 'order' }).sort({ createdAt: -1 }).limit(30).populate('buyer', 'name phone').populate('order', 'orderStatus deliveredAt customerName').lean(),
     monthlyDelivered(user._id),
     PartnerApplication.findOne({ user: user._id, status: 'approved' }).sort({ createdAt: -1 }).select('instagram facebook whatsapp bestContent governorate reviewedAt interests area tiktok followers contentType ideas').populate('reviewedBy', 'name').lean(),
-    money ? WithdrawalRequest.find({ partner: id }).sort({ createdAt: -1 }).limit(20).lean() : [],
+    money ? WithdrawalRequest.find({ partner: id }).sort({ createdAt: -1 }).limit(20).select('amount status reference adminNote createdAt paidAt').lean() : [],
     ChallengeAward.countDocuments({ partner: id, status: { $in: ['pending', 'confirmed'] } }),
   ]);
   const data = {

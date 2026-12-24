@@ -51,6 +51,13 @@ const loyaltySettingsSchema = new mongoose.Schema(
     partnerMinWithdrawal: { type: Number, min: 0, default: 500 },
     /** Pay commission when partners order with their own code. */
     partnerSelfCommission: { type: Boolean, default: false },
+    /** Limits of an order with a partner's code, in %. null = off. What each means: services/partners/caps.js. */
+    partnerCaps: {
+      commission: { type: Number, min: 0, max: 100, default: null },
+      discount: { type: Number, min: 0, max: 100, default: null },
+      total: { type: Number, min: 0, max: 100, default: null },
+      margin: { type: Number, min: 0, max: 100, default: null },
+    },
     partnerTiers: { type: [partnerTierSchema], default: () => DEFAULT_PARTNER_TIERS },
     /** Days the team promises to transfer a withdrawal in. */
     partnerPayoutDays: { type: Number, min: 1, max: 30, default: 3 },

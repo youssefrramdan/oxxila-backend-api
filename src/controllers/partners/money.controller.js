@@ -1,6 +1,6 @@
 // src/controllers/partners/money.controller.js
 //
-// Payout methods, program settings, a partner's terms and adjustments, withdrawals, and the report.
+// Payout methods, program settings, a partner's terms and adjustments, statements, and the report.
 import asyncHandler from 'express-async-handler';
 import mongoose from 'mongoose';
 import ChallengeAward from '../../models/ChallengeAward.js';
@@ -8,16 +8,17 @@ import CommissionTransaction from '../../models/CommissionTransaction.js';
 import Order from '../../models/Order.js';
 import User from '../../models/User.js';
 import WithdrawalRequest from '../../models/WithdrawalRequest.js';
-import { notifyWithdrawalUpdated, notifyPayoutMethodAdded } from '../../services/partners/emails.js';
-import { demoPartnerIds, isDemoPartner, realPartners } from '../../services/partners/demo.js';
+import { notifyPayoutMethodAdded } from '../../services/partners/emails.js';
+import { CAP_KEYS, capsOf, levelsOverCaps, lowMarginFilter } from '../../services/partners/caps.js';
+import { demoPartnerIds, realPartners } from '../../services/partners/demo.js';
 import { buildPartnersWorkbook, buildStatementWorkbook } from '../../services/partners/excel.js';
-import { LIVE_SALE, NET_BASE, addRow, standing } from '../../services/partners/ledger.js';
+import { LIVE_SALE, NET_BASE, addRow, commissionAfterReturns, standing } from '../../services/partners/ledger.js';
 import { notifyPartner } from '../../services/partners/notify.js';
 import { methodView } from '../../services/partners/payouts.js';
 import { canSeePartnerMoney } from '../../services/partners/permissions.js';
-import { OPEN_WITHDRAWAL, baseRateFor, cairoMidnight, getPartnerSettings, isPartner, partnerBalance, roundMoney } from '../../services/partners/program.js';
+import { baseRateFor, cairoMidnight, getPartnerSettings, isPartner, partnerBalance, roundMoney } from '../../services/partners/program.js';
 import { stepOf } from '../../services/partners/prizes.js';
-import { DAY, oid, pick } from '../../services/partners/shared.js';
+import { oid, orderRef, pick } from '../../services/partners/shared.js';
 import { STATEMENT_TYPES, buildStatement } from '../../services/partners/statement.js';
 import { savePartnerTerms, termsView } from '../../services/partners/terms.js';
 import { diffFields, recordAdminActivity, saveAdminActivity } from '../../utils/adminActivity.js';
@@ -42,7 +43,16 @@ const publicSettings = (s) => ({
   applicationsOpen: Boolean(s.partnersHub?.applicationsOpen),
   reviewDays: s.partnersHub?.reviewDays ?? 3,
   reapplyDays: s.partnersHub?.reapplyDays ?? 30,
+  /** Limits of an order with a partner's code; null = off (services/partners/caps.js). */
+  caps: capsOf(s),
 });
+
+/** The settings, with the levels that promise more than the limits allow. */
+const settingsView = (s) => ({ ...publicSettings(s), overCaps: levelsOverCaps(s) });
+
+
+/** Each limit on its own line of the activity log. */
+const flatCaps = ({ caps, ...rest }) => ({ ...rest, ...Object.fromEntries(CAP_KEYS.map((key) => [`cap_${key}`, caps[key]])) });
 
 const requirePartner = async (req) => {
   const user = await User.findById(req.user._id).select('name email partner referralCode referralCoupon');
@@ -74,17 +84,10 @@ export const removePayoutMethod = asyncHandler(async (req, res) => {
   sendResponse(res, { message: 'Payout method removed', data: null });
 });
 
-/** @route DELETE /api/v1/partners/me/withdrawals/:id — cancel while still pending. */
-export const cancelMyWithdrawal = asyncHandler(async (req, res) => {
-  const request = await WithdrawalRequest.findOneAndDelete({ _id: req.params.id, partner: req.user._id, status: 'pending' });
-  if (!request) throw new ApiError('Only a pending request can be cancelled', 400);
-  sendResponse(res, { message: 'Withdrawal cancelled', data: null });
-});
-
 // ── Admin: settings ──
 
 export const getSettings = asyncHandler(async (req, res) => {
-  sendResponse(res, { message: 'Partner settings', data: publicSettings(await getPartnerSettings()) });
+  sendResponse(res, { message: 'Partner settings', data: settingsView(await getPartnerSettings()) });
 });
 
 export const updateSettings = asyncHandler(async (req, res) => {
@@ -94,6 +97,8 @@ export const updateSettings = asyncHandler(async (req, res) => {
   if (req.body.applicationsOpen !== undefined) settings.set('partnersHub.applicationsOpen', req.body.applicationsOpen);
   if (req.body.reviewDays !== undefined) settings.set('partnersHub.reviewDays', req.body.reviewDays);
   if (req.body.reapplyDays !== undefined) settings.set('partnersHub.reapplyDays', req.body.reapplyDays);
+  if (req.body.caps) for (const key of CAP_KEYS) if (req.body.caps[key] !== undefined) settings.set(`partnerCaps.${key}`, req.body.caps[key]);
+  const after = publicSettings(settings);
   await settings.save();
   await saveAdminActivity(req, {
     tab: 'partners',
@@ -102,9 +107,9 @@ export const updateSettings = asyncHandler(async (req, res) => {
     resourceId: settings._id,
     resourceLabel: 'Partner settings',
     summary: 'Updated certified partner settings',
-    changes: diffFields(before, publicSettings(settings)),
+    changes: diffFields(flatCaps(before), flatCaps(after)),
   });
-  sendResponse(res, { message: 'Partner settings saved', data: publicSettings(settings) });
+  sendResponse(res, { message: 'Partner settings saved', data: settingsView(settings) });
 });
 
 // ── Admin: partners ──
@@ -226,80 +231,13 @@ export const setChallengeVisibility = asyncHandler(async (req, res) => {
   sendResponse(res, { message: 'Saved', data: { hidden } });
 });
 
-// ── Admin: withdrawals ──
-
-export const listWithdrawals = asyncHandler(async (req, res) => {
-  // Asked for from sample money: nothing to transfer, so the team never sees them here.
-  const real = await realPartners();
-  const filter = { ...real };
-  if (['pending', 'approved', 'paid', 'rejected'].includes(req.query.status)) filter.status = req.query.status;
-  const list = await WithdrawalRequest.find(filter)
-    .populate('partner', 'name email phone referralCode')
-    .populate('processedBy', 'name')
-    .sort({ createdAt: -1 })
-    .limit(200)
-    .lean();
-  const counts = await WithdrawalRequest.aggregate([{ $match: real }, { $group: { _id: '$status', count: { $sum: 1 }, amount: { $sum: '$amount' } } }]);
-  // Promise date, days late, and what the partner could still withdraw — for the "pay now" panel.
-  const payoutDays = (await getPartnerSettings()).partnerPayoutDays ?? 3;
-  const open = list.filter((w) => OPEN_WITHDRAWAL.includes(w.status));
-  const balances = new Map(await Promise.all([...new Set(open.map((w) => String(w.partner?._id)))].map(async (id) => [id, (await partnerBalance(id)).available])));
-  const enriched = list.map((w) => {
-    const dueAt = new Date(+new Date(w.createdAt) + payoutDays * DAY);
-    const isOpen = OPEN_WITHDRAWAL.includes(w.status);
-    return {
-      ...w,
-      dueAt,
-      lateDays: isOpen && dueAt < new Date() ? Math.ceil((Date.now() - +dueAt) / DAY) : 0,
-      ...(isOpen ? { partnerAvailable: balances.get(String(w.partner?._id)) ?? 0 } : {}),
-    };
-  });
-  sendResponse(res, { message: 'Withdrawals', data: { list: enriched, counts, payoutDays } });
+/** @route GET /api/v1/partners/low-margin — last month's orders that left the store less than the owner's number. */
+export const listLowMargin = asyncHandler(async (req, res) => {
+  const rows = await CommissionTransaction.find(lowMarginFilter(await realPartners())).sort({ createdAt: -1 }).limit(50).populate('partner', 'name').select('partner order base rate lines margin createdAt').lean();
+  // As the order was placed, like the margin beside it: later returns are not taken off.
+  const list = rows.map((r) => ({ _id: r._id, partner: r.partner, margin: r.margin, createdAt: r.createdAt, orderId: r.order, orderRef: orderRef(r.order), sales: r.base, commission: commissionAfterReturns(r, {}).amount }));
+  sendResponse(res, { message: 'Low margin orders', data: { least: capsOf(await getPartnerSettings()).margin, list } });
 });
-
-const moveWithdrawal = (from, to) =>
-  asyncHandler(async (req, res) => {
-    const reference = String(req.body?.reference ?? '').trim();
-    const note = String(req.body?.note ?? '').trim();
-    if (to === 'paid' && !reference) throw new ApiError('Enter the transfer reference', 400);
-    if (to === 'rejected' && !note) throw new ApiError('Write the reason for the partner', 400);
-    const current = await WithdrawalRequest.findById(req.params.id).select('partner status').lean();
-    if (current && (await isDemoPartner(current.partner))) throw new ApiError('This request is sample data: there is nothing to transfer', 400, { code: 'SAMPLE' });
-    const stamp = { approved: 'approvedAt', paid: 'paidAt', rejected: 'rejectedAt' }[to];
-    const request = await WithdrawalRequest.findOneAndUpdate(
-      { _id: req.params.id, status: { $in: from } },
-      {
-        $set: {
-          status: to,
-          [stamp]: new Date(),
-          processedBy: req.user._id,
-          ...(reference ? { reference } : {}),
-          ...(note ? { adminNote: note } : {}),
-        },
-      },
-      { returnDocument: 'after' }
-    ).populate('partner', 'name email');
-    if (!request) throw new ApiError('This request was already handled', 409);
-    await saveAdminActivity(req, {
-      tab: 'partnerPayouts',
-      action: 'update',
-      resourceType: 'withdrawal',
-      resourceId: request._id,
-      resourceLabel: request.partner?.name ?? '',
-      summary: `Withdrawal ${to}: ${request.amount} EGP${reference ? ` (ref ${reference})` : ''}`,
-      changes: { status: { from: current.status, to }, ...(reference ? { reference: { from: null, to: reference } } : {}) },
-    });
-    void notifyWithdrawalUpdated({ request });
-    if (to === 'paid') void notifyPartner('withdrawalPaid', { userId: request.partner?._id, params: { amount: request.amount, reference } });
-    if (to === 'rejected') void notifyPartner('withdrawalRejected', { userId: request.partner?._id, params: { amount: request.amount, reason: note } });
-    sendResponse(res, { message: `Withdrawal ${to}`, data: request });
-  });
-
-export const approveWithdrawal = moveWithdrawal(['pending'], 'approved');
-
-export const payWithdrawal = moveWithdrawal(['pending', 'approved'], 'paid');
-
-export const rejectWithdrawal = moveWithdrawal(['pending', 'approved'], 'rejected');
 
 // ── Statement: the partner's own, and the team's view of one ──
 

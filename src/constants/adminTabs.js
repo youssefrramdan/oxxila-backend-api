@@ -19,6 +19,7 @@ export const ADMIN_TAB_KEYS = Object.freeze([
   'partners',
   'partnerContent',
   'partnerPayouts',
+  'partnerTransfers',
   'knowledge',
   'faqs',
   'settings',
@@ -43,7 +44,8 @@ export const ADMIN_TAB_META = Object.freeze([
   { key: 'loyalty', label: 'Loyalty & Points' },
   { key: 'partners', label: 'Partners' },
   { key: 'partnerContent', label: 'Partner Content & Campaigns' },
-  { key: 'partnerPayouts', label: 'Partner Payouts' },
+  { key: 'partnerPayouts', label: 'Partner Payouts: Approve' },
+  { key: 'partnerTransfers', label: 'Partner Payouts: Transfer' },
   { key: 'knowledge', label: 'Knowledge Center' },
   { key: 'faqs', label: 'FAQs' },
   { key: 'settings', label: 'Settings' },
@@ -55,7 +57,7 @@ export const ADMIN_TAB_META = Object.freeze([
  * Tabs split out of another one. A role saved before the split has no value for them, so it keeps
  * what it had on the parent tab until someone edits the role.
  */
-export const TAB_PARENT = Object.freeze({ partners: 'loyalty', partnerContent: 'loyalty', partnerPayouts: 'loyalty', knowledge: 'partners' });
+export const TAB_PARENT = Object.freeze({ partners: 'loyalty', partnerContent: 'loyalty', partnerPayouts: 'loyalty', partnerTransfers: 'partnerPayouts', knowledge: 'partners' });
 
 export const CRUD_ACTIONS = Object.freeze(['create', 'read', 'update', 'delete']);
 

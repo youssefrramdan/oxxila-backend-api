@@ -47,11 +47,11 @@ import {
 } from '../../controllers/partners/deliveries.controller.js';
 import {
   addPayoutMethod,
-  cancelMyWithdrawal,
   exportStatement,
   getStatement,
   removePayoutMethod,
 } from '../../controllers/partners/money.controller.js';
+import { cancelMyWithdrawal, getMyReceipt } from '../../controllers/partners/withdrawals.controller.js';
 import {
   answerBatchInvite,
   answerCampaignInvite,
@@ -199,5 +199,6 @@ router.put('/me/account', requirePartnerOrSuspended, accountValidator, updateAcc
 router.post('/me/payout-methods', payoutValidator, addPayoutMethod);
 router.delete('/me/payout-methods/:methodId', mongoId('methodId'), validate, removePayoutMethod);
 router.delete('/me/withdrawals/:id', idParam, cancelMyWithdrawal);
+router.get('/me/withdrawals/:id/receipt', requirePartnerOrSuspended, idParam, getMyReceipt);
 
 export default router;

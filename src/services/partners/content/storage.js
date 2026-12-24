@@ -27,6 +27,8 @@ export const MIME_EXT = {
   'video/quicktime': '.mov',
   'video/webm': '.webm',
 };
+const PDF = 'application/pdf';
+const extOf = (mime) => (mime === PDF ? '.pdf' : MIME_EXT[mime] ?? '');
 export const isVideo = (mime) => String(mime).startsWith('video/');
 export const isImage = (mime) => String(mime).startsWith('image/');
 
@@ -66,9 +68,9 @@ const uploadErrors = (error) => {
 
 /**
  * Express middleware: reads the multipart form into temp files (req.files[field][0]).
- * `fields`: ['screenshot', 'story'] ... Non-multipart requests pass through untouched.
+ * `fields`: ['screenshot', 'story'] ... `pdf`: PDFs are allowed too. Non-multipart requests pass through untouched.
  */
-export const receiveFiles = (fields, getSettings) => async (req, res, next) => {
+export const receiveFiles = (fields, getSettings, { pdf = false } = {}) => async (req, res, next) => {
   try {
     if (!String(req.headers['content-type'] || '').startsWith('multipart/')) return next();
     const settings = await getSettings();
@@ -78,7 +80,7 @@ export const receiveFiles = (fields, getSettings) => async (req, res, next) => {
     const upload = multer({
       storage: multer.diskStorage({ destination: (r, f, cb) => cb(null, tmpDir()), filename: (r, f, cb) => cb(null, `${crypto.randomUUID()}.part`) }),
       limits: { fileSize: (limits.videoMb ?? 200) * 1024 * 1024, files: fields.length, fields: 30 },
-      fileFilter: (r, file, cb) => (MIME_EXT[file.mimetype] ? cb(null, true) : cb(new ApiError('This file type is not allowed', 415, { code: 'BAD_FILE_TYPE' }))),
+      fileFilter: (r, file, cb) => (MIME_EXT[file.mimetype] || (pdf && file.mimetype === PDF) ? cb(null, true) : cb(new ApiError('This file type is not allowed', 415, { code: 'BAD_FILE_TYPE' }))),
     }).fields(fields.map((name) => ({ name, maxCount: 1 })));
     // Whatever the handler leaves in the temp folder is removed when the response ends.
     res.on('close', () => discardUploads(req));
@@ -114,9 +116,20 @@ export const checkUpload = (file, kind, limits) => {
   if (file.size > sizeLimitMb(kind, file.mimetype, limits) * 1024 * 1024) throw new ApiError('The file is too big', 413, { code: 'FILE_TOO_BIG' });
 };
 
+const RECEIPT_MB = 10;
+const SIGNATURES = { 'image/jpeg': (b) => b.subarray(0, 3).toString('hex') === 'ffd8ff', 'image/png': (b) => b.subarray(0, 4).toString('hex') === '89504e47', 'image/webp': (b) => b.toString('latin1', 0, 4) === 'RIFF' && b.toString('latin1', 8, 12) === 'WEBP', [PDF]: (b) => b.toString('latin1', 0, 5) === '%PDF-' };
+
+/** A transfer receipt: a picture any browser shows, or a PDF, and really what it says it is. */
+export const checkReceipt = async (file) => {
+  if (file.size > RECEIPT_MB * 1024 * 1024) throw new ApiError('The file is too big', 413, { code: 'FILE_TOO_BIG', details: { maxMb: RECEIPT_MB } });
+  const handle = await fs.promises.open(file.path);
+  const { buffer } = await handle.read(Buffer.alloc(12), 0, 12, 0).finally(() => handle.close());
+  if (!SIGNATURES[file.mimetype]?.(buffer)) throw new ApiError('Send a picture (JPG, PNG, WebP) or a PDF', 415, { code: 'BAD_FILE_TYPE' });
+};
+
 /** Where a new file is kept, relative to the media folder. */
 export const newMediaPath = (id, mime, now = new Date()) =>
-  path.posix.join(String(now.getUTCFullYear()), String(now.getUTCMonth() + 1).padStart(2, '0'), `${id}${MIME_EXT[mime] ?? ''}`);
+  path.posix.join(String(now.getUTCFullYear()), String(now.getUTCMonth() + 1).padStart(2, '0'), `${id}${extOf(mime)}`);
 
 /** Move a temp upload to its final place and record it. Returns the MediaFile doc. */
 export const saveUpload = async (file, { kind, content = null, partner = null, task = { kind: 'none' }, uploadedBy = null, source, adsOk = false, limits = {} }) => {
@@ -206,7 +219,7 @@ export const streamMedia = async (req, res, media, { download = false, cacheCont
   res.setHeader('Accept-Ranges', 'bytes');
   res.setHeader('Cache-Control', cacheControl);
   if (download) {
-    const name = (media.originalName || `${media._id}${MIME_EXT[media.mime] ?? ''}`).replace(/[^\w.\- ()\u0600-\u06FF]/g, '_');
+    const name = (media.originalName || `${media._id}${extOf(media.mime)}`).replace(/[^\w.\- ()\u0600-\u06FF]/g, '_');
     res.setHeader('Content-Disposition', `attachment; filename*=UTF-8''${encodeURIComponent(name)}`);
   }
   const range = /^bytes=(\d*)-(\d*)$/.exec(String(req.headers.range || ''));

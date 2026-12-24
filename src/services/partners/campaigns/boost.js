@@ -10,9 +10,12 @@ import { inAudience } from './basics.js';
  * Boosted lines of an order. Returns null, or { lines, amount, campaignBoost, usage: Map(campaignId → extra EGP) }.
  * The commission base is split by line (line total minus its share of the discount); a line in a
  * running boost campaign that covers this partner gets `rate + extraRate` (the highest extra wins).
+ * No line goes over `limit`, the owner's cap on this order (null = none).
  * An extra that would pass the campaign budget is cut to what is left.
  */
-export const boostFor = async (order, ownerId, owner, settings, rate) => {
+export const boostFor = async (order, ownerId, owner, settings, rate, limit = null) => {
+  const room = limit == null ? Infinity : Math.max(0, limit - rate);
+  if (!room) return null;
   const at = order.createdAt ?? new Date();
   const productIds = [...new Set(order.items.map((i) => String(i.product)))];
   const campaigns = await PartnerCampaign.find({
@@ -29,7 +32,7 @@ export const boostFor = async (order, ownerId, owner, settings, rate) => {
     for (const pid of c.boost.products) {
       if (!productIds.includes(String(pid))) continue;
       const cur = best.get(String(pid));
-      if (!cur || c.boost.extraRate > cur.extra) best.set(String(pid), { extra: c.boost.extraRate, campaign: c });
+      if (!cur || c.boost.extraRate > cur.campaign.boost.extraRate) best.set(String(pid), { extra: Math.min(c.boost.extraRate, room), campaign: c });
     }
   }
 
