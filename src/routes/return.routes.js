@@ -12,11 +12,13 @@ import {
   getReturns,
   getReturn,
   updateReturnStatus,
+  recordReturn,
   refundReturnAsGift,
   scheduleBostaReturn,
 } from "../controllers/return.controller.js";
 import {
   createReturnValidator,
+  recordReturnValidator,
   returnIdParamValidator,
   updateReturnStatusValidator,
   listReturnsQueryValidator,
@@ -49,6 +51,12 @@ router.get(
   requirePermission("returns", "read"),
   listReturnsQueryValidator,
   getReturns,
+);
+router.post(
+  "/record",
+  requirePermission("returns", "create"),
+  recordReturnValidator,
+  recordReturn,
 );
 router.patch(
   "/:id/status",

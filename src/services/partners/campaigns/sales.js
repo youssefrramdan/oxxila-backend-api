@@ -5,6 +5,7 @@ import CommissionTransaction from '../../../models/CommissionTransaction.js';
 import Order from '../../../models/Order.js';
 import PartnerCampaign from '../../../models/PartnerCampaign.js';
 import { demoSales } from '../demo.js';
+import { addRow, isSettled, settleTo, standing, withOpenReturn } from '../ledger.js';
 import { DELIVERED, commissionBase, getPartnerSettings, roundMoney } from '../program.js';
 import { DAY, oid } from '../shared.js';
 import { tell } from './basics.js';
@@ -19,12 +20,15 @@ export const salesWindow = (campaign, at = new Date()) => {
   return { windowStart: start, windowEnd: end };
 };
 
+/** { value, settled }: what was delivered, and how much of it can no longer come back (what the reward is paid on). */
 const salesValue = async (partnerId, campaign, start, end, settings) => {
   const match = { pr: null, couponOwner: oid(partnerId), createdAt: { $gte: start, $lt: end }, orderStatus: { $in: DELIVERED } };
   if (!settings.partnerSelfCommission) match.user = { $ne: oid(partnerId) };
-  const [real, sample] = await Promise.all([Order.find(match).select('subtotal discountAmount').lean(), demoSales([partnerId], start, end)]);
+  const [real, sample] = await Promise.all([Order.find(match).select('subtotal discountAmount returnedAmount orderStatus deliveredAt').lean(), demoSales([partnerId], start, end)]);
   const orders = [...real, ...sample.filter((o) => DELIVERED.includes(o.orderStatus))];
-  return roundMoney(campaign.sales.metric === 'sales' ? orders.reduce((n, o) => n + commissionBase(o), 0) : orders.length);
+  const count = (list) => roundMoney(campaign.sales.metric === 'sales' ? list.reduce((n, o) => n + commissionBase(o), 0) : list.length);
+  const open = await withOpenReturn(real.map((o) => o._id));
+  return { value: count(orders), settled: count(orders.filter((o) => isSettled(o, open))) };
 };
 
 /** The cash row of an entry (content approved, sales target reached). Creates it once; brings a reversed one back. */
@@ -32,22 +36,11 @@ export const payEntry = async (entry, campaign) => {
   const cash = campaign.reward?.cash ?? 0;
   let row = null;
   if (cash > 0) {
-    row = await CommissionTransaction.findOne({ entry: entry._id });
-    if (row) {
-      if (row.status === 'reversed') {
-        row.status = 'available';
-        row.reversedAt = null;
-        row.availableAt = new Date();
-        row.amount = cash;
-        await row.save();
-      }
-    } else {
-      try {
-        row = await CommissionTransaction.create({ partner: entry.partner, kind: 'campaign', amount: roundMoney(cash), status: 'available', availableAt: new Date(), campaign: campaign._id, entry: entry._id });
-      } catch (error) {
-        if (error?.code !== 11000) throw error;
-        row = await CommissionTransaction.findOne({ entry: entry._id });
-      }
+    row = await addRow({ key: `entry:${entry._id}`, partner: entry.partner, kind: 'campaign', amount: roundMoney(cash), status: 'available', availableAt: new Date(), campaign: campaign._id, entry: entry._id });
+    if (!row) {
+      row = await CommissionTransaction.findOne({ entry: entry._id }).lean();
+      // Taken back since: pay it again. One that stands keeps what it paid, even if the campaign's reward changed.
+      if (standing(row) === 'reversed') row = await settleTo(row._id, roundMoney(cash), 'Reward given again');
     }
   }
   entry.status = 'done';
@@ -58,25 +51,33 @@ export const payEntry = async (entry, campaign) => {
   return row;
 };
 
-/** Count one accepted entry of a sales campaign; pays when the target is reached, takes it back when it drops. */
+/** Take back what an entry paid. */
+export const unpayEntry = (entry, note) => (entry.award ? settleTo(entry.award, 0, note) : null);
+
+/**
+ * Count one accepted entry of a sales campaign. Reaching the target shows at once; the reward is paid when enough of
+ * those orders are past their returns window, and taken back if the count drops below the target.
+ */
 export const checkSalesEntry = async (entry, campaign, settings) => {
   if (campaign.kind !== 'sales' || !entry.sales?.windowStart) return;
   const now = new Date();
-  const value = await salesValue(entry.partner, campaign, entry.sales.windowStart, entry.sales.windowEnd, settings);
+  const { value, settled } = await salesValue(entry.partner, campaign, entry.sales.windowStart, entry.sales.windowEnd, settings);
   entry.sales.value = value;
   if (value >= campaign.sales.target && !entry.sales.reached) {
     entry.sales.reached = true;
     entry.sales.reachedAt = now;
+  }
+  if (settled >= campaign.sales.target && entry.status !== 'done') {
     await entry.save();
     await payEntry(entry, campaign);
     return;
   }
-  if (value < campaign.sales.target && entry.sales.reached && now < entry.sales.windowEnd) {
+  if (value < campaign.sales.target && entry.sales.reached) {
     entry.sales.reached = false;
     entry.sales.reachedAt = null;
     entry.status = 'accepted';
     entry.doneAt = null;
-    if (entry.award) await CommissionTransaction.updateOne({ _id: entry.award, status: { $ne: 'reversed' } }, { $set: { status: 'reversed', reversedAt: new Date(), note: 'Sales target no longer reached' } });
+    await unpayEntry(entry, 'Sales target no longer reached');
   }
   await entry.save();
 };

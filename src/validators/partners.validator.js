@@ -1,13 +1,20 @@
 // src/validators/partners.validator.js — request rules for the partner program routes.
-import { body, param } from 'express-validator';
+import { body, param, query } from 'express-validator';
 import validate from '../middlewares/validate.middleware.js';
 import { APPLICATION_INTERESTS, APPLICATION_FOLLOWERS } from '../models/PartnerApplication.js';
 import { CHALLENGE_METRICS, CHALLENGE_PERIODS, CHALLENGE_REWARDS } from '../models/PartnerChallenge.js';
 import { isButtonPath } from '../services/partners/messages.js';
+import { STATEMENT_TYPES } from '../services/partners/statement.js';
 import { normalizePhone } from '../utils/phoneNumber.js';
 
 export const mongoId = (name) => param(name).isMongoId().withMessage(`Invalid ${name}`);
 export const idParam = [mongoId('id'), validate];
+
+/** Statement filters: Cairo days (YYYY-MM-DD, both included) and a movement type. */
+export const statementRules = [
+  query(['from', 'to']).optional({ values: 'falsy' }).isISO8601({ strict: true }).isLength({ min: 10, max: 10 }).withMessage('Enter a date like 2026-12-31'),
+  query('type').optional({ values: 'falsy' }).isIn(STATEMENT_TYPES),
+];
 
 export const payoutValidator = [
   body('type').isIn(['wallet', 'instapay', 'bank']).withMessage('Pick a payout type'),

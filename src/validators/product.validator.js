@@ -177,6 +177,12 @@ export const updateProductBundleValidator = [
   validate,
 ];
 
+export const updateProductCostValidator = [
+  mongoId('id'),
+  check('cost').custom((value) => value === null || (typeof value === 'number' && value >= 0 && value <= 1_000_000)).withMessage('Cost must be a number, or null to remove it'),
+  validate,
+];
+
 export const updateProductVideosValidator = [
   mongoId('id'),
   check('videos').isArray({ max: 12 }).withMessage('A product can have up to 12 videos'),

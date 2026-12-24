@@ -4,6 +4,7 @@ import CommissionTransaction from '../../models/CommissionTransaction.js';
 import Coupon from '../../models/Coupon.js';
 import PartnerVisit from '../../models/PartnerVisit.js';
 import User from '../../models/User.js';
+import { LIVE_SALE } from './ledger.js';
 import { oid } from './shared.js';
 
 export const cairoDay = (at = new Date()) => new Intl.DateTimeFormat('en-CA', { timeZone: 'Africa/Cairo' }).format(at);
@@ -36,18 +37,26 @@ export const sourcesOf = async (partnerId, start, end) => {
       { $group: { _id: '$via', n: { $sum: '$count' } } },
     ]),
     CommissionTransaction.aggregate([
-      { $match: { partner: oid(partnerId), kind: 'order', status: { $ne: 'reversed' }, createdAt: { $gte: start, $lt: end } } },
+      { $match: { ...LIVE_SALE, partner: oid(partnerId), createdAt: { $gte: start, $lt: end } } },
       { $group: { _id: '$via', n: { $sum: 1 } } },
     ]),
   ]);
   return mergeSources(visits, orders);
 };
 
+/** Adds `customer` to order rows: the account, or a guest's phone. Orders placed without an account count as people too. */
+export const WITH_CUSTOMER = [
+  { $lookup: { from: 'orders', localField: 'order', foreignField: '_id', pipeline: [{ $project: { phone: '$shippingAddress.phone' } }], as: 'placed' } },
+  { $set: { customer: { $ifNull: ['$buyer', { $first: '$placed.phone' }] } } },
+];
+
 /** Who bought with the code inside [start, end), and how many of them for the first time. */
 export const customersOf = async (partnerId, start, end) => {
   const [row] = await CommissionTransaction.aggregate([
-    { $match: { partner: oid(partnerId), kind: 'order', status: { $ne: 'reversed' }, buyer: { $ne: null }, createdAt: { $lt: end } } },
-    { $group: { _id: '$buyer', first: { $min: '$createdAt' }, last: { $max: '$createdAt' } } },
+    { $match: { ...LIVE_SALE, partner: oid(partnerId), createdAt: { $lt: end } } },
+    ...WITH_CUSTOMER,
+    { $match: { customer: { $ne: null } } },
+    { $group: { _id: '$customer', first: { $min: '$createdAt' }, last: { $max: '$createdAt' } } },
     { $match: { last: { $gte: start } } },
     { $group: { _id: null, count: { $sum: 1 }, fresh: { $sum: { $cond: [{ $gte: ['$first', start] }, 1, 0] } } } },
   ]);

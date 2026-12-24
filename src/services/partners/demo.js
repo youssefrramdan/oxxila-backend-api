@@ -9,7 +9,7 @@ export const demoSales = async (ids, start, end) => {
   const rows = await CommissionTransaction.find({ partner: { $in: ids.map(oid) }, kind: 'order', 'demo.order': { $exists: true }, status: { $ne: 'reversed' }, createdAt: { $gte: start, $lt: end } })
     .select('partner buyer base demo createdAt')
     .lean();
-  return rows.map((r) => ({ _id: r.demo.order, user: r.buyer, couponOwner: r.partner, orderStatus: r.demo.orderStatus, subtotal: r.base, discountAmount: 0, createdAt: r.createdAt }));
+  return rows.map((r) => ({ _id: r.demo.order, user: r.buyer, couponOwner: r.partner, orderStatus: r.demo.orderStatus, subtotal: r.base, discountAmount: 0, deliveredAt: r.demo.deliveredAt, createdAt: r.createdAt }));
 };
 
 /** The sample product orders of one partner, newest first (all of them, or one). */
@@ -36,5 +36,14 @@ export const addDemoOrder = async (order) => {
 };
 
 export const dropDemoOrder = (orderId) => PartnerDemo.updateOne({ 'orders._id': oid(orderId) }, { $pull: { orders: { _id: oid(orderId) } } });
+
+/**
+ * Every partner showing sample data. Their orders, prizes and withdrawals never count in the team's numbers: only their
+ * own dashboard and their own page read them, marked as sample.
+ */
+export const demoPartnerIds = () => PartnerDemo.distinct('partner');
+
+/** Filter for ledger, prize, withdrawal and entry rows that are real. */
+export const realPartners = async () => ({ partner: { $nin: await demoPartnerIds() } });
 
 export const isDemoPartner = async (partnerId) => Boolean(await PartnerDemo.exists({ partner: partnerId }));

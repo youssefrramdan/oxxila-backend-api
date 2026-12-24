@@ -10,6 +10,7 @@ import ChallengeRound from '../../models/ChallengeRound.js';
 import PartnerChallenge from '../../models/PartnerChallenge.js';
 import User from '../../models/User.js';
 import { ensureRounds, partnerItem, partnerPool, eligiblePartners, rankRound, rankingWithAwards, roundRewards, winNotice, wonHistory } from '../../services/partners/challenges.js';
+import { isDemoPartner, realPartners } from '../../services/partners/demo.js';
 import { addSheet } from '../../services/partners/excel.js';
 import { canSeePartnerMoney } from '../../services/partners/permissions.js';
 import { challengesFor, evaluatePartner, getPartnerSettings, isPartner, periodWindow, roundMoney } from '../../services/partners/program.js';
@@ -70,20 +71,21 @@ export const hubList = asyncHandler(async (req, res) => {
   const money = canSeePartnerMoney(req);
   const now = new Date();
   const month = monthOf(now);
+  const real = await realPartners();
   const [list, pool, settings, totals, spent] = await Promise.all([
     PartnerChallenge.find({ archivedAt: null }).populate('partners', 'name referralCode').sort({ isActive: -1, sortOrder: 1, createdAt: -1 }).lean(),
     partnerPool(),
     getPartnerSettings(),
     ChallengeAward.aggregate([
-      { $match: { status: { $in: ['pending', 'confirmed'] } } },
+      { $match: { ...real, status: { $in: ['pending', 'confirmed'] } } },
       { $group: { _id: '$challenge', awards: { $sum: 1 }, paid: { $sum: { $cond: [{ $and: [{ $eq: ['$status', 'confirmed'] }, { $eq: ['$rewardType', 'cash'] }] }, '$value', 0] } } } },
     ]),
-    money ? ChallengeAward.aggregate([{ $match: { status: 'confirmed', confirmedAt: { $gte: month.start, $lt: month.end } } }, { $group: { _id: '$rewardType', value: { $sum: '$value' } } }]) : [],
+    money ? ChallengeAward.aggregate([{ $match: { ...real, status: 'confirmed', confirmedAt: { $gte: month.start, $lt: month.end } } }, { $group: { _id: '$rewardType', value: { $sum: '$value' } } }]) : [],
   ]);
   const wins = new Map(list.map((c) => [String(c._id), periodWindow(c, now)]));
   const rewards = await roundRewards(list.map((c) => c._id), [...wins.values()].filter(Boolean).map((w) => w.key), { money });
   const live = list.filter((c) => statusOf(c, now) === 'running');
-  const winners = live.length ? await ChallengeAward.distinct('partner', { status: { $ne: 'cancelled' }, $or: live.map((c) => ({ challenge: c._id, periodKey: wins.get(String(c._id)).key })) }) : [];
+  const winners = live.length ? await ChallengeAward.distinct('partner', { ...real, status: { $ne: 'cancelled' }, $or: live.map((c) => ({ challenge: c._id, periodKey: wins.get(String(c._id)).key })) }) : [];
   const paid = (type) => roundMoney(spent.find((s) => s._id === type)?.value ?? 0);
   const items = [];
   for (const c of list) {
@@ -395,7 +397,10 @@ const partnerRanking = async (user, challenge) => {
   const now = new Date();
   const win = periodWindow(challenge, now);
   if (!win || win.start > now) return null;
-  const { rows } = await rankRound(challenge, win, {});
+  const users = await eligiblePartners(challenge);
+  // Sample partners are in nobody's ranking but their own.
+  if (!users.some((u) => String(u._id) === String(user._id)) && (await isDemoPartner(user._id))) users.push(user);
+  const { rows } = await rankRound(challenge, win, { users });
   const joined = rows.filter((r) => r.rank);
   const view = (r) => ({ rank: r.rank, name: shortName(r.name), value: r.value, me: String(r.partner) === String(user._id) });
   const meRow = joined.find((r) => String(r.partner) === String(user._id));

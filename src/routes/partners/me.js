@@ -48,6 +48,8 @@ import {
 import {
   addPayoutMethod,
   cancelMyWithdrawal,
+  exportStatement,
+  getStatement,
   removePayoutMethod,
 } from '../../controllers/partners/money.controller.js';
 import {
@@ -80,6 +82,7 @@ import {
   mongoId,
   idParam,
   payoutValidator,
+  statementRules,
   optionalText,
   mobile,
   applicationValidator,
@@ -118,7 +121,9 @@ router.get('/me/notifications/:id', mongoId('id'), validate, getNotification);
 router.get('/me/home', requirePartnerOrSuspended, getHome);
 router.post('/me/level-seen', requirePartnerOrSuspended, markLevelSeen);
 router.get('/me/levels', requirePartnerOrSuspended, getLevels);
-router.get('/me/money', requirePartnerOrSuspended, query('filter').optional().isIn(['all', 'onway', 'available', 'withdrawals']), validate, getMoney);
+router.get('/me/money', requirePartnerOrSuspended, query('filter').optional().isIn(['all', 'onway', 'holding', 'available', 'withdrawals']), validate, getMoney);
+router.get('/me/statement', requirePartnerOrSuspended, statementRules, validate, getStatement);
+router.get('/me/statement/export', requirePartnerOrSuspended, statementRules, validate, exportStatement);
 router.post(
   '/me/withdraw',
   requirePartnerOrSuspended,

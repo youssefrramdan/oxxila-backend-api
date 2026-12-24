@@ -2,6 +2,7 @@
 import { Router } from 'express';
 import createUploader from '../middlewares/cloudnairyMiddleware.js';
 import * as products from '../controllers/product.controller.js';
+import { getProductCost, setProductCost } from '../controllers/productCost.controller.js';
 import * as extras from '../controllers/productExtras.controller.js';
 import { protectedRoutes, allowTo, optionalAuth } from '../middlewares/auth.middleware.js';
 import { requirePermission } from '../middlewares/permission.middleware.js';
@@ -14,6 +15,7 @@ import {
   updateProductValidator,
   updateProductSeoValidator,
   updateProductBundleValidator,
+  updateProductCostValidator,
   updateProductVideosValidator,
   addProductVideoValidator,
   productIdParamValidator,
@@ -58,6 +60,8 @@ router.put(
   updateProductSeoValidator,
   products.updateProductSeo
 );
+router.get('/:id/cost', requirePermission('productCosts', 'read'), productIdParamValidator, getProductCost);
+router.put('/:id/cost', requirePermission('productCosts', 'update'), updateProductCostValidator, setProductCost);
 router.put('/:id/bundle', requirePermission('products', 'update'), updateProductBundleValidator, extras.updateProductBundle);
 router.get('/:id/videos', requirePermission('products', 'read'), productIdParamValidator, extras.getProductVideos);
 router.post('/:id/videos', requirePermission('products', 'update'), addProductVideoValidator, extras.addProductVideo);

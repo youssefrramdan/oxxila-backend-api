@@ -6,7 +6,6 @@
 // Contract: docs/partners-hub/plans/phase5-api.md §1.3 and §2.
 import logger from '../../../config/logger.js';
 import CampaignEntry from '../../../models/CampaignEntry.js';
-import CommissionTransaction from '../../../models/CommissionTransaction.js';
 import Order from '../../../models/Order.js';
 import PartnerCampaign from '../../../models/PartnerCampaign.js';
 import PartnerContent from '../../../models/PartnerContent.js';
@@ -220,7 +219,8 @@ export const refreshDelivery = async (task, { now = new Date() } = {}) => {
   }
   if (previous === 'done' && next.state !== 'done' && doc.status === 'done') {
     if (kind === 'campaign') {
-      if (doc.award) await CommissionTransaction.updateOne({ _id: doc.award, status: { $ne: 'reversed' } }, { $set: { status: 'reversed', reversedAt: new Date(), note: 'Approved content was re-opened' } });
+      const { unpayEntry } = await import('../campaigns/index.js');
+      await unpayEntry(doc, 'Approved content was re-opened');
       doc.status = 'accepted';
       doc.doneAt = null;
     } else {

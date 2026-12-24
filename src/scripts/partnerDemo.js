@@ -165,9 +165,12 @@ const demoFilters = async (partnerId) => {
     ChallengeAward.find({ partner: partnerId, $or: [{ demo: true }, ...(since ? [{ createdAt: { $gte: since } }] : [])] }).select('challenge').lean(),
   ]);
   const awards = won.map((a) => a._id);
+  const money = { partner: partnerId, $or: [{ demo: { $exists: true } }, { entry: { $in: entries } }, { award: { $in: awards } }] };
+  // Corrections of those rows go with them.
+  const corrected = await CommissionTransaction.find(money).distinct('_id');
   const wonIn = [...new Set(won.map((a) => String(a.challenge)))];
   return [
-    [CommissionTransaction, { partner: partnerId, $or: [{ 'demo.order': { $exists: true } }, { entry: { $in: entries } }, { award: { $in: awards } }] }],
+    [CommissionTransaction, { partner: partnerId, $or: [...money.$or, { reverses: { $in: corrected } }] }],
     [WithdrawalRequest, { partner: partnerId, demo: true }],
     [PartnerVisit, { partner: partnerId, demo: true }],
     [PartnerContent, { partner: partnerId, $or: [{ demo: true }, { 'task.item': { $in: entries } }] }],
@@ -268,7 +271,7 @@ const writeAwards = async (user, challenges, settings, now) => {
         const done = count.delivered >= lv.target;
         const award = { _id: newId(), partner: user._id, challenge: c._id, periodKey: win.key, periodStart: win.start, periodEnd: win.end, level, target: lv.target, rewardType: lv.rewardType, value: lv.value, status: done ? 'confirmed' : 'pending', confirmedAt: done ? at : null, createdAt: at, updatedAt: at, demo: true };
         awards.push(award);
-        if (done && lv.rewardType === 'cash') paid.push({ partner: user._id, kind: 'challenge', amount: lv.value, status: 'available', award: award._id, availableAt: at, createdAt: at, updatedAt: at });
+        if (done && lv.rewardType === 'cash') paid.push({ partner: user._id, demo: { customer: '' }, kind: 'challenge', amount: lv.value, status: 'available', award: award._id, availableAt: at, createdAt: at, updatedAt: at });
       });
     }
   }
@@ -341,7 +344,7 @@ const writeWork = async (user, campaigns, products, now) => {
   const award = newId();
   entries[2].award = award;
   await CampaignEntry.insertMany(entries);
-  await CommissionTransaction.create({ _id: award, partner, kind: 'campaign', amount: creamDone.reward.cash, status: 'available', availableAt: at(-34), campaign: creamDone._id, entry: creamEntry, createdAt: at(-34), updatedAt: at(-34) });
+  await CommissionTransaction.create({ _id: award, partner, demo: { customer: '' }, kind: 'campaign', amount: creamDone.reward.cash, status: 'available', availableAt: at(-34), campaign: creamDone._id, entry: creamEntry, createdAt: at(-34), updatedAt: at(-34) });
 
   // Gifts: one waiting for a yes, one on its way.
   const onWay = newId();

@@ -1,7 +1,7 @@
 // src/utils/populate/returnPopulate.js
 
 export const RETURN_ORDER_LIST_SELECT =
-  'orderStatus deliveredAt totalPrice paymentMethod paymentStatus createdAt';
+  'orderStatus deliveredAt totalPrice paymentMethod paymentStatus createdAt customerName guest shippingAddress.phone';
 
 export const RETURN_ORDER_DETAIL_SELECT =
   'orderStatus deliveredAt totalPrice paymentMethod paymentStatus items subtotal shippingPrice';
@@ -20,12 +20,12 @@ export const returnListPopulate = [
 ];
 
 export const returnMyListPopulate = [
-  { path: 'order', select: RETURN_ORDER_LIST_SELECT },
+  { path: 'order', select: 'orderStatus deliveredAt totalPrice paymentMethod paymentStatus createdAt' },
 ];
 
 export const returnAdminDetailPopulate = [
   { path: 'user', select: 'name email phone' },
-  { path: 'order', select: RETURN_ORDER_DETAIL_SELECT },
+  { path: 'order', select: `${RETURN_ORDER_DETAIL_SELECT} customerName guest shippingAddress.phone` },
   { path: 'carrier', select: 'name code apiProvider' },
   { path: 'dropOffPickup', select: 'locationName bostaLocationId' },
 ];

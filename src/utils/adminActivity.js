@@ -65,23 +65,43 @@ export const withAuditPopulate = (query) =>
 export const withOrderAuditPopulate = (query) =>
   query.populate('createdBy', auditUserSelect).populate('statusUpdatedBy', auditUserSelect);
 
+const activityRow = (actor, payload) => ({
+  actor: actor._id,
+  actorName: actor.name?.trim() || 'Admin',
+  actorEmail: actor.email?.trim() || '',
+  tab: payload.tab,
+  action: payload.action,
+  resourceType: payload.resourceType,
+  resourceId: String(payload.resourceId),
+  resourceLabel: payload.resourceLabel?.trim() || '',
+  summary: payload.summary?.trim() || `${payload.action} ${payload.resourceType}`,
+  changes: payload.changes ?? null,
+});
+
+/** Record an entry as part of the change itself: it throws when it cannot be saved, so money never moves unrecorded. */
+export const saveAdminActivity = async (req, payload, session = undefined) => {
+  await AdminActivityLog.create([activityRow(req.user, payload)], session ? { session } : {});
+};
+
+const plain = (value) => (value === undefined || value === '' ? null : value);
+
+/** { field: { from, to } } for the fields that differ between two snapshots, or null when none do. */
+export const diffFields = (before = {}, after = {}) => {
+  const out = {};
+  for (const key of new Set([...Object.keys(before), ...Object.keys(after)])) {
+    const from = plain(before[key]);
+    const to = plain(after[key]);
+    if (JSON.stringify(from) !== JSON.stringify(to)) out[key] = { from, to };
+  }
+  return Object.keys(out).length ? out : null;
+};
+
 /** Record an admin activity log entry (non-blocking). */
 export const recordAdminActivity = (req, payload) => {
   const actor = req?.user;
   if (!actor?._id) return;
 
-  void AdminActivityLog.create({
-    actor: actor._id,
-    actorName: actor.name?.trim() || 'Admin',
-    actorEmail: actor.email?.trim() || '',
-    tab: payload.tab,
-    action: payload.action,
-    resourceType: payload.resourceType,
-    resourceId: String(payload.resourceId),
-    resourceLabel: payload.resourceLabel?.trim() || '',
-    summary: payload.summary?.trim() || `${payload.action} ${payload.resourceType}`,
-    changes: payload.changes ?? null,
-  }).catch((err) => {
+  void AdminActivityLog.create(activityRow(actor, payload)).catch((err) => {
     logger.error('Failed to record admin activity', { err: err.message, payload });
   });
 };

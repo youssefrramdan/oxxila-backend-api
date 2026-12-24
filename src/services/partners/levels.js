@@ -12,6 +12,7 @@
 import logger from '../../config/logger.js';
 import CommissionTransaction from '../../models/CommissionTransaction.js';
 import User from '../../models/User.js';
+import { NET_BASE, deliveredBetween } from './ledger.js';
 import { notifyPartner } from './notify.js';
 import { applyPartnerDiscount, baseRateFor, getPartnerSettings, isPartner, periodWindow, planRate, roundMoney } from './program.js';
 import { DAY, oid } from './shared.js';
@@ -35,12 +36,10 @@ export const endOfNextMonth = (at = new Date()) => monthOf(monthOf(at).end).end;
  */
 export const deliveredSalesByPartner = async (start, end, partnerIds = null) => {
   const match = {
-    kind: 'order',
-    status: 'available',
-    availableAt: { $gte: start, $lt: end },
+    ...deliveredBetween(start, end),
     ...(partnerIds ? { partner: { $in: partnerIds.map(oid) } } : {}),
   };
-  const rows = await CommissionTransaction.aggregate([{ $match: match }, { $group: { _id: '$partner', sales: { $sum: '$base' } } }]);
+  const rows = await CommissionTransaction.aggregate([{ $match: match }, { $group: { _id: '$partner', sales: { $sum: NET_BASE } } }]);
   return new Map(rows.map((r) => [String(r._id), roundMoney(r.sales)]));
 };
 

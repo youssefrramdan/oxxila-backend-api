@@ -9,7 +9,7 @@ import ChallengeRound from '../../models/ChallengeRound.js';
 import Order from '../../models/Order.js';
 import PartnerChallenge from '../../models/PartnerChallenge.js';
 import User from '../../models/User.js';
-import { demoSales } from './demo.js';
+import { demoPartnerIds, demoSales, realPartners } from './demo.js';
 import { DELIVERED, commissionBase, getPartnerSettings, measure, periodWindow, roundMoney, LIVE_ORDER } from './program.js';
 import { stepOf } from './prizes.js';
 import { oid } from './shared.js';
@@ -31,7 +31,7 @@ export const measureMany = async (ids, metric, start, end, settings) => {
     return out;
   }
   let orders = (await Promise.all([Order.find({ pr: null, couponOwner: { $in: ids.map(oid) }, createdAt: { $gte: start, $lt: end }, ...LIVE_ORDER })
-    .select('user couponOwner orderStatus subtotal discountAmount createdAt')
+    .select('user couponOwner orderStatus subtotal discountAmount returnedAmount createdAt')
     .lean(), demoSales(ids, start, end)])).flat();
   if (!settings.partnerSelfCommission) orders = orders.filter((o) => String(o.user) !== String(o.couponOwner));
 
@@ -62,8 +62,8 @@ export const measureMany = async (ids, metric, start, end, settings) => {
   return out;
 };
 
-/** Every active partner, with what is needed to tell who can take part in which challenge. */
-export const partnerPool = () => User.find({ 'partner.isPartner': true }).select('name referralCode partner.tier partner.hiddenChallenges').lean();
+/** Every active partner (none on sample data), with what is needed to tell who can take part in which challenge. */
+export const partnerPool = async () => User.find({ 'partner.isPartner': true, _id: { $nin: await demoPartnerIds() } }).select('name referralCode partner.tier partner.hiddenChallenges').lean();
 
 /** Partners who can take part in a challenge today (active, not hidden from them). `pool` saves a query. */
 export const eligiblePartners = async (challenge, pool) => {
@@ -124,7 +124,7 @@ export const roundStats = (rows) => ({
 
 /** What was given in one round, from the awards as they are now. Cash/points amounts only with `money`. */
 export const roundRewards = async (challengeIds, periodKeys, { money = false } = {}) => {
-  const match = { challenge: { $in: challengeIds.map(oid) }, status: { $ne: 'cancelled' } };
+  const match = { ...(await realPartners()), challenge: { $in: challengeIds.map(oid) }, status: { $ne: 'cancelled' } };
   if (periodKeys) match.periodKey = { $in: periodKeys };
   const rows = await ChallengeAward.aggregate([
     { $match: match },
@@ -181,7 +181,7 @@ export const rankingWithAwards = (ranking, awards, { money = false } = {}) => {
 export const snapshotRound = async (challenge, win, { source = 'job', settings } = {}) => {
   const { rows, stats } = await rankRound(challenge, win, { settings });
   const started = rows.filter((r) => r.value > 0);
-  const awards = await ChallengeAward.countDocuments({ challenge: challenge._id, periodKey: win.key, status: { $ne: 'cancelled' } });
+  const awards = await ChallengeAward.countDocuments({ ...(await realPartners()), challenge: challenge._id, periodKey: win.key, status: { $ne: 'cancelled' } });
   const top = started[0];
   const doc = {
     challenge: challenge._id,

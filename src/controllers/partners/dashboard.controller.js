@@ -46,9 +46,9 @@ export const getLevels = asyncHandler(async (req, res) => {
 
 // ── Money ──
 
-const WITHDRAW_FILTERS = ['all', 'onway', 'available', 'withdrawals'];
+const WITHDRAW_FILTERS = ['all', 'onway', 'holding', 'available', 'withdrawals'];
 
-/** @route GET /api/v1/partners/me/money?filter=all|onway|available|withdrawals&page&limit */
+/** @route GET /api/v1/partners/me/money?filter=all|onway|holding|available|withdrawals&page&limit */
 export const getMoney = asyncHandler(async (req, res) => {
   const filter = WITHDRAW_FILTERS.includes(req.query.filter) ? req.query.filter : 'all';
   const page = Math.max(1, Math.min(50, Number.parseInt(req.query.page, 10) || 1));

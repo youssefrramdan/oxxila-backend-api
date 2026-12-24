@@ -5,6 +5,8 @@ import logger from '../../config/logger.js';
 import User from '../../models/User.js';
 import WithdrawalRequest from '../../models/WithdrawalRequest.js';
 import { ensureReferralCoupon, inviteLink } from '../../utils/loyalty.js';
+import { isDemoPartner } from './demo.js';
+import { NET_BASE, deliveredBetween, standing } from './ledger.js';
 import { levelStatus, monthOf, previousMonthOf, deliveredSalesByPartner } from './levels.js';
 import { unreadMessagesOf } from './messages.js';
 import { customersOf, sourcesOf } from './sources.js';
@@ -22,8 +24,8 @@ export const monthlyDelivered = async (partnerId, count = 5, now = new Date()) =
     cursor = monthOf(new Date(+cursor.start - 1));
   }
   const rows = await CommissionTransaction.aggregate([
-    { $match: { partner: oid(partnerId), kind: 'order', status: 'available', availableAt: { $gte: months[0].start, $lt: months.at(-1).end } } },
-    { $group: { _id: { $dateToString: { format: '%Y-%m', date: '$availableAt', timezone: 'Africa/Cairo' } }, sales: { $sum: '$base' } } },
+    { $match: { partner: oid(partnerId), ...deliveredBetween(months[0].start, months.at(-1).end) } },
+    { $group: { _id: { $dateToString: { format: '%Y-%m', date: { $ifNull: ['$deliveredAt', '$availableAt'] }, timezone: 'Africa/Cairo' } }, sales: { $sum: NET_BASE } } },
   ]);
   return months.map((m) => ({ month: m.key, sales: roundMoney(rows.find((r) => r._id === m.key)?.sales ?? 0) }));
 };
@@ -50,7 +52,7 @@ export const buildHome = async (user) => {
   const tabsBoard = effectiveTabs(user, settings);
   const { homeExtras } = await import('./campaigns/index.js');
   // Everything is read at once: each wait in a row is one more trip to the database.
-  const [messages, balance, rate, board, coupon, extras, level, months, placed, ordersEver, orders, lastSales, customers, sources] = await Promise.all([
+  const [messages, balance, rate, board, coupon, extras, level, months, placed, ordersEver, orders, lastSales, customers, sources, demo] = await Promise.all([
     unreadMessagesOf(user._id),
     partnerBalance(user._id),
     rateView(user, settings),
@@ -61,22 +63,23 @@ export const buildHome = async (user) => {
     monthlyDelivered(user._id, 6),
     CommissionTransaction.aggregate([
       { $match: { partner: oid(user._id), kind: 'order', createdAt: { $gte: month.start, $lt: month.end } } },
-      { $group: { _id: '$status', orders: { $sum: 1 }, sales: { $sum: '$base' }, commission: { $sum: '$amount' } } },
+      { $group: { _id: { $cond: [{ $gt: ['$voidedAt', null] }, 'reversed', '$status'] }, orders: { $sum: 1 }, sales: { $sum: NET_BASE }, commission: { $sum: '$amount' } } },
     ]),
     CommissionTransaction.countDocuments({ partner: user._id, kind: 'order' }),
     recentOrders(user._id, 8),
     deliveredSalesByPartner(lastMonth.start, lastMonth.end, [user._id]),
     customersOf(user._id, month.start, month.end),
     sourcesOf(user._id, month.start, month.end),
+    isDemoPartner(user._id),
   ]);
   if (!suspended) recountPrizes(user);
   const delivered = level.monthSales;
   const previous = lastSales.get(String(user._id)) ?? 0;
   const challenges = board.slice(0, 3);
   // This month's orders with the code, by what happened to them.
-  const byState = { onway: { count: 0, commission: 0 }, available: { count: 0, commission: 0 }, cancelled: { count: 0, commission: 0 } };
+  const byState = { onway: { count: 0, commission: 0 }, holding: { count: 0, commission: 0 }, available: { count: 0, commission: 0 }, cancelled: { count: 0, commission: 0 } };
   for (const g of placed) {
-    const s = byState[rowState(g._id)];
+    const s = byState[rowState({ status: g._id })];
     s.count += g.orders;
     s.commission = roundMoney(s.commission + g.commission);
   }
@@ -84,6 +87,8 @@ export const buildHome = async (user) => {
   const levelUp = levelUpNotice(user, settings);
   return {
     state: suspended ? 'suspended' : 'active',
+    /** Sample numbers, shown as sample. */
+    demo,
     flags: {
       isNew: !user.partner?.portalActivatedAt,
       noSales: ordersEver === 0,
@@ -101,6 +106,7 @@ export const buildHome = async (user) => {
     balance: {
       available: balance.available,
       onTheWay: balance.pending,
+      holding: balance.holding,
       withdrawn: balance.withdrawn,
       inWithdrawal: balance.inWithdrawal,
       earned: balance.earned,
@@ -149,7 +155,8 @@ export const buildMoney = async (user, { filter = 'all', page = 1, limit = 20 } 
   const take = page * limit;
   const ledgerFilter = { partner: user._id };
   if (filter === 'onway') ledgerFilter.status = 'pending';
-  if (filter === 'available') ledgerFilter.status = { $in: ['available', 'holding'] };
+  if (filter === 'holding') ledgerFilter.status = 'holding';
+  if (filter === 'available') ledgerFilter.status = 'available';
   const wantLedger = filter !== 'withdrawals';
   const wantWithdrawals = filter === 'all' || filter === 'withdrawals';
 
@@ -160,8 +167,10 @@ export const buildMoney = async (user, { filter = 'all', page = 1, limit = 20 } 
           .sort({ createdAt: -1 })
           .limit(take)
           .populate('buyer', 'name')
-          .populate('order', 'orderStatus deliveredAt')
+          .populate('order', 'orderStatus deliveredAt customerName')
           .populate({ path: 'award', select: 'challenge', populate: { path: 'challenge', select: 'nameAr nameEn' } })
+          .populate('campaign', 'titleAr titleEn')
+          .populate('reverses', 'kind')
           .lean()
       : [],
     wantLedger ? CommissionTransaction.countDocuments(ledgerFilter) : 0,
@@ -174,7 +183,8 @@ export const buildMoney = async (user, { filter = 'all', page = 1, limit = 20 } 
   const methods = (user.partner?.payoutMethods ?? []).map(methodView);
   return {
     state: isPartner(user) ? 'active' : 'suspended',
-    balance: { available: balance.available, onTheWay: balance.pending, withdrawn: balance.withdrawn, inWithdrawal: balance.inWithdrawal, earned: balance.earned },
+    demo: await isDemoPartner(user._id),
+    balance: { available: balance.available, onTheWay: balance.pending, holding: balance.holding, withdrawn: balance.withdrawn, inWithdrawal: balance.inWithdrawal, earned: balance.earned },
     minWithdrawal: settings.partnerMinWithdrawal,
     payoutDays,
     /** false when the balance is under the minimum or a request is already open */
@@ -242,7 +252,7 @@ export const recentOrders = async (partnerId, limit) => {
     .sort({ createdAt: -1 })
     .limit(limit)
     .populate('buyer', 'name')
-    .populate('order', 'orderStatus deliveredAt createdAt')
+    .populate('order', 'orderStatus deliveredAt createdAt customerName')
     .lean();
   return rows.map((row) => ({
     _id: row._id,
@@ -250,12 +260,13 @@ export const recentOrders = async (partnerId, limit) => {
     orderRef: orderRef(row.order?._id ?? row.demo?.order),
     createdAt: row.createdAt,
     deliveredAt: row.order?.deliveredAt ?? row.demo?.deliveredAt ?? null,
-    customer: maskName(row.buyer?.name ?? row.demo?.customer),
+    customer: maskName(row.buyer?.name ?? row.order?.customerName ?? row.demo?.customer),
     base: row.base,
     rate: row.rate,
     commission: row.amount,
-    /** onway = not delivered yet · available = delivered, commission is yours · cancelled = order cancelled or returned */
-    state: rowState(row.status),
+    /** onway = not delivered yet · holding = delivered, inside the returns window · available = yours · cancelled = cancelled or returned */
+    state: rowState(row),
+    releaseAt: row.releaseAt ?? null,
   }));
 };
 
@@ -281,8 +292,14 @@ export const ledgerRow = (row) => ({
   type: row.kind,
   at: row.createdAt,
   amount: row.amount,
-  state: rowState(row.status),
+  /** Taken back after it was available: the row stays as it was and a reversal row beside it takes the money. */
+  state: row.voidedAt ? 'available' : rowState(row),
+  takenBack: Boolean(row.voidedAt),
+  of: row.reverses?.kind ?? null,
+  campaign: row.campaign?.titleAr ? { nameAr: row.campaign.titleAr, nameEn: row.campaign.titleEn } : null,
   note: row.note || '',
+  /** When it can be withdrawn, while it waits for the returns window. */
+  releaseAt: row.status === 'holding' ? row.releaseAt : null,
   orderId: row.order?._id ?? null,
   orderRef: orderRef(row.order?._id ?? row.demo?.order),
   orderState: row.order?.orderStatus ?? row.demo?.orderStatus ?? null,
@@ -292,7 +309,7 @@ export const ledgerRow = (row) => ({
   rate: row.rate,
   // A boost campaign pays a higher rate on some lines: show the blended rate as rate + extra.
   boost: row.lines?.length && row.base > 0 ? Math.max(0, Math.round((row.amount / row.base * 100 - (row.rate ?? 0)) * 10) / 10) : row.boost,
-  customer: row.buyer ? maskName(row.buyer.name) : row.demo?.customer ? maskName(row.demo.customer) : null,
+  customer: ((name) => (name ? maskName(name) : null))(row.buyer?.name ?? row.order?.customerName ?? row.demo?.customer),
   challenge: row.award?.challenge ? { nameAr: row.award.challenge.nameAr, nameEn: row.award.challenge.nameEn } : null,
   reference: null,
   method: null,
@@ -332,6 +349,7 @@ export const socialOf = async (user) => {
   };
 };
 
-export const rowState = (status) => (status === 'pending' ? 'onway' : status === 'reversed' ? 'cancelled' : 'available');
+const STATES = { pending: 'onway', holding: 'holding', available: 'available', reversed: 'cancelled' };
+export const rowState = (row) => STATES[standing(row)];
 
 // ── Home ──

@@ -4,6 +4,20 @@ import User from '../../models/User.js';
 import { ensureReferralCoupon } from '../../utils/loyalty.js';
 import { applyPartnerDiscount, getPartnerSettings, isPartner } from './program.js';
 
+/** A partner's terms as the activity log compares them. */
+export const termsView = (user) => {
+  const p = user?.partner ?? {};
+  return {
+    isPartner: Boolean(p.isPartner),
+    level: p.tier || 'basic',
+    rateMode: p.rateMode ?? null,
+    rateBonus: p.rateBonus ?? null,
+    commissionRate: p.commissionRate ?? null,
+    customerDiscount: p.discountValue ?? null,
+    notes: p.notes ?? '',
+  };
+};
+
 /** Write a partner's terms and keep their status, code and code discount in step. */
 export async function savePartnerTerms(user, next, { source = 'admin' } = {}) {
   const wasPartner = isPartner(user);

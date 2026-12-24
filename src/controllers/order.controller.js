@@ -49,6 +49,7 @@ import { runInTransaction } from '../utils/mongoTransaction.js';
 import { attachBundles } from '../utils/bundles.js';
 import { giveBackStock, takeStock } from '../utils/stock.js';
 import { guestKey, isGuestKey } from '../utils/guestAccess.js';
+import { saveOrderCosts } from '../services/productCosts.js';
 
 // Stripe / Paymob card gateways eligible for refund flows
 const CARD_PROVIDERS = new Set(['stripe', 'paymob']);
@@ -1070,6 +1071,7 @@ export const fulfillCheckout = async (snapshot, payment, options = {}) => {
     throw err;
   }
 
+  void saveOrderCosts(order);
   if (pr) return order;
 
   // Keep every delivery phone on the customer's account (the admin customer page lists them).
@@ -1460,6 +1462,7 @@ const prepareB2BCheckout = async ({
   let discountAmount = 0;
   let couponId = null;
   let normalizedCouponCode = null;
+  let couponFields = couponSnapshot(null);
   let freeShipping = Boolean(forceFreeShipping);
 
   if (couponCode) {
@@ -1478,6 +1481,7 @@ const prepareB2BCheckout = async ({
     discountAmount = calculateCouponDiscount(coupon, subtotal);
     couponId = coupon._id;
     normalizedCouponCode = coupon.code;
+    couponFields = couponSnapshot(coupon);
   }
 
   const shippingSnapshot = await buildShippingSnapshot(addressInput);
@@ -1503,6 +1507,7 @@ const prepareB2BCheckout = async ({
     couponCode: normalizedCouponCode,
     couponId,
     freeShipping,
+    ...couponFields,
   };
 };
 

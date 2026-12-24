@@ -7,18 +7,24 @@ export const COMMISSION_KINDS = [
   'campaign', // cash reward of a campaign (content approved / sales target reached)
   'bonus', // manual bonus from the admin (positive)
   'deduction', // manual deduction from the admin (negative)
+  'reversal', // takes back (or gives again) part of another row, `reverses`
 ];
 
 /**
  * Partner money ledger (EGP). Credits move:
- *   pending (order not delivered yet) → available (delivered) ; or → reversed (cancelled / returned).
- *   'holding' is legacy (an old returns-window hold) and is released to available on read.
+ *   pending (order not delivered yet) → holding (delivered, inside the returns window) → available ;
+ *   or → reversed (cancelled / returned before it became available).
+ * An available row is never edited: what changes after that is a `reversal` row. See services/partners/ledger.js.
  * Withdrawals live in WithdrawalRequest and are subtracted from the available total.
  */
 const commissionTransactionSchema = new mongoose.Schema(
   {
     partner: { type: mongoose.Schema.Types.ObjectId, ref: 'User', required: true, index: true },
     kind: { type: String, enum: COMMISSION_KINDS, required: true },
+    /** What this row is for, unique: the same event twice writes one row. */
+    key: { type: String, default: undefined },
+    /** Reversal rows: the row they correct. */
+    reverses: { type: mongoose.Schema.Types.ObjectId, ref: 'CommissionTransaction', default: null },
     amount: { type: Number, required: true }, // signed EGP
     status: {
       type: String,
@@ -35,6 +41,11 @@ const commissionTransactionSchema = new mongoose.Schema(
     /** Order rows: commission base (after discounts, no shipping) and the % used. */
     base: { type: Number, default: null },
     rate: { type: Number, default: null },
+    /** Part of `base` that was returned. */
+    returnedBase: { type: Number, default: 0 },
+    /** Order rows: when it was delivered, and when its returns window ends. */
+    deliveredAt: { type: Date, default: null },
+    releaseAt: { type: Date, default: null },
     /** Part of `rate` that came from challenge boosts. */
     boost: { type: Number, default: 0 },
     /** Boost campaign: the order's commission split by line, { product, base, rate }. */
@@ -47,11 +58,16 @@ const commissionTransactionSchema = new mongoose.Schema(
     note: { type: String, trim: true, maxlength: 200, default: '' },
     createdBy: { type: mongoose.Schema.Types.ObjectId, ref: 'User', default: null },
     reversedAt: { type: Date, default: null },
+    /** Taken back in full after it was available; the reversal row has the money. */
+    voidedAt: { type: Date, default: null },
   },
   { timestamps: true }
 );
 
 commissionTransactionSchema.index({ partner: 1, createdAt: -1 });
+commissionTransactionSchema.index({ status: 1, releaseAt: 1 });
+commissionTransactionSchema.index({ key: 1 }, { unique: true, partialFilterExpression: { key: { $type: 'string' } } });
+commissionTransactionSchema.index({ reverses: 1 }, { partialFilterExpression: { reverses: { $type: 'objectId' } } });
 commissionTransactionSchema.index(
   { order: 1, kind: 1 },
   { unique: true, partialFilterExpression: { kind: 'order' } }

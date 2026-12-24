@@ -46,7 +46,7 @@ const isReturnLineId = (value) => {
   return false;
 };
 
-export const createReturnValidator = [
+const returnLineRules = [
   body("order").trim().isMongoId().withMessage("Invalid order id"),
   body("items")
     .isArray({ min: 1 })
@@ -70,6 +70,10 @@ export const createReturnValidator = [
       "other",
     ]),
   body("note").optional().trim().isLength({ max: 1000 }),
+];
+
+export const createReturnValidator = [
+  ...returnLineRules,
   body("contactPhone").optional().trim().isLength({ max: 20 }),
   ...pickupAddressRules,
   body().custom((_, { req }) => {
@@ -83,6 +87,9 @@ export const createReturnValidator = [
   }),
   validate,
 ];
+
+/** The team recording goods that already came back: no photos and no pickup. */
+export const recordReturnValidator = [...returnLineRules, validate];
 
 export const returnIdParamValidator = [mongoId("id"), validate];
 

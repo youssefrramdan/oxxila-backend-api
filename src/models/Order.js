@@ -86,6 +86,8 @@ const orderSchema = new mongoose.Schema(
     subtotal: { type: Number, required: true, min: 0 },
     shippingPrice: { type: Number, required: true, min: 0 },
     discountAmount: { type: Number, default: 0, min: 0 },
+    /** What the returned goods were paid (after their share of the discount), so a sale can be counted net. */
+    returnedAmount: { type: Number, default: 0, min: 0 },
     storeCreditApplied: { type: Number, default: 0, min: 0 },
     totalPrice: { type: Number, required: true, min: 0 },
     couponCode: { type: String, default: null },

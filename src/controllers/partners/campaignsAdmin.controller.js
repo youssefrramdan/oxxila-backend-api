@@ -8,6 +8,7 @@ import CampaignEntry from '../../models/CampaignEntry.js';
 import CommissionTransaction from '../../models/CommissionTransaction.js';
 import PartnerCampaign from '../../models/PartnerCampaign.js';
 import User from '../../models/User.js';
+import { standing } from '../../services/partners/ledger.js';
 import { assertBundleStock, assertReadyToOpen, campaignCard, campaignCounts, loadProducts, mayApply, notifyOpened, orderBriefs, partnerRefs, payEntry, placesTaken, productRef, releaseOrder, sendCampaignResults, stockNumbers, tell, campaignParams } from '../../services/partners/campaigns/index.js';
 import { forceDone, loadTask } from '../../services/partners/content/delivery.js';
 import { tierIndex, sortedTiers } from '../../services/partners/levels.js';
@@ -360,7 +361,7 @@ export const listEntries = asyncHandler(async (req, res) => {
   const [refs, briefs, awards, counts] = await Promise.all([
     partnerRefs(all.map((e) => e.partner)),
     orderBriefs(all.map((e) => e.order)),
-    CommissionTransaction.find({ _id: { $in: all.map((e) => e.award).filter(Boolean) } }).select('amount status').lean(),
+    CommissionTransaction.find({ _id: { $in: all.map((e) => e.award).filter(Boolean) } }).select('amount status voidedAt').lean(),
     campaignCounts([c._id]),
   ]);
   const settings = await getPartnerSettings();
@@ -386,7 +387,7 @@ export const listEntries = asyncHandler(async (req, res) => {
       needsAddress: e.needsAddress,
       receivedAt: e.receivedAt,
       sales: e.sales ?? null,
-      award: award ? { ...(money ? { amount: award.amount } : {}), status: award.status } : null,
+      award: award ? { ...(money ? { amount: award.amount } : {}), status: standing(award) } : null,
     };
   });
   sendResponse(res, { message: 'Entries', data: { rows, counts: counts.get(String(c._id)) }, pagination: { page, limit, total: all.length, pages: Math.ceil(all.length / limit) } });

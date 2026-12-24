@@ -5,6 +5,7 @@ import CampaignEntry from '../../models/CampaignEntry.js';
 import CommissionTransaction from '../../models/CommissionTransaction.js';
 import PrRequest from '../../models/PrRequest.js';
 import WithdrawalRequest from '../../models/WithdrawalRequest.js';
+import { LIVE_SALE } from './ledger.js';
 import { DAY } from './shared.js';
 import { OPEN_WITHDRAWAL } from './program.js';
 
@@ -38,7 +39,7 @@ export const segmentFacts = async (activeIds, payoutDays = 3, now = new Date()) 
   if (!activeIds.length) return { lastSale: new Map(), lateWithdrawal: new Set(), lateContent: new Set() };
   const [sales, withdrawals, entries, requests] = await Promise.all([
     CommissionTransaction.aggregate([
-      { $match: { partner: { $in: activeIds }, kind: 'order', status: { $ne: 'reversed' } } },
+      { $match: { ...LIVE_SALE, partner: { $in: activeIds } } },
       { $group: { _id: '$partner', at: { $max: '$createdAt' } } },
     ]),
     WithdrawalRequest.distinct('partner', { partner: { $in: activeIds }, status: { $in: OPEN_WITHDRAWAL }, createdAt: { $lt: new Date(+now - payoutDays * DAY) } }),

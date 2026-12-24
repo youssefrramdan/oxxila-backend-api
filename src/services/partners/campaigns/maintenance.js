@@ -33,12 +33,16 @@ export const runCampaignMaintenance = async () => {
   });
   await step('move requests', () => moveNextRequests());
   await step('sales campaigns', async () => {
-    const running = await PartnerCampaign.find({ kind: 'sales', status: 'running' });
+    // A campaign closed by hand may still owe a reward that waits for the returns window.
+    const owed = await CampaignEntry.distinct('campaign', { status: 'accepted', 'sales.reached': true });
+    const running = await PartnerCampaign.find({ kind: 'sales', $or: [{ status: 'running' }, { status: 'done', _id: { $in: owed } }] });
     for (const c of running) {
       const entries = await CampaignEntry.find({ campaign: c._id, status: { $in: ['accepted', 'done'] } });
       for (const e of entries) await checkSalesEntry(e, c, settings);
       const latest = entries.reduce((m, e) => Math.max(m, +new Date(e.sales?.windowEnd ?? 0)), 0);
-      if (latest <= +now) await PartnerCampaign.updateOne({ _id: c._id, status: 'running' }, { $set: { status: 'done', doneAt: now } });
+      // It stays open while a reached target waits for its orders' returns window.
+      const waiting = entries.some((e) => e.sales?.reached && e.status !== 'done');
+      if (latest <= +now && !waiting) await PartnerCampaign.updateOne({ _id: c._id, status: 'running' }, { $set: { status: 'done', doneAt: now } });
     }
   });
   await step('content campaigns', async () => {

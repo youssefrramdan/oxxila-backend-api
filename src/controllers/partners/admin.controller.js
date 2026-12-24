@@ -17,7 +17,10 @@ import { contactEmail } from '../../services/partners/access.js';
 import { overviewContent } from '../../services/partners/content/counts.js';
 import { ownPostsMany } from '../../services/partners/content/challengeMetric.js';
 import { commitment, commitmentMany, recentTasks } from '../../services/partners/content/delivery.js';
-import { buildAccount, buildHome, buildLevels, buildMoney, monthlyDelivered } from '../../services/partners/dashboard.js';
+import { buildAccount, buildHome, buildLevels, buildMoney, monthlyDelivered, rowState } from '../../services/partners/dashboard.js';
+import { demoPartnerIds, isDemoPartner, realPartners } from '../../services/partners/demo.js';
+import { LIVE_SALE, NET_BASE } from '../../services/partners/ledger.js';
+import { WITH_CUSTOMER } from '../../services/partners/sources.js';
 import { deliveredSalesByPartner, endOfNextMonth, evaluateTier, levelStatus, monthOf, nearCounts, previousMonthOf, sortedTiers, tierForSales, tierIndex } from '../../services/partners/levels.js';
 import { DEFAULT_BUTTON_LABEL, messageRow, normalizeButton, personalize } from '../../services/partners/messages.js';
 import { notifyPartner } from '../../services/partners/notify.js';
@@ -27,7 +30,7 @@ import { OPEN_WITHDRAWAL, applyPartnerDiscount, baseRateFor, cairoMidnight, cair
 import { DAY, escapeRegex, oid, orderRef } from '../../services/partners/shared.js';
 import { SEGMENTS, countSegments, inSegment, segmentFacts, segmentsOf } from '../../services/partners/segments.js';
 import { effectiveTabs, ownTabChoices } from '../../services/partners/view.js';
-import { recordAdminActivity } from '../../utils/adminActivity.js';
+import { diffFields, recordAdminActivity, saveAdminActivity } from '../../utils/adminActivity.js';
 import ApiError from '../../utils/apiError.js';
 import sendResponse from '../../utils/apiResponse.js';
 
@@ -61,10 +64,10 @@ const periodRange = (period, now = new Date()) => {
   return { start, end: now, prevStart, prevEnd: start };
 };
 
-const salesSeries = async (start, end, length = null) => {
+const salesSeries = async (real, start, end, length = null) => {
   const rows = await CommissionTransaction.aggregate([
-    { $match: { kind: 'order', status: { $ne: 'reversed' }, createdAt: { $gte: start, $lt: end } } },
-    { $group: { _id: { $dateToString: { format: '%Y-%m-%d', date: '$createdAt', timezone: 'Africa/Cairo' } }, sales: { $sum: '$base' }, orders: { $sum: 1 } } },
+    { $match: { ...real, ...LIVE_SALE, createdAt: { $gte: start, $lt: end } } },
+    { $group: { _id: { $dateToString: { format: '%Y-%m-%d', date: '$createdAt', timezone: 'Africa/Cairo' } }, sales: { $sum: NET_BASE }, orders: { $sum: 1 } } },
   ]);
   const by = new Map(rows.map((r) => [r._id, r]));
   const out = [];
@@ -76,10 +79,10 @@ const salesSeries = async (start, end, length = null) => {
   return out;
 };
 
-const windowTotals = async (start, end) => {
+const windowTotals = async (real, start, end) => {
   const [row] = await CommissionTransaction.aggregate([
-    { $match: { kind: 'order', status: { $ne: 'reversed' }, createdAt: { $gte: start, $lt: end } } },
-    { $group: { _id: null, sales: { $sum: '$base' }, orders: { $sum: 1 }, partners: { $addToSet: '$partner' } } },
+    { $match: { ...real, ...LIVE_SALE, createdAt: { $gte: start, $lt: end } } },
+    { $group: { _id: null, sales: { $sum: NET_BASE }, orders: { $sum: 1 }, partners: { $addToSet: '$partner' } } },
   ]);
   return { sales: roundMoney(row?.sales ?? 0), orders: row?.orders ?? 0, partners: (row?.partners ?? []).map(String) };
 };
@@ -93,22 +96,25 @@ export const getOverview = asyncHandler(async (req, res) => {
   const range = periodRange(period);
   const settings = await getPartnerSettings();
   const payoutDays = settings.partnerPayoutDays ?? 3;
+  // Sample data of a partner being shown to someone is not a number of ours.
+  const real = await realPartners();
+  const realActive = { ...ACTIVE, _id: real.partner };
   const [current, previous, series, previousSeries, active, everSold, pendingApps, pendingCount, top, byTier] = await Promise.all([
-    windowTotals(range.start, range.end),
-    windowTotals(range.prevStart, range.prevEnd),
-    salesSeries(range.start, range.end),
-    salesSeries(range.prevStart, range.prevEnd, Math.max(1, Math.ceil((+range.end - +range.start) / DAY))),
-    User.find(ACTIVE).select('_id').lean(),
-    CommissionTransaction.distinct('partner', { kind: 'order' }),
+    windowTotals(real, range.start, range.end),
+    windowTotals(real, range.prevStart, range.prevEnd),
+    salesSeries(real, range.start, range.end),
+    salesSeries(real, range.prevStart, range.prevEnd, Math.max(1, Math.ceil((+range.end - +range.start) / DAY))),
+    User.find(realActive).select('_id').lean(),
+    CommissionTransaction.distinct('partner', { ...real, kind: 'order' }),
     PartnerApplication.find({ status: 'pending' }).sort({ createdAt: 1 }).limit(3).select('name createdAt instagram governorate').lean(),
     PartnerApplication.countDocuments({ status: 'pending' }),
     CommissionTransaction.aggregate([
-      { $match: { kind: 'order', status: { $ne: 'reversed' }, createdAt: { $gte: range.start, $lt: range.end } } },
-      { $group: { _id: '$partner', sales: { $sum: '$base' }, orders: { $sum: 1 } } },
+      { $match: { ...real, ...LIVE_SALE, createdAt: { $gte: range.start, $lt: range.end } } },
+      { $group: { _id: '$partner', sales: { $sum: NET_BASE }, orders: { $sum: 1 } } },
       { $sort: { sales: -1 } },
       { $limit: 5 },
     ]),
-    User.aggregate([{ $match: ACTIVE }, { $group: { _id: { $ifNull: ['$partner.tier', 'basic'] }, count: { $sum: 1 } } }]),
+    User.aggregate([{ $match: realActive }, { $group: { _id: { $ifNull: ['$partner.tier', 'basic'] }, count: { $sum: 1 } } }]),
   ]);
   const activeIds = active.map((u) => String(u._id));
   const sold = new Set(everSold.map(String));
@@ -145,9 +151,9 @@ export const getOverview = asyncHandler(async (req, res) => {
 
   if (money) {
     const [ledger, withdrawals, openRows] = await Promise.all([
-      CommissionTransaction.aggregate([{ $match: { status: { $in: ['available', 'holding'] } } }, { $group: { _id: null, amount: { $sum: '$amount' } } }]),
-      WithdrawalRequest.aggregate([{ $group: { _id: '$status', amount: { $sum: '$amount' }, count: { $sum: 1 } } }]),
-      WithdrawalRequest.find({ status: { $in: OPEN_WITHDRAWAL } }).sort({ createdAt: 1 }).select('createdAt amount').lean(),
+      CommissionTransaction.aggregate([{ $match: { ...real, status: { $in: ['available', 'holding'] } } }, { $group: { _id: null, amount: { $sum: '$amount' } } }]),
+      WithdrawalRequest.aggregate([{ $match: real }, { $group: { _id: '$status', amount: { $sum: '$amount' }, count: { $sum: 1 } } }]),
+      WithdrawalRequest.find({ ...real, status: { $in: OPEN_WITHDRAWAL } }).sort({ createdAt: 1 }).select('createdAt amount').lean(),
     ]);
     const sum = (list, keys) => list.filter((w) => keys.includes(w._id)).reduce((s, w) => s + w.amount, 0);
     const requested = sum(withdrawals, OPEN_WITHDRAWAL);
@@ -184,11 +190,13 @@ export const listDirectory = asyncHandler(async (req, res) => {
   const filter = status === 'active' ? ACTIVE : status === 'suspended' ? { 'partner.status': 'suspended', 'partner.isPartner': false } : { $or: [ACTIVE, { 'partner.status': 'suspended' }] };
   const q = String(req.query.q || '').trim();
   const search = q ? { $or: ['name', 'email', 'phone', 'referralCode'].map((f) => ({ [f]: { $regex: escapeRegex(q), $options: 'i' } })) } : null;
+  const samples = await demoPartnerIds();
+  const isSample = (id) => samples.some((s) => String(s) === String(id));
   const [users, counts, everyone] = await Promise.all([
     User.find(search ? { $and: [filter, search] } : filter)
       .select('name email phone referralCode lastActiveAt partner.isPartner partner.status partner.since partner.tier partner.view partner.tabs partner.rateMode partner.rateBonus partner.commissionRate partner.discountValue partner.portalActivatedAt partner.suspendReason partner.suspendedAt partner.tierKeptUntil')
       .lean(),
-    User.aggregate([{ $match: { $or: [ACTIVE, { 'partner.status': 'suspended' }] } }, { $group: { _id: '$partner.isPartner', count: { $sum: 1 } } }]),
+    User.aggregate([{ $match: { _id: { $nin: samples }, $or: [ACTIVE, { 'partner.status': 'suspended' }] } }, { $group: { _id: '$partner.isPartner', count: { $sum: 1 } } }]),
     User.find({ $or: [ACTIVE, { 'partner.status': 'suspended' }] }).select('_id partner.isPartner').lean(),
   ]);
   // Groups for every partner (the counts above the list ignore the search), computed once.
@@ -196,7 +204,7 @@ export const listDirectory = asyncHandler(async (req, res) => {
   const facts = await segmentFacts(everyone.filter(isPartner).map((u) => u._id), settings.partnerPayoutDays ?? 3, now);
   const groupsOf = (u) =>
     segmentsOf({ active: isPartner(u), lastSaleAt: facts.lastSale.get(String(u._id)), lateWithdrawal: facts.lateWithdrawal.has(String(u._id)), lateContent: facts.lateContent.has(String(u._id)), now });
-  const segmentCounts = countSegments(everyone.map(groupsOf));
+  const segmentCounts = countSegments(everyone.filter((u) => !isSample(u._id)).map(groupsOf));
   const tierKey = String(req.query.tier || '').trim().toLowerCase();
   const bySegment = segment === 'all' ? users : users.filter((u) => inSegment(groupsOf(u), segment));
   const listed = tierKey ? bySegment.filter((u) => (u.partner?.tier || 'basic') === tierKey) : bySegment;
@@ -204,8 +212,8 @@ export const listDirectory = asyncHandler(async (req, res) => {
   const month = monthOf();
   const [placed, delivered, open, lastOrders, ownPosts] = await Promise.all([
     CommissionTransaction.aggregate([
-      { $match: { partner: { $in: ids }, kind: 'order', status: { $ne: 'reversed' }, createdAt: { $gte: month.start, $lt: month.end } } },
-      { $group: { _id: '$partner', sales: { $sum: '$base' }, orders: { $sum: 1 } } },
+      { $match: { ...LIVE_SALE, partner: { $in: ids }, createdAt: { $gte: month.start, $lt: month.end } } },
+      { $group: { _id: '$partner', sales: { $sum: NET_BASE }, orders: { $sum: 1 } } },
     ]),
     deliveredSalesByPartner(month.start, month.end, ids),
     money ? WithdrawalRequest.aggregate([{ $match: { partner: { $in: ids }, status: { $in: OPEN_WITHDRAWAL } } }, { $group: { _id: '$partner', amount: { $sum: '$amount' } } }]) : [],
@@ -220,6 +228,8 @@ export const listDirectory = asyncHandler(async (req, res) => {
     const tier = tiers.find((t) => t.key === (u.partner?.tier || 'basic'));
     return {
       _id: u._id,
+      /** Shows sample data: listed, never counted. */
+      demo: isSample(u._id),
       name: u.name,
       email: /@oauth\./i.test(u.email) ? '' : u.email,
       phone: u.phone || '',
@@ -245,7 +255,7 @@ export const listDirectory = asyncHandler(async (req, res) => {
       view: u.partner?.view || 'full',
       hasOwnTabs: Object.keys(ownTabChoices(u)).length > 0,
       opened: Boolean(u.partner?.portalActivatedAt),
-      ...(money ? { available: balances.get(id).available, onTheWay: balances.get(id).pending, openWithdrawal: roundMoney(open.find((r) => String(r._id) === id)?.amount ?? 0) } : {}),
+      ...(money ? { available: balances.get(id).available, onTheWay: balances.get(id).pending, holding: balances.get(id).holding, openWithdrawal: roundMoney(open.find((r) => String(r._id) === id)?.amount ?? 0) } : {}),
     };
   });
   const order = (a, b) => {
@@ -293,20 +303,22 @@ export const getPartnerPage = asyncHandler(async (req, res) => {
   const [level, placed, lifetime, orders, series, application, withdrawals, challengeWins] = await Promise.all([
     levelStatus(user, settings),
     CommissionTransaction.aggregate([
-      { $match: { partner: id, kind: 'order', status: { $ne: 'reversed' }, createdAt: { $gte: month.start, $lt: month.end } } },
-      { $group: { _id: null, sales: { $sum: '$base' }, orders: { $sum: 1 } } },
+      { $match: { ...LIVE_SALE, partner: id, createdAt: { $gte: month.start, $lt: month.end } } },
+      { $group: { _id: null, sales: { $sum: NET_BASE }, orders: { $sum: 1 } } },
     ]),
     CommissionTransaction.aggregate([
-      { $match: { partner: id, kind: 'order', status: { $ne: 'reversed' } } },
-      { $group: { _id: null, sales: { $sum: '$base' }, orders: { $sum: 1 }, customers: { $addToSet: '$buyer' } } },
+      { $match: { ...LIVE_SALE, partner: id } },
+      ...WITH_CUSTOMER,
+      { $group: { _id: null, sales: { $sum: NET_BASE }, orders: { $sum: 1 }, customers: { $addToSet: '$customer' } } },
     ]),
-    CommissionTransaction.find({ partner: id, kind: 'order' }).sort({ createdAt: -1 }).limit(30).populate('buyer', 'name phone').populate('order', 'orderStatus deliveredAt').lean(),
+    CommissionTransaction.find({ partner: id, kind: 'order' }).sort({ createdAt: -1 }).limit(30).populate('buyer', 'name phone').populate('order', 'orderStatus deliveredAt customerName').lean(),
     monthlyDelivered(user._id),
     PartnerApplication.findOne({ user: user._id, status: 'approved' }).sort({ createdAt: -1 }).select('instagram facebook whatsapp bestContent governorate reviewedAt interests area tiktok followers contentType ideas').populate('reviewedBy', 'name').lean(),
     money ? WithdrawalRequest.find({ partner: id }).sort({ createdAt: -1 }).limit(20).lean() : [],
     ChallengeAward.countDocuments({ partner: id, status: { $in: ['pending', 'confirmed'] } }),
   ]);
   const data = {
+    demo: await isDemoPartner(user._id),
     profile: {
       _id: user._id,
       name: user.name,
@@ -357,12 +369,13 @@ export const getPartnerPage = asyncHandler(async (req, res) => {
     orders: orders.map((row) => ({
       _id: row._id,
       orderId: row.order?._id ?? null,
-      orderRef: orderRef(row.order?._id),
+      orderRef: orderRef(row.order?._id ?? row.demo?.order),
       createdAt: row.createdAt,
-      deliveredAt: row.order?.deliveredAt ?? null,
-      customer: row.buyer?.name ?? '—',
+      deliveredAt: row.order?.deliveredAt ?? row.demo?.deliveredAt ?? null,
+      customer: row.buyer?.name ?? row.order?.customerName ?? row.demo?.customer ?? '—',
       base: row.base,
-      state: row.status === 'pending' ? 'onway' : row.status === 'reversed' ? 'cancelled' : 'available',
+      state: rowState(row),
+      releaseAt: row.releaseAt ?? null,
       ...(money ? { rate: row.rate, boost: row.boost, commission: row.amount } : {}),
     })),
     view: {
@@ -376,7 +389,7 @@ export const getPartnerPage = asyncHandler(async (req, res) => {
   if (money) {
     const [balance, ledger] = await Promise.all([partnerBalance(user._id), buildMoney(user, { filter: 'all', page: 1, limit: 30 })]);
     data.money = {
-      balance: { available: balance.available, onTheWay: balance.pending, withdrawn: balance.withdrawn, inWithdrawal: balance.inWithdrawal, earned: balance.earned },
+      balance: { available: balance.available, onTheWay: balance.pending, holding: balance.holding, withdrawn: balance.withdrawn, inWithdrawal: balance.inWithdrawal, earned: balance.earned },
       minWithdrawal: settings.partnerMinWithdrawal,
       ledger: ledger.rows,
       withdrawals: withdrawals.map((w) => ({
@@ -407,11 +420,14 @@ export const previewAsPartner = asyncHandler(async (req, res) => {
   });
 });
 
+const statusView = (user) => ({ status: user.partner?.status ?? null, reason: user.partner?.suspendReason ?? '' });
+
 /** @route POST /api/v1/partners/users/:id/suspend { reason } */
 export const suspendPartner = asyncHandler(async (req, res) => {
   const user = await User.findById(req.params.id).select('name email role partner referralCode referralCoupon');
   if (!user || !isPartner(user)) throw new ApiError('This account is not an active partner', 404, { code: 'NOT_ACTIVE' });
   const reason = String(req.body.reason).trim();
+  const before = statusView(user);
   user.partner.isPartner = false;
   user.partner.status = 'suspended';
   user.partner.suspendedAt = new Date();
@@ -426,6 +442,7 @@ export const suspendPartner = asyncHandler(async (req, res) => {
     resourceId: user._id,
     resourceLabel: user.name || user.email,
     summary: `Stopped a partner (${reason})`,
+    changes: diffFields(before, statusView(user)),
   });
   await notifyPartner('suspended', {
     userId: user._id,
@@ -440,6 +457,7 @@ export const suspendPartner = asyncHandler(async (req, res) => {
 export const reactivatePartner = asyncHandler(async (req, res) => {
   const user = await User.findById(req.params.id).select('name email role partner referralCode referralCoupon');
   if (!user || isPartner(user) || user.partner?.status !== 'suspended') throw new ApiError('This partner is not stopped', 404, { code: 'NOT_SUSPENDED' });
+  const before = statusView(user);
   user.partner.isPartner = true;
   user.partner.status = 'active';
   user.partner.suspendedAt = null;
@@ -454,6 +472,7 @@ export const reactivatePartner = asyncHandler(async (req, res) => {
     resourceId: user._id,
     resourceLabel: user.name || user.email,
     summary: 'Reactivated a partner',
+    changes: diffFields(before, statusView(user)),
   });
   await notifyPartner('reactivated', {
     userId: user._id,
@@ -482,6 +501,7 @@ export const setPartnerView = asyncHandler(async (req, res) => {
   if (!Object.keys(update).length) throw new ApiError('Nothing to save', 400);
   await User.updateOne({ _id: user._id }, update, { timestamps: false });
   const fresh = await User.findById(user._id).select('partner');
+  const viewOf = (u) => ({ template: u.partner.view || 'full', ...Object.fromEntries(Object.entries(ownTabChoices(u)).map(([tab, on]) => [`tab: ${tab}`, on])) });
   recordAdminActivity(req, {
     tab: 'partners',
     action: 'update',
@@ -489,6 +509,7 @@ export const setPartnerView = asyncHandler(async (req, res) => {
     resourceId: user._id,
     resourceLabel: user.name || user.email,
     summary: 'Changed what a partner sees',
+    changes: diffFields(viewOf(user), viewOf(fresh)),
   });
   const settings = await getPartnerSettings();
   sendResponse(res, { message: 'Saved', data: { template: fresh.partner.view || 'full', own: ownTabChoices(fresh), tabs: effectiveTabs({ _id: user._id, partner: fresh.partner }, settings) } });
@@ -529,9 +550,10 @@ const checkTiers = (list) => {
 export const getLevelsSettings = asyncHandler(async (req, res) => {
   const settings = await getPartnerSettings();
   const month = monthOf();
+  const realActive = { ...ACTIVE, _id: { $nin: await demoPartnerIds() } };
   const [byTier, partners] = await Promise.all([
-    User.aggregate([{ $match: ACTIVE }, { $group: { _id: { $ifNull: ['$partner.tier', 'basic'] }, count: { $sum: 1 } } }]),
-    User.find(ACTIVE).select('partner.tier').lean(),
+    User.aggregate([{ $match: realActive }, { $group: { _id: { $ifNull: ['$partner.tier', 'basic'] }, count: { $sum: 1 } } }]),
+    User.find(realActive).select('partner.tier').lean(),
   ]);
   const sales = await deliveredSalesByPartner(month.start, month.end, partners.map((p) => p._id));
   const sorted = sortedTiers(settings);
@@ -597,7 +619,7 @@ const levelImpact = async (settings, { tiers, enabled }) => {
   const newTiers = tiers ? checkTiers(tiers) : oldTiers.map((t) => t.toObject());
   const newEnabled = enabled ?? oldEnabled;
   const month = monthOf();
-  const partners = await User.find(ACTIVE).select('name referralCode partner.tier partner.rateMode partner.rateBonus partner.commissionRate partner.discountValue').lean();
+  const partners = await User.find({ ...ACTIVE, _id: { $nin: await demoPartnerIds() } }).select('name referralCode partner.tier partner.rateMode partner.rateBonus partner.commissionRate partner.discountValue').lean();
   const sales = await deliveredSalesByPartner(month.start, month.end, partners.map((p) => p._id));
   const cap = (list) => list.slice(0, 100);
   const buckets = { up: [], down: [], rateRises: [], rateDrops: [], discountChanges: [] };
@@ -648,11 +670,18 @@ export const previewLevels = asyncHandler(async (req, res) => {
   sendResponse(res, { message: 'Impact', data: await levelImpact(await getPartnerSettings(), { tiers: req.body.tiers, enabled: req.body.enabled }) });
 });
 
+/** Every level's numbers by name, for the activity log. */
+const levelsView = (settings) => ({
+  levelsOn: Boolean(settings.partnersHub?.tiersEnabled),
+  ...Object.fromEntries(sortedTiers(settings).flatMap((t) => [[`${t.key}: sales`, t.minMonthlySales], [`${t.key}: commission %`, t.commissionRate], [`${t.key}: discount %`, t.customerDiscount]])),
+});
+
 /** @route PUT /api/v1/partners/levels { tiers?, enabled? } — save, then move people and fix their code discount. */
 export const saveLevels = asyncHandler(async (req, res) => {
   const settings = await getPartnerSettings();
   const impact = await levelImpact(settings, { tiers: req.body.tiers, enabled: req.body.enabled });
   const oldTiers = sortedTiers(settings).map((t) => t.toObject());
+  const before = levelsView(settings);
   if (req.body.tiers) settings.partnerTiers = checkTiers(req.body.tiers);
   if (req.body.enabled !== undefined) settings.set('partnersHub.tiersEnabled', Boolean(req.body.enabled));
   settings.updatedBy = req.user._id;
@@ -681,12 +710,13 @@ export const saveLevels = asyncHandler(async (req, res) => {
     if (isPartner(p)) await applyPartnerDiscount(p, fresh);
     if (isPartner(p)) await evaluateTier(p._id);
   }
-  recordAdminActivity(req, {
+  await saveAdminActivity(req, {
     tab: 'partners',
     action: 'update',
     resourceType: 'settings',
     resourceId: fresh._id,
     resourceLabel: 'Partner levels',
+    changes: diffFields(before, levelsView(fresh)),
     summary: `Saved partner levels (${impact.up.count} up, ${impact.down.count} down, ${impact.rateRises.count} rates rise)`,
   });
   sendResponse(res, { message: 'Levels saved', data: { impact: { up: impact.up.count, down: impact.down.count, rateRises: impact.rateRises.count, rateDrops: impact.rateDrops.count } } });

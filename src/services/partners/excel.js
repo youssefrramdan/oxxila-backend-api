@@ -17,6 +17,7 @@ const STATUS = {
   holding: 'فترة المرتجعات',
   available: 'متاحة',
   reversed: 'اتلغت',
+  requested: 'مطلوبة',
   approved: 'اتوافق عليه',
   paid: 'اتحوّل',
   rejected: 'اترفض',
@@ -95,7 +96,7 @@ export const buildPartnersWorkbook = async (report, { single = null } = {}) => {
   const wb = new ExcelJS.Workbook();
   wb.creator = 'Oxxila';
   wb.created = new Date();
-  const period = `الفترة: ${report.period.start} → ${report.period.end}`;
+  const period = `الفترة: ${report.period.start} → ${report.period.end}${report.demo ? ' · بيانات تجريبية' : ''}`;
   const who = single ? `الشريك: ${single.name} (${single.code ?? ''})` : `كل الشركاء (${report.totals.partners})`;
 
   // Summary
@@ -107,6 +108,7 @@ export const buildPartnersWorkbook = async (report, { single = null } = {}) => {
     ['نسبة الشركاء من المبيعات', report.totals.share, PCT],
     ['عمولات الطلبات', report.totals.commission, EGP],
     ['جوايز التحديات', report.totals.challenges, EGP],
+    ['مكافآت الحملات', report.totals.campaigns, EGP],
     ['إجمالي المستحق', report.totals.total, EGP],
     ['اتحوّل فعلًا', report.totals.paid, EGP],
   ];
@@ -149,13 +151,14 @@ export const buildPartnersWorkbook = async (report, { single = null } = {}) => {
         { key: 'share', header: 'من مبيعات المتجر', width: 14, fmt: PCT },
         { key: 'commission', header: 'العمولة', width: 16, fmt: EGP },
         { key: 'challenges', header: 'التحديات', width: 14, fmt: EGP },
+        { key: 'campaigns', header: 'الحملات', width: 14, fmt: EGP },
         { key: 'adjustments', header: 'تعديلات', width: 12, fmt: EGP },
         { key: 'total', header: 'الإجمالي', width: 16, fmt: EGP },
         { key: 'paid', header: 'اتحوّل', width: 14, fmt: EGP },
         { key: 'phone', header: 'الموبايل', width: 16 },
       ],
       report.ranking.map((r, i) => ({ ...r, rank: i + 1 })),
-      { totals: ['orders', 'reversed', 'customers', 'sales', 'share', 'commission', 'challenges', 'adjustments', 'total', 'paid'] }
+      { totals: ['orders', 'reversed', 'customers', 'sales', 'share', 'commission', 'challenges', 'campaigns', 'adjustments', 'total', 'paid'] }
     );
   }
 
@@ -231,5 +234,54 @@ export const buildPartnersWorkbook = async (report, { single = null } = {}) => {
     { totals: ['amount'] }
   );
 
+  return wb;
+};
+
+const MOVEMENT = {
+  order: 'عمولة طلب',
+  challenge: 'جايزة تحدي',
+  campaign: 'مكافأة حملة',
+  bonus: 'إضافة من الإدارة',
+  deduction: 'خصم من الإدارة',
+  reversal: 'حركة عكسية',
+  withdrawal: 'سحب',
+};
+
+/** One partner's statement: opening balance, every movement with the balance after it, closing balance. */
+export const buildStatementWorkbook = (statement, { name, code, from, to, team = false }) => {
+  const wb = new ExcelJS.Workbook();
+  wb.creator = 'Oxxila';
+  wb.created = new Date();
+  const period = from || to ? `الفترة: ${from || 'من الأول'} → ${to || 'النهارده'}` : 'كل الحركات';
+  const rows = [...statement.rows].reverse().map((r) => ({
+    at: new Date(r.at),
+    type: MOVEMENT[r.type] ?? r.type,
+    details: [r.title?.ar, r.of ? MOVEMENT[r.of] : '', r.note, r.state ? STATUS[r.state] : ''].filter(Boolean).join(' · '),
+    order: r.orderRef ?? '',
+    reference: r.reference ?? '',
+    in: r.amount > 0 ? r.amount : null,
+    out: r.amount < 0 ? -r.amount : null,
+    balance: r.balance,
+    by: r.by ?? '',
+  }));
+  addSheet(
+    wb,
+    'كشف الحساب',
+    `كشف حساب ${name} (${code})`,
+    `${period} · رصيد أول المدة ${statement.opening} · رصيد آخر المدة ${statement.closing}${statement.demo ? ' · بيانات تجريبية' : ''}`,
+    [
+      { key: 'at', header: 'التاريخ', width: 18, fmt: DATE },
+      { key: 'type', header: 'الحركة', width: 18 },
+      { key: 'details', header: 'التفاصيل', width: 40 },
+      { key: 'order', header: 'رقم الطلب', width: 12 },
+      { key: 'reference', header: 'رقم التحويل', width: 18 },
+      { key: 'in', header: 'داخل', width: 14, fmt: EGP },
+      { key: 'out', header: 'خارج', width: 14, fmt: EGP },
+      { key: 'balance', header: 'الرصيد', width: 14, fmt: EGP },
+      ...(team ? [{ key: 'by', header: 'بواسطة', width: 18 }] : []),
+    ],
+    rows,
+    { totals: ['in', 'out'] }
+  );
   return wb;
 };

@@ -68,7 +68,8 @@ const returnRequestSchema = new mongoose.Schema(
     user: {
       type: mongoose.Schema.Types.ObjectId,
       ref: "User",
-      required: true,
+      // null: the order was placed without an account, and the team recorded the return.
+      default: null,
       index: true,
     },
     items: {

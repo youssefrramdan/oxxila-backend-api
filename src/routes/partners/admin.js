@@ -37,9 +37,11 @@ import {
   adjustPartner,
   approveWithdrawal,
   exportPartnersReport,
+  exportStatement,
   getPartnerSummary,
   getPartnersReport,
   getSettings,
+  getStatement,
   listWithdrawals,
   payWithdrawal,
   rejectWithdrawal,
@@ -54,6 +56,7 @@ import {
   mongoId,
   idParam,
   settingsValidator,
+  statementRules,
   partnerValidator,
   optionalText,
   termsValidator,
@@ -199,9 +202,12 @@ router.post(
   mongoId('id'),
   body('amount').toFloat().isFloat({ min: -1000000, max: 1000000 }),
   body('note').isString().trim().isLength({ min: 2, max: 200 }).withMessage('A reason is required'),
+  body('requestKey').optional().isString().isLength({ min: 8, max: 64 }),
   validate,
   adjustPartner
 );
+router.get('/users/:id/statement', payouts, mongoId('id'), statementRules, validate, getStatement);
+router.get('/users/:id/statement/export', payouts, mongoId('id'), statementRules, validate, exportStatement);
 router.put(
   '/users/:id/challenges/:challengeId',
   update,

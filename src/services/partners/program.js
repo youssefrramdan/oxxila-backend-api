@@ -5,9 +5,11 @@
 //
 //  - Commission = (subtotal − discounts) × rate. Rate = partner rate (or the program default) +
 //    any boost won from a challenge in the current period. Starts PENDING, becomes HOLDING when
-//    the order is delivered, AVAILABLE after the returns window, REVERSED on cancel/return.
+//    the order is delivered, AVAILABLE after the returns window, REVERSED on cancel/return. What
+//    changes after that is a reversal row (ledger.js).
 //  - Challenges count orders the moment they are placed. Reaching a level creates a pending
-//    award; it is paid once enough of those orders are delivered, cancelled if the count drops.
+//    award; it is paid once enough of those orders are past their returns window, cancelled if the
+//    count drops, and taken back if it drops after that.
 //  - Balance to withdraw = available credits − open/paid withdrawal requests.
 import logger from '../../config/logger.js';
 import ChallengeAward from '../../models/ChallengeAward.js';
@@ -16,13 +18,13 @@ import Coupon from '../../models/Coupon.js';
 import LoyaltySettings from '../../models/LoyaltySettings.js';
 import Order from '../../models/Order.js';
 import PartnerChallenge from '../../models/PartnerChallenge.js';
-import ReturnRequest from '../../models/ReturnRequest.js';
 import User from '../../models/User.js';
 import WithdrawalRequest from '../../models/WithdrawalRequest.js';
 import { uniquePhones } from '../../utils/phoneNumber.js';
 import { demoSales, isDemoPartner } from './demo.js';
+import { addRow, isSettled, releaseDue, settleOpenOrders, settleOrder, settleTo, withOpenReturn } from './ledger.js';
 import { memo } from './requestMemo.js';
-import { oid } from './shared.js';
+import { DAY, oid } from './shared.js';
 import { duePrizes, stepOf } from './prizes.js';
 
 export const roundMoney = (value) => Math.round((Number(value) || 0) * 100) / 100;
@@ -139,8 +141,8 @@ export const activeBoost = async (partnerId, at = new Date()) => {
   };
 };
 
-/** Commission base of an order: what the items cost after discounts, without shipping. */
-export const commissionBase = (order) => roundMoney(Math.max(0, (order.subtotal || 0) - (order.discountAmount || 0)));
+/** Commission base of an order: what the items cost after discounts and without what came back, no shipping. */
+export const commissionBase = (order) => roundMoney(Math.max(0, (order.subtotal || 0) - (order.discountAmount || 0) - (order.returnedAmount || 0)));
 
 // ── Order hooks ──
 
@@ -162,10 +164,10 @@ export const recordOrderCommission = async (order) => {
       getPartnerSettings(),
     ]);
     if (!isPartner(owner)) return;
-    // Ordering as a guest with the partner's own phone is still their own order.
+    // Ordering without an account but with the partner's own phone is still their own order.
     const self = order.user
       ? String(order.user) === ownerId
-      : Boolean(order.guest) && uniquePhones([owner.phone, ...(owner.phones ?? [])]).includes(order.shippingAddress?.phone);
+      : uniquePhones([owner.phone, ...(owner.phones ?? [])]).includes(order.shippingAddress?.phone);
     if (self && !settings.partnerSelfCommission) return;
 
     const { boost } = await activeBoost(ownerId, order.createdAt ?? new Date());
@@ -179,25 +181,20 @@ export const recordOrderCommission = async (order) => {
     } catch (error) {
       logger.error(`Boost campaign lookup failed for order ${order._id}: ${error.message}`);
     }
-    let created = false;
-    try {
-      await CommissionTransaction.create({
-        partner: ownerId,
-        kind: 'order',
-        amount: split ? split.amount : roundMoney((base * rate) / 100),
-        status: 'pending',
-        order: order._id,
-        buyer: order.user ?? null,
-        via: order.couponVia ?? null,
-        base,
-        rate,
-        boost,
-        ...(split ? { lines: split.lines, campaignBoost: split.campaignBoost } : {}),
-      });
-      created = true;
-    } catch (error) {
-      if (error?.code !== 11000) throw error;
-    }
+    const created = await addRow({
+      key: `order:${order._id}`,
+      partner: ownerId,
+      kind: 'order',
+      amount: split ? split.amount : roundMoney((base * rate) / 100),
+      status: 'pending',
+      order: order._id,
+      buyer: order.user ?? null,
+      via: order.couponVia ?? null,
+      base,
+      rate,
+      boost,
+      ...(split ? { lines: split.lines, campaignBoost: split.campaignBoost } : {}),
+    });
     if (created && split) {
       const { addBoostUsage } = await import('./campaigns/index.js');
       await addBoostUsage(split.usage, 1);
@@ -211,49 +208,10 @@ export const recordOrderCommission = async (order) => {
 /** Settle an order's commission from its current state. Safe to call repeatedly. */
 export const reconcileOrderCommission = async (orderId) => {
   try {
-    const row = await CommissionTransaction.findOne({ order: orderId, kind: 'order' });
-    if (!row) return;
-    const order = await Order.findById(orderId)
-      .select('orderStatus paymentStatus deliveredAt subtotal discountAmount')
-      .lean();
-    if (!order) return;
-
-    const reversed = ['cancelled', 'returned'].includes(order.orderStatus) || order.paymentStatus === 'refunded';
-    if (reversed) {
-      if (row.status !== 'reversed') {
-        if (row.lines?.length) {
-          const { addBoostUsage, boostUsageOfRow } = await import('./campaigns/index.js');
-          await addBoostUsage(boostUsageOfRow(row), -1);
-        }
-        row.status = 'reversed';
-        row.reversedAt = new Date();
-        row.note = order.orderStatus === 'returned' ? 'Order returned' : 'Order cancelled';
-        await row.save();
-      }
-    } else if (DELIVERED.includes(order.orderStatus)) {
-      let base = row.base ?? commissionBase(order);
-      if (order.orderStatus === 'partially_returned') {
-        const [refunded] = await ReturnRequest.aggregate([
-          { $match: { order: oid(orderId), refundStatus: 'refunded' } },
-          { $group: { _id: null, amount: { $sum: '$refundAmount' } } },
-        ]);
-        base = Math.max(0, commissionBase(order) - (refunded?.amount || 0));
-      }
-      // Boost rows keep their per-line rates: a partial return scales every line the same.
-      const original = row.base ?? commissionBase(order);
-      const ratio = original > 0 ? base / original : 0;
-      const amount = row.lines?.length ? roundMoney(row.lines.reduce((n, l) => n + (l.base * ratio * l.rate) / 100, 0)) : roundMoney((base * row.rate) / 100);
-      // Available for withdrawal as soon as the order is delivered (no returns-window hold).
-      if (row.status === 'pending' || row.status === 'holding') {
-        row.status = 'available';
-        row.availableAt = order.deliveredAt ?? new Date();
-      }
-      if (row.amount !== amount) {
-        row.amount = amount;
-        row.note = order.orderStatus === 'partially_returned' ? 'Part of the order was returned' : row.note;
-      }
-      if (row.isModified()) await row.save();
-    }
+    const done = await settleOrder(orderId);
+    if (!done?.order) return;
+    const { row, order, shrunk } = done;
+    if (shrunk) await reviewPaidAwards(row.partner, order.createdAt);
     await evaluatePartner(row.partner);
     // A delivered order can lift the partner to the next level right away.
     const { evaluateTier } = await import('./levels.js');
@@ -263,12 +221,8 @@ export const reconcileOrderCommission = async (orderId) => {
   }
 };
 
-/** Releases rows left in the old returns-window hold: nothing is held any more. */
-export const releaseDueCommissions = (partnerId = null) =>
-  CommissionTransaction.updateMany(
-    { status: 'holding', ...(partnerId ? { partner: partnerId } : {}) },
-    { $set: { status: 'available', availableAt: new Date() } }
-  );
+/** Make available what finished its returns window. */
+export const releaseDueCommissions = (partnerId = null) => releaseDue(partnerId);
 
 // ── Challenges ──
 
@@ -290,13 +244,14 @@ export const challengesFor = async (partner, { includeHidden = false } = {}) => 
 
 /**
  * Progress of one partner on one metric inside [start, end).
- * Returns { live, delivered } — live counts every order not cancelled/returned.
+ * Returns { live, delivered } — live counts every order not cancelled/returned. With `settled`, also the orders that
+ * can no longer come back: that is what a prize is paid on.
  */
-export const measure = async (partnerId, metric, start, end, settings) => {
+export const measure = async (partnerId, metric, start, end, settings, { settled = false } = {}) => {
   if (metric === 'content') {
     const { freeApprovedCount } = await import('./content/challengeMetric.js');
     const n = (await freeApprovedCount([partnerId], start, end)).get(String(partnerId)) ?? 0;
-    return { live: n, delivered: n };
+    return { live: n, delivered: n, ...(settled ? { settled: n } : {}) };
   }
   const match = {
     pr: null,
@@ -307,16 +262,19 @@ export const measure = async (partnerId, metric, start, end, settings) => {
   if (!settings.partnerSelfCommission) match.user = { $ne: oid(partnerId) };
   // Read only: the same orders serve every metric counted over the same window in this request.
   const orders = await memo(`measureOrders|${partnerId}|${+start}|${+end}|${Boolean(settings.partnerSelfCommission)}`, async () =>
-    (await Promise.all([Order.find(match).select('user orderStatus subtotal discountAmount createdAt').lean(), demoSales([partnerId], start, end)])).flat()
+    (await Promise.all([Order.find(match).select('user orderStatus subtotal discountAmount returnedAmount deliveredAt createdAt').lean(), demoSales([partnerId], start, end)])).flat()
   );
+  const value = (list) => (metric === 'sales' ? roundMoney(list.reduce((s, o) => s + commissionBase(o), 0)) : list.length);
+  const count = async (list) => {
+    const delivered = list.filter((o) => DELIVERED.includes(o.orderStatus));
+    if (!settled) return { live: value(list), delivered: value(delivered) };
+    const open = await withOpenReturn(delivered.map((o) => o._id));
+    return { live: value(list), delivered: value(delivered), settled: value(delivered.filter((o) => isSettled(o, open))) };
+  };
 
-  if (metric === 'sales') {
-    const sum = (list) => roundMoney(list.reduce((s, o) => s + commissionBase(o), 0));
-    return { live: sum(orders), delivered: sum(orders.filter((o) => DELIVERED.includes(o.orderStatus))) };
-  }
   if (metric === 'newCustomers') {
     const buyers = [...new Set(orders.filter((o) => o.user).map((o) => String(o.user)))];
-    if (!buyers.length) return { live: 0, delivered: 0 };
+    if (!buyers.length) return count([]);
     const firsts = await memo(`firstOrders|${[...buyers].sort().join(',')}`, () =>
       Order.aggregate([
         { $match: { user: { $in: buyers.map(oid) }, pr: null, ...LIVE_ORDER } },
@@ -325,29 +283,17 @@ export const measure = async (partnerId, metric, start, end, settings) => {
       ])
     );
     const firstIds = new Set(firsts.map((f) => String(f.first)));
-    const firstOrders = orders.filter((o) => firstIds.has(String(o._id)));
-    return {
-      live: firstOrders.length,
-      delivered: firstOrders.filter((o) => DELIVERED.includes(o.orderStatus)).length,
-    };
+    return count(orders.filter((o) => firstIds.has(String(o._id))));
   }
-  return { live: orders.length, delivered: orders.filter((o) => DELIVERED.includes(o.orderStatus)).length };
+  return count(orders);
 };
 
-const payAward = async (award, settings) => {
+const payAward = async (award) => {
   if (award.rewardType === 'cash' && award.value > 0) {
-    try {
-      await CommissionTransaction.create({
-        partner: award.partner,
-        kind: 'challenge',
-        amount: roundMoney(award.value),
-        status: 'available',
-        award: award._id,
-        availableAt: new Date(),
-      });
-    } catch (error) {
-      if (error?.code !== 11000) throw error;
-    }
+    const amount = roundMoney(award.value);
+    const added = await addRow({ key: `award:${award._id}`, partner: award.partner, kind: 'challenge', amount, status: 'available', award: award._id, availableAt: new Date() });
+    // Paid before and taken back since: the same row is brought back to its value.
+    if (!added) await settleTo((await CommissionTransaction.findOne({ award: award._id }).select('_id').lean())._id, amount, 'Prize reached again');
   } else if (award.rewardType === 'points' && award.value > 0) {
     // Points buy real discounts in the store, so sample sales never earn them.
     if (await isDemoPartner(award.partner)) return;
@@ -356,15 +302,48 @@ const payAward = async (award, settings) => {
   }
 };
 
-const settleAward = async (award, { live, delivered }, settings) => {
+/** A paid prize whose orders came back: take it back. Boosts and content prizes have nothing to take. */
+export const reviewPaidAwards = async (partnerId, orderedAt) => {
+  const awards = await ChallengeAward.find({ partner: partnerId, status: 'confirmed', rewardType: { $in: ['cash', 'points'] }, periodStart: { $lte: orderedAt }, periodEnd: { $gt: orderedAt } })
+    .populate('challenge', 'metric')
+    .lean();
+  if (!awards.length) return;
+  const settings = await getPartnerSettings();
+  for (const award of awards) {
+    if (!award.challenge || award.challenge.metric === 'content') continue;
+    const { live } = await measure(partnerId, award.challenge.metric, award.periodStart, award.periodEnd, settings);
+    if (live >= award.target) continue;
+    const lost = await ChallengeAward.findOneAndUpdate({ _id: award._id, status: 'confirmed' }, { $set: { status: 'cancelled', cancelledAt: new Date() } });
+    if (!lost) continue;
+    if (award.rewardType === 'cash') {
+      const row = await CommissionTransaction.findOne({ award: award._id }).select('_id').lean();
+      if (row) await settleTo(row._id, 0, 'Prize no longer reached');
+    } else if (!(await isDemoPartner(partnerId))) {
+      const { grantPoints } = await import('../../utils/loyalty.js');
+      await grantPoints({ userId: partnerId, points: -Math.round(award.value), kind: 'partner_challenge', note: 'Challenge prize taken back' });
+    }
+  }
+};
+
+/** Prizes confirmed or taken back just before the server stopped: finish the money side. Cash only. */
+const finishAwards = async () => {
+  const awards = await ChallengeAward.find({ rewardType: 'cash', value: { $gt: 0 }, status: { $in: ['confirmed', 'cancelled'] }, updatedAt: { $gte: new Date(Date.now() - 7 * DAY) } }).lean();
+  for (const award of awards) {
+    const row = await CommissionTransaction.findOne({ award: award._id }).select('_id').lean();
+    if (award.status === 'confirmed' && !row) await payAward(award);
+    if (award.status === 'cancelled' && row) await settleTo(row._id, 0, 'Prize no longer reached');
+  }
+};
+
+const settleAward = async (award, { live, settled }) => {
   if (award.status !== 'pending') return;
-  if (delivered >= award.target) {
+  if (settled >= award.target) {
     const claimed = await ChallengeAward.findOneAndUpdate(
       { _id: award._id, status: 'pending' },
       { $set: { status: 'confirmed', confirmedAt: new Date() } },
       { returnDocument: 'after' }
     );
-    if (claimed) await payAward(claimed, settings);
+    if (claimed) await payAward(claimed);
   } else if (live < award.target) {
     await ChallengeAward.updateOne(
       { _id: award._id, status: 'pending' },
@@ -436,15 +415,15 @@ export const evaluatePartner = async (partnerId, { user = null } = {}) => {
         const metric = metrics.get(String(award.challenge));
         if (!metric) return null;
         const key = `${metric}|${+award.periodStart}|${+award.periodEnd}`;
-        if (!cache.has(key)) cache.set(key, measure(partnerId, metric, award.periodStart, award.periodEnd, settings));
+        if (!cache.has(key)) cache.set(key, measure(partnerId, metric, award.periodStart, award.periodEnd, settings, { settled: true }));
         return cache.get(key);
       })
     );
     for (const [i, award] of pending.entries()) {
       const count = counts[i];
       if (!count) continue;
-      if (count.delivered >= award.target || count.live < award.target) changed = true;
-      await settleAward(award, count, settings);
+      if (count.settled >= award.target || count.live < award.target) changed = true;
+      await settleAward(award, count);
     }
     return changed;
   } catch (error) {
@@ -496,7 +475,7 @@ export const partnerBalance = async (partnerId) => {
   const [ledger, withdrawals] = await Promise.all([
     CommissionTransaction.aggregate([
       { $match: { partner: id } },
-      { $group: { _id: '$status', amount: { $sum: '$amount' }, earned: { $sum: { $cond: [{ $gt: ['$amount', 0] }, '$amount', 0] } } } },
+      { $group: { _id: '$status', amount: { $sum: '$amount' }, earned: { $sum: { $cond: [{ $or: [{ $gt: ['$amount', 0] }, { $eq: ['$kind', 'reversal'] }] }, '$amount', 0] } } } },
     ]),
     WithdrawalRequest.aggregate([
       { $match: { partner: id } },
@@ -547,11 +526,12 @@ export const applyPartnerDiscount = async (user, settings) => {
 
 /** Run the safety net for everyone: release due money and recount challenges. */
 export const runPartnerMaintenance = async () => {
-  await releaseDueCommissions();
+  await settleOpenOrders();
   const partners = await User.find({ 'partner.isPartner': true }).select('_id').lean();
   const withPending = await ChallengeAward.distinct('partner', { status: 'pending' });
   const ids = new Set([...partners.map((p) => String(p._id)), ...withPending.map(String)]);
   for (const id of ids) await evaluatePartner(id);
+  await finishAwards();
   const { reviewLevels } = await import('./levels.js');
   await reviewLevels();
   const { finalizeEndedRounds } = await import('./challenges.js');

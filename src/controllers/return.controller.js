@@ -12,6 +12,7 @@ import ApiFeatures from "../utils/apiFeatures.js";
 import sendResponse from "../utils/apiResponse.js";
 import { restoreStockForOrderItems, toMinorUnits, resolveZoneRefs } from "./order.controller.js";
 import { RETURN_WINDOW_DAYS, getReturnWindowEnd } from "../utils/returnWindow.js";
+import { returnedValue } from "../utils/returnValue.js";
 import { runInTransaction } from "../utils/mongoTransaction.js";
 import { pickupDocToBostaAddress } from "./carrierPickup.controller.js";
 import {
@@ -310,7 +311,7 @@ const syncOrderReturnState = async (orderId, session) => {
 
   const allFullyReturned = orderItemIds.every((id) => (returnedQty[id] || 0) >= orderedQty[id]);
   const totalRefunded = refundedReturns.reduce((s, r) => s + (r.refundAmount || 0), 0);
-  const updates = {};
+  const updates = { returnedAmount: returnedValue(order, refundedReturns.flatMap((r) => r.items)) };
 
   updates.orderStatus = allFullyReturned ? "returned" : "partially_returned";
 
@@ -728,7 +729,8 @@ const finalizeReturnRefund = async (returnRequest, order) => {
 
   const { updated, storeCreditIssued } = await runInTransaction(async (session) => {
     let issued = false;
-    if (order.paymentMethod === "cod") {
+    // Without an account there is no store credit to give: the team pays the money back by hand.
+    if (order.paymentMethod === "cod" && returnRequest.user) {
       const creditResult = await issueStoreCredit({
         userId: returnRequest.user,
         amount: returnRequest.refundAmount,
@@ -916,6 +918,57 @@ export const getReturn = asyncHandler(async (req, res, next) => {
 });
 
 /**
+ * @desc    Record goods that already came back, for any delivered order: guests cannot open a return themselves.
+ *          It starts as received; refunding it then restocks and corrects points and the partner's commission.
+ * @route   POST /api/v1/returns/record  { order, items: [{ orderItemId, quantity }], reason, note }
+ * @access  Admin
+ */
+export const recordReturn = asyncHandler(async (req, res, next) => {
+  const order = await Order.findById(req.body.order);
+  if (!order) return next(new ApiError(`No order found with id: ${req.body.order}`, 404));
+  if (!["delivered", "partially_returned"].includes(order.orderStatus)) {
+    return next(new ApiError("Only delivered or partially returned orders can have a return", 400));
+  }
+  if (order.paymentStatus === "refunded") return next(new ApiError("Order has already been fully refunded", 409));
+
+  const items = await buildReturnItems(order, req.body.items);
+  const address = order.shippingAddress;
+  const doc = await ReturnRequest.create({
+    order: order._id,
+    user: order.user ?? null,
+    items,
+    reason: req.body.reason,
+    note: req.body.note?.trim() || "",
+    pickupAddress: {
+      firstLine: address.addressLine,
+      city: address.governorateName,
+      governorateName: address.governorateName,
+      governorateId: address.governorateId,
+      districtId: address.districtId ?? null,
+      districtName: address.districtName,
+    },
+    contactPhone: address.phone || null,
+    logisticsHandler: "internal",
+    refundAmount: calculateRefundAmount(order, items),
+    refundStatus: "received",
+  });
+
+  recordAdminActivity(req, {
+    tab: "returns",
+    action: "create",
+    resourceType: "returnRequest",
+    resourceId: doc._id,
+    resourceLabel: String(doc._id),
+    summary: `Recorded a return for order ${order._id}`,
+  });
+  sendResponse(res, {
+    statusCode: 201,
+    message: "Return recorded",
+    data: await ReturnRequest.findById(doc._id).populate(returnAdminDetailPopulate).lean(),
+  });
+});
+
+/**
  * @desc    Update return refundStatus (approve/reject/receive/refund)
  * @route   PATCH /api/v1/returns/:id/status
  * @access  Admin
@@ -963,7 +1016,7 @@ export const updateReturnStatus = asyncHandler(async (req, res, next) => {
       summary: `Refunded return request ${returnRequest._id}`,
     });
 
-    const isCod = order.paymentMethod === "cod";
+    const isCod = order.paymentMethod === "cod" && Boolean(returnRequest.user);
     const giftCardBalance = isCod
       ? roundMoney((await User.findById(returnRequest.user).select("storeCreditBalance").lean())?.storeCreditBalance ?? 0)
       : undefined;
@@ -1028,6 +1081,8 @@ export const refundReturnAsGift = asyncHandler(async (req, res, next) => {
 
   const order = await Order.findById(doc.order);
   if (!order) return next(new ApiError("Linked order not found", 404));
+
+  if (!doc.user) return next(new ApiError("This order has no account, so it cannot be refunded as a gift card", 400));
 
   if (order.paymentMethod !== "cod") {
     return next(
