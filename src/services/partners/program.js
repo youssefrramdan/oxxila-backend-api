@@ -22,6 +22,7 @@ import WithdrawalRequest from '../../models/WithdrawalRequest.js';
 import { demoSales, isDemoPartner } from './demo.js';
 import { memo } from './requestMemo.js';
 import { oid } from './shared.js';
+import { duePrizes, stepOf } from './prizes.js';
 
 export const roundMoney = (value) => Math.round((Number(value) || 0) * 100) / 100;
 
@@ -392,38 +393,28 @@ export const evaluatePartner = async (partnerId, { user = null } = {}) => {
       const [progresses, known] = await Promise.all([
         Promise.all(running.map(({ challenge, win }) => measure(partner._id, challenge.metric, win.start, win.end, settings))),
         running.length
-          ? ChallengeAward.find({ partner: partner._id, challenge: { $in: running.map((r) => r.challenge._id) }, status: { $ne: 'cancelled' } })
-              .select('challenge periodKey level')
+          ? ChallengeAward.find({ partner: partner._id, challenge: { $in: running.map((r) => r.challenge._id) }, periodKey: { $in: running.map((r) => r.win.key) } })
+              .select('challenge periodKey level target status')
               .lean()
           : [],
       ]);
-      const have = new Set(known.map((a) => `${a.challenge}|${a.periodKey}|${a.level}`));
       for (const [i, { challenge, win }] of running.entries()) {
-        const progress = progresses[i];
-        for (const [level, lv] of challenge.levels.entries()) {
-          if (progress.live < lv.target || have.has(`${challenge._id}|${win.key}|${level}`)) continue;
+        const mine = known.filter((a) => String(a.challenge) === String(challenge._id) && a.periodKey === win.key);
+        for (const { index, slot, revive } of duePrizes(challenge.levels, progresses[i].live, mine)) {
+          const { target, rewardType, value } = challenge.levels[index];
           changed = true;
-          try {
-            await ChallengeAward.create({
-              partner: partner._id,
-              challenge: challenge._id,
-              periodKey: win.key,
-              periodStart: win.start,
-              periodEnd: win.end,
-              level,
-              target: lv.target,
-              rewardType: lv.rewardType,
-              value: lv.value,
-            });
-            const { announceWin } = await import('./challenges.js');
-            await announceWin(partner._id, challenge, win, level);
-          } catch (error) {
-            if (error?.code !== 11000) throw error;
+          if (revive) {
             // Reached again after a cancellation dropped it in the same period → back to pending.
-            await ChallengeAward.updateOne(
-              { partner: partner._id, challenge: challenge._id, periodKey: win.key, level, status: 'cancelled' },
-              { $set: { status: 'pending', cancelledAt: null } }
-            );
+            await ChallengeAward.updateOne({ _id: revive._id, status: 'cancelled' }, { $set: { status: 'pending', cancelledAt: null, rewardType, value } });
+            continue;
+          }
+          try {
+            await ChallengeAward.create({ partner: partner._id, challenge: challenge._id, periodKey: win.key, periodStart: win.start, periodEnd: win.end, level: slot, target, rewardType, value });
+            const { announceWin } = await import('./challenges.js');
+            await announceWin(partner._id, challenge, win, index);
+          } catch (error) {
+            // Another request gave the same prize a moment ago.
+            if (error?.code !== 11000) throw error;
           }
         }
       }
@@ -470,7 +461,7 @@ export const challengeBoard = async (partner, { includeHidden = false } = {}) =>
     if (c.period === 'range' && ended && !includeHidden) return null;
     const [progress, awards] = await Promise.all([
       upcoming ? { live: 0, delivered: 0 } : measure(partner._id, c.metric, win.start, win.end, settings),
-      ChallengeAward.find({ partner: partner._id, challenge: c._id, periodKey: win.key }).select('level status rewardType value').lean(),
+      ChallengeAward.find({ partner: partner._id, challenge: c._id, periodKey: win.key }).select('level target status rewardType value').lean(),
     ]);
     return {
       _id: c._id,
@@ -481,7 +472,7 @@ export const challengeBoard = async (partner, { includeHidden = false } = {}) =>
       audience: c.audience,
       exclusive: c.audience === 'some',
       hidden: Boolean(c.hiddenForPartner),
-      levels: c.levels.map((lv, i) => ({ ...lv, award: awards.find((a) => a.level === i) ?? null })),
+      levels: c.levels.map((lv, i) => ({ ...lv, award: awards.find((a) => stepOf(c.levels, a) === i) ?? null })),
       progress: progress.live,
       delivered: progress.delivered,
       startsAt: win.start,
