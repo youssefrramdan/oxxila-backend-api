@@ -4,6 +4,7 @@ import Product from '../models/Product.js';
 import MediaFile from '../models/MediaFile.js';
 import { inspectVideo, watchLink } from '../services/mediaLibrary.js';
 import { absolute } from '../services/partners/content/storage.js';
+import { BUNDLE_PART_FIELDS } from '../services/productDetail.js';
 import { MAX_VIDEOS, videoFilter, videoViews } from '../services/productVideos.js';
 import { userHasPermission } from '../utils/adminRole.js';
 import { logAdminUpdate, stampAuditFields } from '../utils/adminActivity.js';
@@ -12,7 +13,6 @@ import sendResponse from '../utils/apiResponse.js';
 import { bundlePrices, setsAvailable } from '../utils/bundles.js';
 import { productPopulate } from '../utils/populate/productPopulate.js';
 
-export const BUNDLE_PART_FIELDS = 'name nameEn nameAr slug images price stock isActive';
 
 const loadProduct = async (id) => {
   const product = await Product.findById(id);

@@ -21,8 +21,7 @@ import {
   withAuditPopulate,
 } from "../utils/adminActivity.js";
 import { syncBundles } from "../utils/bundles.js";
-import { videoViews } from "../services/productVideos.js";
-import { BUNDLE_PART_FIELDS } from "./productExtras.controller.js";
+import { loadProductDetail } from "../services/productDetail.js";
 import { refreshProductOffers } from "../utils/productOffer.js";
 import { searchProductIds } from "../utils/searchIndex.js";
 
@@ -354,17 +353,12 @@ export const getProduct = asyncHandler(async (req, res, next) => {
       ? { _id: req.params.id }
       : { _id: req.params.id, ...activeFilter };
 
-  const product = await Product.findOne(filter)
-    .select(`${productSelect} description advantages composition descriptionAr advantagesAr compositionAr catalog seo catalogId slugHistory bundleItems bundlePercent videos`)
-    .populate(productPopulate)
-    .populate("bundleItems.product", BUNDLE_PART_FIELDS);
+  const product = await loadProductDetail(filter);
 
   if (!product)
     return next(
       new ApiError(`No product found with id: ${req.params.id}`, 404),
     );
-
-  await refreshProductOffers(product);
 
   const categoryId =
     product.category != null &&
@@ -383,10 +377,7 @@ export const getProduct = asyncHandler(async (req, res, next) => {
 
   sendResponse(res, {
     message: "Product retrieved successfully",
-    data: {
-      ...product.toObject(),
-      videos: await videoViews(product.videos),
-    },
+    data: product,
   });
 });
 

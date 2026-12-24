@@ -74,7 +74,8 @@ const bodyHtml = (page) => {
 };
 
 // Replacements are functions: product text may contain "$&", which a string replacement would expand.
-export const renderHtml = (template, page, options) =>
+// `product`: the page's data for the app itself, so showing it never waits for (or fails with) another request.
+export const renderHtml = (template, page, { product, ...options } = {}) =>
   template
     .replace(/<html\b[^>]*>/, (tag) =>
       tag
@@ -87,4 +88,8 @@ export const renderHtml = (template, page, options) =>
       () => `<meta name="description" content="${escapeHtml(page.description)}" />`
     )
     .replace('</head>', () => `    ${headTags(page, options)}\n  </head>`)
-    .replace('<div id="root">', () => `<div id="root">\n      ${bodyHtml(page)}`);
+    .replace(
+      '<div id="root">',
+      () =>
+        `${product ? `<script type="application/json" id="page-product">${jsonForScript(product)}</script>\n    ` : ''}<div id="root">\n      ${bodyHtml(page)}`
+    );

@@ -22,6 +22,7 @@ export const registerValidator = [
 export const loginValidator = [
   body('email').trim().isEmail().withMessage('Valid email is required').normalizeEmail(),
   body('password').notEmpty().withMessage('Password is required'),
+  body('remember').optional().isBoolean({ strict: true }),
   validate,
 ];
 

@@ -70,7 +70,7 @@ export const resolvePage = async (pathname, search = '') => {
     }
     await refreshProductOffers(found.product);
     const faqs = await FAQ.find({ product: found.product._id, isActive: true }).sort({ createdAt: -1 }).lean();
-    return { status: 200, page: buildProductPage({ product: found.product, faqs, settings, lang }), options };
+    return { status: 200, productId: found.product._id, page: buildProductPage({ product: found.product, faqs, settings, lang }), options };
   }
 
   const fixed = findPage(path);

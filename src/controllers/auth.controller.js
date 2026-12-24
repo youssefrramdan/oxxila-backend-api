@@ -12,11 +12,13 @@ import sendEmail from '../utils/email.js';
 import resetPasswordTemplate from '../utils/emailTemplates/resetPasswordTemplate.js';
 import { uniquePhones } from '../utils/phoneNumber.js';
 import {
-  REFRESH_TTL_MS,
   RESET_TOKEN_TTL_MIN,
   generateAccessToken,
   generateRefreshToken,
   cookieOptions,
+  sessionCookie,
+  sessionExpiry,
+  sessionKind,
   publicUser,
   sha256,
 } from '../utils/auth/tokens.js';
@@ -48,10 +50,10 @@ export const register = asyncHandler(async (req, res, next) => {
 });
 
 /** Start a session: refresh cookie + access token. */
-const startSession = async (res, user) => {
-  const refreshToken = generateRefreshToken(user._id);
-  await RefreshToken.create({ token: refreshToken, userId: user._id, expiresAt: new Date(Date.now() + REFRESH_TTL_MS) });
-  res.cookie('refreshToken', refreshToken, cookieOptions);
+const startSession = async (res, user, kind) => {
+  const refreshToken = generateRefreshToken(user._id, kind);
+  await RefreshToken.create({ token: refreshToken, userId: user._id, kind, expiresAt: sessionExpiry(kind) });
+  res.cookie('refreshToken', refreshToken, sessionCookie(kind));
   return { accessToken: generateAccessToken(user._id), user: publicUser(user) };
 };
 
@@ -71,7 +73,8 @@ export const login = asyncHandler(async (req, res, next) => {
     return next(new ApiError('Your account has been deactivated', 403));
   }
 
-  sendResponse(res, { message: 'Logged in successfully', data: await startSession(res, user) });
+  const kind = sessionKind({ role: user.role, remember: req.body.remember === true });
+  sendResponse(res, { message: 'Logged in successfully', data: await startSession(res, user, kind) });
 });
 
 /**
@@ -91,8 +94,10 @@ export const changePassword = asyncHandler(async (req, res, next) => {
   user.password = req.body.newPassword;
   await user.save();
   // Older sessions stop working; this one continues with a fresh token.
+  const current = req.cookies?.refreshToken ? await RefreshToken.findOne({ token: req.cookies.refreshToken, userId: user._id }).lean() : null;
   await RefreshToken.deleteMany({ userId: user._id });
-  sendResponse(res, { message: 'Password changed', data: await startSession(res, user) });
+  const kind = current?.kind ?? sessionKind({ role: user.role });
+  sendResponse(res, { message: 'Password changed', data: await startSession(res, user, kind) });
 });
 
 /**
@@ -119,15 +124,17 @@ export const refreshAccessToken = asyncHandler(async (req, res, next) => {
   }
 
   const accessToken = generateAccessToken(decoded.userId);
-  const newRefreshToken = generateRefreshToken(decoded.userId);
+  const kind = stored.kind ?? 'standard';
+  const newRefreshToken = generateRefreshToken(decoded.userId, kind);
 
   await RefreshToken.create({
     token: newRefreshToken,
     userId: decoded.userId,
-    expiresAt: new Date(Date.now() + REFRESH_TTL_MS),
+    kind,
+    expiresAt: sessionExpiry(kind),
   });
 
-  res.cookie('refreshToken', newRefreshToken, cookieOptions);
+  res.cookie('refreshToken', newRefreshToken, sessionCookie(kind));
   sendResponse(res, { message: 'Token refreshed', data: { accessToken } });
 });
 

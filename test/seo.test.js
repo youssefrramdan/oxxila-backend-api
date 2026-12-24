@@ -82,6 +82,15 @@ test('the page is written into the template safely', () => {
   JSON.parse(/<script type="application\/ld\+json"[^>]*>([\s\S]*?)<\/script>/.exec(html)[1]);
 });
 
+test('the page carries its product for the app, and nothing in it can end the script', () => {
+  const page = buildProductPage({ product: product(), faqs: [], settings: {}, lang: 'ar' });
+  const data = { slug: 'x', description: '$& </script><script>alert(1)</script>' };
+  const html = renderHtml(TEMPLATE, page, { product: data });
+  assert.ok(!html.includes('<script>alert'));
+  assert.deepEqual(JSON.parse(/<script type="application\/json" id="page-product">([\s\S]*?)<\/script>/.exec(html)[1]), data);
+  assert.ok(!renderHtml(TEMPLATE, page).includes('page-product'));
+});
+
 test('descriptions are cut at a word', () => {
   const out = shorten('كلمة '.repeat(80));
   assert.ok(out.length <= 160 && out.endsWith('كلمة…'));

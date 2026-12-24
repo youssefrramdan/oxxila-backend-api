@@ -478,15 +478,17 @@ const folderLabelsFor = async (by, keys) => {
 /** @route GET /api/v1/partners/content/library?by=task|partner|day */
 export const library = asyncHandler(async (req, res) => {
   const by = byOf(req);
-  const [files, missing] = await Promise.all([
+  // Every partner has a folder from the start, before anything of theirs is uploaded.
+  const [files, missing, partners] = await Promise.all([
     MediaFile.aggregate([{ $match: { kind: 'content' } }, { $group: { _id: mediaKey[by], count: { $sum: 1 }, last: { $max: '$createdAt' } } }]),
     PartnerContent.aggregate([{ $match: { 'file.state': 'task' } }, { $group: { _id: missingKey[by], count: { $sum: 1 } } }]),
+    by === 'partner' ? User.find({ 'partner.isPartner': true }).select('_id').lean() : [],
   ]);
-  const keys = [...new Set([...files.map((f) => f._id), ...missing.map((m) => m._id)].filter((k) => k !== null && k !== undefined && k !== 'null'))];
+  const keys = [...new Set([...files.map((f) => f._id), ...missing.map((m) => m._id), ...partners.map((p) => String(p._id))].filter((k) => k !== null && k !== undefined && k !== 'null'))];
   const labels = await folderLabelsFor(by, keys);
   const folders = keys
     .map((key) => ({ key, label: labels.get(key) ?? key, count: files.find((f) => f._id === key)?.count ?? 0, missing: missing.find((m) => m._id === key)?.count ?? 0, last: files.find((f) => f._id === key)?.last ?? null }))
-    .sort((a, b) => +new Date(b.last ?? 0) - +new Date(a.last ?? 0));
+    .sort((a, b) => +new Date(b.last ?? 0) - +new Date(a.last ?? 0) || a.label.localeCompare(b.label, 'ar'));
   sendResponse(res, { message: 'Library', data: { folders, totals: { files: folders.reduce((n, f) => n + f.count, 0), missing: folders.reduce((n, f) => n + f.missing, 0) } } });
 });
 

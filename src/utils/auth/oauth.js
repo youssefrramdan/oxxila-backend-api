@@ -3,10 +3,11 @@ import asyncHandler from 'express-async-handler';
 import RefreshToken from '../../models/RefreshToken.js';
 import { facebookOAuthEnabled } from '../../config/passport.js';
 import {
-  REFRESH_TTL_MS,
   generateAccessToken,
   generateRefreshToken,
-  cookieOptions,
+  sessionCookie,
+  sessionExpiry,
+  sessionKind,
 } from './tokens.js';
 
 export const redirectFacebookNotConfigured = (res) => {
@@ -23,15 +24,17 @@ export const redirectFacebookNotConfigured = (res) => {
 
 export const issueOAuthTokensAndRedirect = asyncHandler(async (req, res) => {
   const accessToken = generateAccessToken(req.user._id);
-  const refreshToken = generateRefreshToken(req.user._id);
+  const kind = sessionKind({ role: req.user.role });
+  const refreshToken = generateRefreshToken(req.user._id, kind);
 
   await RefreshToken.create({
     token: refreshToken,
     userId: req.user._id,
-    expiresAt: new Date(Date.now() + REFRESH_TTL_MS),
+    kind,
+    expiresAt: sessionExpiry(kind),
   });
 
-  res.cookie('refreshToken', refreshToken, cookieOptions);
+  res.cookie('refreshToken', refreshToken, sessionCookie(kind));
 
   const successUrl = process.env.OAUTH_SUCCESS_REDIRECT || 'http://localhost:4200/oauth/success';
   res.redirect(`${successUrl}#accessToken=${accessToken}`);

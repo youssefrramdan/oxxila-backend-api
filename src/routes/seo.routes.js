@@ -2,6 +2,7 @@
 // (see deploy/nginx-oxxilapharma.includes). Any failure answers 503 and Nginx serves the plain app.
 import { Router } from 'express';
 import logger from '../config/logger.js';
+import { loadProductDetail } from '../services/productDetail.js';
 import { buildMetaFeed, buildRobots, buildSitemap, resolvePage } from '../services/seo/index.js';
 import { readTemplate, renderHtml } from '../services/seo/html.js';
 
@@ -41,7 +42,14 @@ router.get(/^\/page(\/.*)?$/, guarded(async (req, res) => {
   const result = await resolvePage(pathname, at === -1 ? '' : req.originalUrl.slice(at));
   res.set('Cache-Control', 'no-cache');
   if (result.location) return res.redirect(301, result.location);
-  const html = renderHtml(await readTemplate(), result.page, result.options);
+  // Without it the page still works: the app then asks the API itself.
+  const product = result.productId
+    ? await loadProductDetail({ _id: result.productId, isActive: true }).catch((err) => {
+        logger.warn(`Page data of ${pathname} failed: ${err.message}`);
+        return null;
+      })
+    : null;
+  const html = renderHtml(await readTemplate(), result.page, { ...result.options, product });
   return res.status(result.status).type('html').send(html);
 }));
 
