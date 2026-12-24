@@ -1,7 +1,7 @@
 // src/services/partners/caps.js
 //
-// The most an order with a partner's code may give away, in % of its goods before discounts. Every cap is off (null)
-// until the owner writes a number:
+// The most an order with a partner's code may give away, in % of its goods before discounts. The owner
+// changes the numbers, and an empty one (null) is off:
 //   commission — the partner's rate, extras included (this one is % of what the customer paid for the goods)
 //   discount   — everything off the goods: the code and the store's own promotions together
 //   total      — discount + commission. The customer's price is settled first, the commission takes what is left

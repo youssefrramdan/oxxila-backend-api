@@ -12,7 +12,7 @@ import ApiFeatures from "../utils/apiFeatures.js";
 import sendResponse from "../utils/apiResponse.js";
 import { restoreStockForOrderItems, toMinorUnits, resolveZoneRefs } from "./order.controller.js";
 import { RETURN_WINDOW_DAYS, getReturnWindowEnd } from "../utils/returnWindow.js";
-import { returnedValue } from "../utils/returnValue.js";
+import { refundOf, returnedValue } from "../utils/returnValue.js";
 import { runInTransaction } from "../utils/mongoTransaction.js";
 import { pickupDocToBostaAddress } from "./carrierPickup.controller.js";
 import {
@@ -167,16 +167,6 @@ const computeReturnableQuantities = async (orderId, orderDoc = null) => {
   }).lean();
 
   return buildReturnableMapForOrder(order, returns);
-};
-
-/** Pro-rate refund amount from returned lines against order totals. */
-const calculateRefundAmount = (order, returnItems) => {
-  const lineSubtotal = returnItems.reduce((sum, i) => sum + i.price * i.quantity, 0);
-  if (!order.subtotal || order.subtotal <= 0) {
-    return Math.round(lineSubtotal * 100) / 100;
-  }
-  const ratio = order.totalPrice / order.subtotal;
-  return Math.max(0, Math.round(lineSubtotal * ratio * 100) / 100);
 };
 
 /** Validate requested lines and build ReturnRequest items payload. */
@@ -831,7 +821,7 @@ export const createReturnRequest = asyncHandler(async (req, res, next) => {
   assertProofForReason(body.reason, proofImages);
 
   const returnItems = await buildReturnItems(order, body.items);
-  const refundAmount = calculateRefundAmount(order, returnItems);
+  const refundAmount = refundOf(order, returnItems);
 
   const doc = await ReturnRequest.create({
     order: order._id,
@@ -949,7 +939,7 @@ export const recordReturn = asyncHandler(async (req, res, next) => {
     },
     contactPhone: address.phone || null,
     logisticsHandler: "internal",
-    refundAmount: calculateRefundAmount(order, items),
+    refundAmount: refundOf(order, items),
     refundStatus: "received",
   });
 

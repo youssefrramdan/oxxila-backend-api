@@ -5,6 +5,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { test } from 'node:test';
 import { normalizePermissions } from '../src/constants/adminTabs.js';
+import LoyaltySettings from '../src/models/LoyaltySettings.js';
 import { capsOf, discountLimit, levelsOverCaps, marginOf, rateLimit, shownRate, underCap } from '../src/services/partners/caps.js';
 import { checkReceipt } from '../src/services/partners/content/storage.js';
 import { referenceKeyOf } from '../src/services/partners/payouts.js';
@@ -67,6 +68,23 @@ test('partners are never shown more than the commission limit, and the levels ov
   const settings = { partnerCaps: { commission: 25, total: 35 }, partnersHub: { tiersEnabled: true }, partnerTiers: [{ key: 'basic', commissionRate: 20, customerDiscount: 10 }, { key: 'diamond', commissionRate: 30, customerDiscount: 15 }] };
   assert.equal(shownRate(settings, 30), 25);
   assert.deepEqual(levelsOverCaps(settings).map((t) => [t.key, t.over]), [['diamond', ['commission', 'total']]]);
+});
+
+test('the starting limits cut no level on a normal order, and stop a big promotion at half the price', () => {
+  const settings = new LoyaltySettings({ partnersHub: { tiersEnabled: true } });
+  assert.deepEqual(capsOf(settings), { commission: 35, discount: 40, total: 50, margin: 20 });
+  assert.deepEqual(levelsOverCaps(settings), []);
+  const start = capsOf(settings);
+  for (const { commissionRate, customerDiscount } of settings.partnerTiers) {
+    const off = 300 * customerDiscount / 100;
+    assert.ok(off <= discountLimit(start, 300));
+    assert.ok(commissionRate + 5 <= rateLimit(start, { subtotal: 300, discountAmount: off }));
+  }
+  // 3 × 300 on buy 2 get 1: 300 off, the 10% code gives 60 of its 90, the commission 90.
+  const { couponDiscount } = fitDiscounts({ full: 90, limit: discountLimit(start, 900), evaluate: promo(300) });
+  assert.equal(couponDiscount, 60);
+  assert.equal(rateLimit(start, { subtotal: 900, discountAmount: 360 }), 16.66);
+  assert.equal(capsOf(new LoyaltySettings({ partnerCaps: { total: null } })).total, null);
 });
 
 test('margin: goods and commission off the sale, unknown when a cost is missing', () => {

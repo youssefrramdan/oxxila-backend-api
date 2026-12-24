@@ -51,12 +51,16 @@ const loyaltySettingsSchema = new mongoose.Schema(
     partnerMinWithdrawal: { type: Number, min: 0, default: 500 },
     /** Pay commission when partners order with their own code. */
     partnerSelfCommission: { type: Boolean, default: false },
-    /** Limits of an order with a partner's code, in %. null = off. What each means: services/partners/caps.js. */
+    /**
+     * Limits of an order with a partner's code, in %. null = off. What each means: services/partners/caps.js.
+     * The starting numbers leave a normal order of every level whole (diamond gives 40.5% away, 44.8% with a +5% boost
+     * campaign) and stop at half the price when the code meets a big promotion like buy 2 get 1.
+     */
     partnerCaps: {
-      commission: { type: Number, min: 0, max: 100, default: null },
-      discount: { type: Number, min: 0, max: 100, default: null },
-      total: { type: Number, min: 0, max: 100, default: null },
-      margin: { type: Number, min: 0, max: 100, default: null },
+      commission: { type: Number, min: 0, max: 100, default: 35 },
+      discount: { type: Number, min: 0, max: 100, default: 40 },
+      total: { type: Number, min: 0, max: 100, default: 50 },
+      margin: { type: Number, min: 0, max: 100, default: 20 },
     },
     partnerTiers: { type: [partnerTierSchema], default: () => DEFAULT_PARTNER_TIERS },
     /** Days the team promises to transfer a withdrawal in. */

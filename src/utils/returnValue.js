@@ -2,8 +2,19 @@
 const round = (value) => Math.round((Number(value) || 0) * 100) / 100;
 
 /**
- * What the shopper paid for these returned lines: their price minus their share of the order's discount. Shipping and
- * store credit stay out of it, unlike `refundAmount` (the money given back), so a commission base can be cut by it.
+ * Money given back for returned lines: what was paid for the goods themselves. Shipping is never refunded, and the part
+ * of the order paid with store credit is not money.
+ */
+export const refundOf = (order, items = []) => {
+  const gross = items.reduce((sum, item) => sum + item.price * item.quantity, 0);
+  if (!(order.subtotal > 0)) return round(gross);
+  const paid = Math.max(0, order.totalPrice - (order.shippingPrice || 0));
+  return round((Math.min(gross, order.subtotal) * paid) / order.subtotal);
+};
+
+/**
+ * What the shopper paid for these returned lines: their price minus their share of the order's discount. Store credit
+ * counts as paid here, unlike in `refundOf`, so a commission base can be cut by it.
  */
 export const returnedValue = (order, items = []) => {
   const gross = items.reduce((sum, item) => sum + item.price * item.quantity, 0);

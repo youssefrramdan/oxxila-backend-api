@@ -6,7 +6,7 @@ import { commissionAfterReturns, isSettled, planOrderRow, standing } from '../sr
 import { sliceStatement, withBalance } from '../src/services/partners/statement.js';
 import { unitCostOf } from '../src/services/productCosts.js';
 import { diffFields } from '../src/utils/adminActivity.js';
-import { returnedValue } from '../src/utils/returnValue.js';
+import { refundOf, returnedValue } from '../src/utils/returnValue.js';
 import { getReturnWindowEnd } from '../src/utils/returnWindow.js';
 
 const id = () => String(new mongoose.Types.ObjectId());
@@ -99,4 +99,15 @@ test('a bundle costs its parts, and an unknown part leaves the cost unknown', ()
 test('the activity log keeps only what changed, before and after', () => {
   assert.deepEqual(diffFields({ rate: 20, notes: '' }, { rate: 25, notes: null }), { rate: { from: 20, to: 25 } });
   assert.equal(diffFields({ rate: 20 }, { rate: 20 }), null);
+});
+
+test('a refund gives back the price of the goods, never the shipping', () => {
+  const order = { subtotal: 1000, discountAmount: 100, shippingPrice: 50, totalPrice: 950 };
+  const items = (quantity) => [{ price: 200, quantity }];
+  assert.equal(refundOf(order, items(2)), 360);
+  assert.equal(refundOf(order, items(5)), 900);
+  assert.equal(refundOf({ ...order, shippingPrice: 0, totalPrice: 900 }, items(2)), 360);
+  // 100 paid with store credit: only the money part is given back, and never more than was paid.
+  assert.equal(refundOf({ ...order, totalPrice: 850 }, items(5)), 800);
+  assert.equal(refundOf({ ...order, totalPrice: 30 }, items(5)), 0);
 });
