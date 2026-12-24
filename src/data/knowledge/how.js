@@ -39,7 +39,7 @@ export const howGuides = [
     exampleAr: 'عميل اشترى منتجات بـ 550 ج.م، وخصم الكود 50، والشحن 60.\nالعمولة على 500 بس. لو نسبتك مثلًا 10%، تبقى 50 ج.م.',
     exampleEn: 'A customer buys products for EGP 550, the code takes off 50, and shipping is 60.\nThe commission is on 500 only. If your rate were 10%, you would get EGP 50.',
     mistakes: [
-      l('العميل ينسى يكتب الكود. من غيره الطلب مش بيتحسب لك، فابعتله اللينك أسهل.', 'The customer forgets the code. Without it the order is not counted for you, so sending the link is safer.'),
+      l('العميل ينسى يكتب الكود. ابعتله اللينك أحسن: الكود بيتحط لوحده، والطلب بيتحسب لك حتى لو اشترى بعدها بكام يوم من غير الكود.', 'The customer forgets the code. Send the link instead: the code is added for them, and the order still counts for you if they buy without it a few days later.'),
       l('تطلب لنفسك بكودك وتستنى عمولة. طلباتك انت مش بتتحسب.', 'Ordering for yourself with your own code and expecting a commission. Your own orders do not count.'),
     ],
     keywords: ['كود', 'عمولة', 'نسبة', 'نسبتي', 'لينك', 'code', 'commission', 'rate', 'link'],

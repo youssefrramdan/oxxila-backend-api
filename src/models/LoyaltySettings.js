@@ -62,6 +62,11 @@ const loyaltySettingsSchema = new mongoose.Schema(
       total: { type: Number, min: 0, max: 100, default: 50 },
       margin: { type: Number, min: 0, max: 100, default: 20 },
     },
+    /** Whose sale it is (services/partners/attribution.js): days a link counts for, and who wins against a code. */
+    partnerAttribution: {
+      windowDays: { type: Number, min: 0, max: 90, default: 30 },
+      winner: { type: String, enum: ['code', 'link'], default: 'code' },
+    },
     partnerTiers: { type: [partnerTierSchema], default: () => DEFAULT_PARTNER_TIERS },
     /** Days the team promises to transfer a withdrawal in. */
     partnerPayoutDays: { type: Number, min: 1, max: 30, default: 3 },

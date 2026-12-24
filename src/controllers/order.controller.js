@@ -29,7 +29,7 @@ import adminNewOrderTemplate from '../utils/emailTemplates/adminNewOrderTemplate
 import logger from '../config/logger.js';
 import { refreshProductOffers, resolveProductPrice } from '../utils/productOffer.js';
 import { priceDiscounts } from '../utils/orderDiscounts.js';
-import { orderSource } from '../constants/shareSources.js';
+import { attributionOf, markOrdered } from '../services/partners/attribution.js';
 import { adClientOf, sendPurchase } from '../services/metaCapi.js';
 import { couponSnapshot, recordOrderPoints, reconcileOrderPoints } from '../utils/loyalty.js';
 import { mapBostaStateToPhase, normalizeBostaState, loadShipmentsForOrders } from './orderShipping.controller.js';
@@ -977,7 +977,6 @@ export const fulfillCheckout = async (snapshot, payment, options = {}) => {
     promotionDiscountAmount = null,
     couponSource = null,
     couponOwner = null,
-    couponVia = null,
   } = snapshot;
 
   const guest = userId ? null : (snapshot.guest ?? null);
@@ -991,6 +990,9 @@ export const fulfillCheckout = async (snapshot, payment, options = {}) => {
       });
     }
   }
+
+  // A card order brings the one worked out when the shopper went to pay.
+  const attribution = pr ? null : (snapshot.attribution ?? (await attributionOf(snapshot)));
 
   let stockTakenHere = false;
   let orderWritten = false;
@@ -1024,7 +1026,8 @@ export const fulfillCheckout = async (snapshot, payment, options = {}) => {
           promotionDiscountAmount,
           couponSource,
           couponOwner,
-          couponVia,
+          couponVia: attribution?.via ?? snapshot.couponVia ?? null,
+          attribution,
           paymentMethod: payment.method,
           paymentStatus: payment.status,
           paymentProvider: payment.provider ?? null,
@@ -1069,6 +1072,7 @@ export const fulfillCheckout = async (snapshot, payment, options = {}) => {
   void recordUserPhones(userId, order.shippingAddress?.phone);
   // Pending loyalty points (owner of a referral code + the buyer); never blocks checkout.
   void recordOrderPoints(order);
+  void markOrdered(attribution);
   // After commit so a mail failure never rolls back the order; not awaited so the
   // shopper isn't kept waiting on SMTP (notifyOrderConfirmation logs its own errors).
   void notifyOrderConfirmation(order);
@@ -1323,7 +1327,7 @@ export const createOrder = asyncHandler(async (req, res, next) => {
   }
 
   const order = await fulfillCheckout(
-    { ...checkout, userId, locale: locale === 'en' ? 'en' : 'ar', couponVia: orderSource(req.body.ref, checkout.couponCode), adClient: adClientOf(req) },
+    { ...checkout, userId, locale: locale === 'en' ? 'en' : 'ar', ref: req.body.ref, adClient: adClientOf(req) },
     { method: 'cod', status: 'pending' }
   );
   await respondWithOrder(res, order, { statusCode: 201, message: 'Order created successfully' });
@@ -1341,7 +1345,7 @@ export const prepareGuestOrder = async (body) => {
     customerName: String(body.name).trim(),
     guest: { email: String(body.email ?? '').trim().toLowerCase() || null },
     locale: body.locale === 'en' ? 'en' : 'ar',
-    couponVia: orderSource(body.ref, checkout.couponCode),
+    ref: body.ref,
   };
 };
 

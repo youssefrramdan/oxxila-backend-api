@@ -1,5 +1,6 @@
 // src/models/Order.js
 import mongoose from 'mongoose';
+import { attributionSchema } from './attribution.schema.js';
 
 const orderItemSchema = new mongoose.Schema(
   {
@@ -99,6 +100,8 @@ const orderSchema = new mongoose.Schema(
     couponOwner: { type: mongoose.Schema.Types.ObjectId, ref: 'User', default: null },
     /** Where the partner's link was shared (constants/shareSources.js); null = direct. */
     couponVia: { type: String, default: null },
+    /** Whose sale it is and why. Not part of what customers read. */
+    attribution: { type: attributionSchema, default: null, select: false },
     /** Set once coupon usage was given back after a cancel/refund (idempotency guard). */
     couponUsageReleasedAt: { type: Date, default: null },
     paymentMethod: { type: String, enum: ['cod', 'card'], required: true },
@@ -157,12 +160,16 @@ const orderSchema = new mongoose.Schema(
 orderSchema.index({ user: 1, createdAt: -1 });
 // Guest checkout: has this phone used this one-per-customer code?
 orderSchema.index({ couponId: 1, 'shippingAddress.phone': 1 });
+// Has this phone ordered before, with or without an account?
+orderSchema.index({ 'shippingAddress.phone': 1, createdAt: 1 });
 orderSchema.index({ paymentStatus: 1 });
 orderSchema.index({ orderStatus: 1 });
 orderSchema.index({ user: 1, orderStatus: 1, deliveredAt: -1 });
 orderSchema.index({ 'pr.partner': 1 });
 // Partner challenges count the orders placed with one partner's code inside a period.
 orderSchema.index({ couponOwner: 1, createdAt: -1 });
+orderSchema.index({ 'attribution.partner': 1, createdAt: -1 });
+orderSchema.index({ 'attribution.linkPartner': 1, createdAt: -1 }, { partialFilterExpression: { 'attribution.linkPartner': { $type: 'objectId' } } });
 
 const Order = mongoose.model('Order', orderSchema);
 export default Order;

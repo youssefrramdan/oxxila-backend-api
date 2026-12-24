@@ -6,6 +6,7 @@ import {
   getLevelsSettings,
   getOverview,
   getPartnerPage,
+  getPartnerTracking,
   getViewSettings,
   listDirectory,
   listMessages,
@@ -149,6 +150,7 @@ router.get(
   listDirectory
 );
 router.get('/users/:id/hub', read, idParam, getPartnerPage);
+router.get('/users/:id/tracking', read, mongoId('id'), query('days').optional().isIn(['7', '30', '90']), validate, getPartnerTracking);
 router.get('/users/:id/preview/:page', payouts, mongoId('id'), param('page').isIn(['home', 'money', 'levels', 'account']), validate, previewAsPartner);
 router.post('/users/:id/suspend', update, mongoId('id'), body('reason').isString().trim().isLength({ min: 2, max: 300 }).withMessage('Write the reason'), validate, suspendPartner);
 router.post('/users/:id/reactivate', update, idParam, reactivatePartner);

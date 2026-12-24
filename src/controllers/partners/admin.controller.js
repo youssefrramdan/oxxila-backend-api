@@ -21,6 +21,7 @@ import { buildAccount, buildHome, buildLevels, buildMoney, monthlyDelivered, row
 import { demoPartnerIds, isDemoPartner, realPartners } from '../../services/partners/demo.js';
 import { lowMarginFilter } from '../../services/partners/caps.js';
 import { LIVE_SALE, NET_BASE } from '../../services/partners/ledger.js';
+import { trackingOf } from '../../services/partners/tracking.js';
 import { WITH_CUSTOMER } from '../../services/partners/sources.js';
 import { deliveredSalesByPartner, endOfNextMonth, evaluateTier, levelStatus, monthOf, nearCounts, previousMonthOf, sortedTiers, tierForSales, tierIndex } from '../../services/partners/levels.js';
 import { DEFAULT_BUTTON_LABEL, messageRow, normalizeButton, personalize } from '../../services/partners/messages.js';
@@ -294,6 +295,15 @@ const findPartnerOrFail = async (id, select = '') => {
   if (!user || (!isPartner(user) && user.partner?.status !== 'suspended')) throw new ApiError('Partner not found', 404);
   return user;
 };
+
+/** @route GET /api/v1/partners/users/:id/tracking?days=30 — visits, visitors and orders of their link and code. */
+export const getPartnerTracking = asyncHandler(async (req, res) => {
+  const user = await findPartnerOrFail(req.params.id);
+  const data = await trackingOf(user._id, Number(req.query.days) || 30);
+  const others = await User.find({ _id: { $in: data.list.map((row) => row.other).filter(Boolean) } }).select('name').lean();
+  const names = new Map(others.map((u) => [String(u._id), { _id: u._id, name: u.name }]));
+  sendResponse(res, { message: 'Partner tracking', data: { ...data, list: data.list.map((row) => ({ ...row, other: names.get(row.other) ?? null })) } });
+});
 
 /** @route GET /api/v1/partners/users/:id/hub — everything on the partner's page in the dashboard. */
 export const getPartnerPage = asyncHandler(async (req, res) => {

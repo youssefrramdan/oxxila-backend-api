@@ -1,5 +1,6 @@
 // src/models/PaymentSession.js
 import mongoose from 'mongoose';
+import { attributionSchema } from './attribution.schema.js';
 
 const paymentItemSchema = new mongoose.Schema(
   {
@@ -98,6 +99,7 @@ const paymentSessionSchema = new mongoose.Schema(
     couponOwner: { type: mongoose.Schema.Types.ObjectId, ref: 'User', default: null },
     /** Where the partner's link was shared (constants/shareSources.js); null = direct. */
     couponVia: { type: String, default: null },
+    attribution: { type: attributionSchema, default: null },
     provider: { type: String, enum: ['stripe', 'paymob'], required: true },
     providerSessionId: { type: String, required: true, index: true },
     status: {

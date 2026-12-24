@@ -9,6 +9,7 @@ import Order from '../../models/Order.js';
 import User from '../../models/User.js';
 import WithdrawalRequest from '../../models/WithdrawalRequest.js';
 import { notifyPayoutMethodAdded } from '../../services/partners/emails.js';
+import { attributionRules } from '../../services/partners/attribution.js';
 import { CAP_KEYS, capsOf, levelsOverCaps, lowMarginFilter } from '../../services/partners/caps.js';
 import { demoPartnerIds, realPartners } from '../../services/partners/demo.js';
 import { buildPartnersWorkbook, buildStatementWorkbook } from '../../services/partners/excel.js';
@@ -45,14 +46,16 @@ const publicSettings = (s) => ({
   reapplyDays: s.partnersHub?.reapplyDays ?? 30,
   /** Limits of an order with a partner's code; null = off (services/partners/caps.js). */
   caps: capsOf(s),
+  /** Whose sale it is: { windowDays, winner } (services/partners/attribution.js). */
+  attribution: attributionRules(s),
 });
 
 /** The settings, with the levels that promise more than the limits allow. */
 const settingsView = (s) => ({ ...publicSettings(s), overCaps: levelsOverCaps(s) });
 
 
-/** Each limit on its own line of the activity log. */
-const flatCaps = ({ caps, ...rest }) => ({ ...rest, ...Object.fromEntries(CAP_KEYS.map((key) => [`cap_${key}`, caps[key]])) });
+/** Each limit and attribution rule on its own line of the activity log. */
+const flatSettings = ({ caps, attribution, ...rest }) => ({ ...rest, linkWindowDays: attribution.windowDays, linkOrCode: attribution.winner, ...Object.fromEntries(CAP_KEYS.map((key) => [`cap_${key}`, caps[key]])) });
 
 const requirePartner = async (req) => {
   const user = await User.findById(req.user._id).select('name email partner referralCode referralCoupon');
@@ -98,6 +101,7 @@ export const updateSettings = asyncHandler(async (req, res) => {
   if (req.body.reviewDays !== undefined) settings.set('partnersHub.reviewDays', req.body.reviewDays);
   if (req.body.reapplyDays !== undefined) settings.set('partnersHub.reapplyDays', req.body.reapplyDays);
   if (req.body.caps) for (const key of CAP_KEYS) if (req.body.caps[key] !== undefined) settings.set(`partnerCaps.${key}`, req.body.caps[key]);
+  for (const key of ['windowDays', 'winner']) if (req.body.attribution?.[key] !== undefined) settings.set(`partnerAttribution.${key}`, req.body.attribution[key]);
   const after = publicSettings(settings);
   await settings.save();
   await saveAdminActivity(req, {
@@ -107,7 +111,7 @@ export const updateSettings = asyncHandler(async (req, res) => {
     resourceId: settings._id,
     resourceLabel: 'Partner settings',
     summary: 'Updated certified partner settings',
-    changes: diffFields(flatCaps(before), flatCaps(after)),
+    changes: diffFields(flatSettings(before), flatSettings(after)),
   });
   sendResponse(res, { message: 'Partner settings saved', data: settingsView(settings) });
 });

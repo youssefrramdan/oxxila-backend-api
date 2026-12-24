@@ -20,7 +20,7 @@ import Order from '../../models/Order.js';
 import PartnerChallenge from '../../models/PartnerChallenge.js';
 import User from '../../models/User.js';
 import WithdrawalRequest from '../../models/WithdrawalRequest.js';
-import { uniquePhones } from '../../utils/phoneNumber.js';
+import { SALE_FIELDS, isOwnOrder, isSelfSale, ownerOfSale, soldBy } from './attribution.js';
 import { capsOf, markMargin, rateLimit, shownRate, underCap } from './caps.js';
 import { demoSales, isDemoPartner } from './demo.js';
 import { addRow, isSettled, releaseDue, settleOpenOrders, settleOrder, settleTo, withOpenReturn } from './ledger.js';
@@ -150,7 +150,7 @@ export const commissionBase = (order) => roundMoney(Math.max(0, (order.subtotal 
 // ── Order hooks ──
 
 const ownerOf = async (order) => {
-  if (order.couponOwner) return String(order.couponOwner);
+  if (order.attribution || order.couponOwner) return ownerOfSale(order);
   if (!order.couponId) return null;
   const coupon = await Coupon.findById(order.couponId).select('source owner').lean();
   return coupon?.source === 'referral' && coupon.owner ? String(coupon.owner) : null;
@@ -167,10 +167,7 @@ export const recordOrderCommission = async (order) => {
       getPartnerSettings(),
     ]);
     if (!isPartner(owner)) return;
-    // Ordering without an account but with the partner's own phone is still their own order.
-    const self = order.user
-      ? String(order.user) === ownerId
-      : uniquePhones([owner.phone, ...(owner.phones ?? [])]).includes(order.shippingAddress?.phone);
+    const self = isOwnOrder(owner, { userId: order.user, phone: order.shippingAddress?.phone });
     if (self && !settings.partnerSelfCommission) return;
 
     const { boost } = await activeBoost(ownerId, order.createdAt ?? new Date());
@@ -249,6 +246,23 @@ export const challengesFor = async (partner, { includeHidden = false } = {}) => 
     .filter((c) => includeHidden || !c.hiddenForPartner);
 };
 
+const firstBy = async (field, values) =>
+  values.length
+    ? Order.aggregate([
+        { $match: { [field]: { $in: values }, pr: null, ...LIVE_ORDER } },
+        { $sort: { createdAt: 1 } },
+        { $group: { _id: `$${field}`, first: { $first: '$_id' } } },
+      ])
+    : [];
+
+/** Which of these orders are the buyer's first: by account, and by phone for who ordered without one. */
+export const firstOrders = async (orders) => {
+  const users = [...new Set(orders.filter((o) => o.user).map((o) => String(o.user)))].sort();
+  const phones = [...new Set(orders.filter((o) => !o.user && o.shippingAddress?.phone).map((o) => o.shippingAddress.phone))].sort();
+  const firsts = await memo(`firstOrders|${[...users, ...phones].join(',')}`, () => Promise.all([firstBy('user', users.map(oid)), firstBy('shippingAddress.phone', phones)]));
+  return new Set(firsts.flat().map((f) => String(f.first)));
+};
+
 /**
  * Progress of one partner on one metric inside [start, end).
  * Returns { live, delivered } — live counts every order not cancelled/returned. With `settled`, also the orders that
@@ -262,15 +276,15 @@ export const measure = async (partnerId, metric, start, end, settings, { settled
   }
   const match = {
     pr: null,
-    couponOwner: oid(partnerId),
+    ...soldBy([partnerId]),
     createdAt: { $gte: start, $lt: end },
     ...LIVE_ORDER,
   };
-  if (!settings.partnerSelfCommission) match.user = { $ne: oid(partnerId) };
   // Read only: the same orders serve every metric counted over the same window in this request.
-  const orders = await memo(`measureOrders|${partnerId}|${+start}|${+end}|${Boolean(settings.partnerSelfCommission)}`, async () =>
-    (await Promise.all([Order.find(match).select('user orderStatus subtotal discountAmount returnedAmount deliveredAt createdAt').lean(), demoSales([partnerId], start, end)])).flat()
+  const sales = await memo(`measureOrders|${partnerId}|${+start}|${+end}`, async () =>
+    (await Promise.all([Order.find(match).select(`${SALE_FIELDS} orderStatus subtotal discountAmount returnedAmount deliveredAt createdAt shippingAddress.phone`).lean(), demoSales([partnerId], start, end)])).flat()
   );
+  const orders = settings.partnerSelfCommission ? sales : sales.filter((o) => !isSelfSale(o));
   const value = (list) => (metric === 'sales' ? roundMoney(list.reduce((s, o) => s + commissionBase(o), 0)) : list.length);
   const count = async (list) => {
     const delivered = list.filter((o) => DELIVERED.includes(o.orderStatus));
@@ -280,16 +294,7 @@ export const measure = async (partnerId, metric, start, end, settings, { settled
   };
 
   if (metric === 'newCustomers') {
-    const buyers = [...new Set(orders.filter((o) => o.user).map((o) => String(o.user)))];
-    if (!buyers.length) return count([]);
-    const firsts = await memo(`firstOrders|${[...buyers].sort().join(',')}`, () =>
-      Order.aggregate([
-        { $match: { user: { $in: buyers.map(oid) }, pr: null, ...LIVE_ORDER } },
-        { $sort: { createdAt: 1 } },
-        { $group: { _id: '$user', first: { $first: '$_id' } } },
-      ])
-    );
-    const firstIds = new Set(firsts.map((f) => String(f.first)));
+    const firstIds = await firstOrders(orders);
     return count(orders.filter((o) => firstIds.has(String(o._id))));
   }
   return count(orders);

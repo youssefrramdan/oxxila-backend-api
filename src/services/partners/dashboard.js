@@ -9,7 +9,8 @@ import { isDemoPartner } from './demo.js';
 import { NET_BASE, deliveredBetween, standing } from './ledger.js';
 import { levelStatus, monthOf, previousMonthOf, deliveredSalesByPartner } from './levels.js';
 import { unreadMessagesOf } from './messages.js';
-import { customersOf, sourcesOf } from './sources.js';
+import { customersOf } from './sources.js';
+import { funnelOf } from './tracking.js';
 import { methodView } from './payouts.js';
 import { OPEN_WITHDRAWAL, challengeBoard, evaluatePartner, getPartnerSettings, isPartner, partnerBalance, roundMoney, activeBoost, baseRateFor, maskName, planRate, tierFor } from './program.js';
 import { DAY, oid, orderRef } from './shared.js';
@@ -52,7 +53,7 @@ export const buildHome = async (user) => {
   const tabsBoard = effectiveTabs(user, settings);
   const { homeExtras } = await import('./campaigns/index.js');
   // Everything is read at once: each wait in a row is one more trip to the database.
-  const [messages, balance, rate, board, coupon, extras, level, months, placed, ordersEver, orders, lastSales, customers, sources, demo] = await Promise.all([
+  const [messages, balance, rate, board, coupon, extras, level, months, placed, ordersEver, orders, lastSales, customers, funnel, demo] = await Promise.all([
     unreadMessagesOf(user._id),
     partnerBalance(user._id),
     rateView(user, settings),
@@ -69,7 +70,7 @@ export const buildHome = async (user) => {
     recentOrders(user._id, 8),
     deliveredSalesByPartner(lastMonth.start, lastMonth.end, [user._id]),
     customersOf(user._id, month.start, month.end),
-    sourcesOf(user._id, month.start, month.end),
+    funnelOf(user._id, month.start, month.end),
     isDemoPartner(user._id),
   ]);
   if (!suspended) recountPrizes(user);
@@ -130,7 +131,8 @@ export const buildHome = async (user) => {
       changePercent: previous > 0 ? Math.round(((delivered - previous) / previous) * 100) : null,
     },
     months,
-    sources,
+    sources: funnel.sources,
+    traffic: funnel.totals,
     level,
     levelUp,
     challenges,

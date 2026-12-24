@@ -3,6 +3,7 @@ import { Router } from 'express';
 import { body, param } from 'express-validator';
 import {
   adjustUserPoints,
+  countInviteCart,
   countInviteVisit,
   createReward,
   deleteReward,
@@ -23,6 +24,7 @@ import { protectedRoutes, allowTo } from '../middlewares/auth.middleware.js';
 import { requirePermission } from '../middlewares/permission.middleware.js';
 import { rateLimit } from '../middlewares/rateLimit.middleware.js';
 import validate from '../middlewares/validate.middleware.js';
+import { cleanVisitor } from '../services/partners/attribution.js';
 import { REWARD_TYPES } from '../models/Reward.js';
 
 const router = Router();
@@ -66,7 +68,13 @@ const rewardValidator = (optional) => {
 // Public
 router.get('/perks', getSignupPerks);
 router.get('/invite/:code', param('code').isLength({ min: 3, max: 20 }), validate, getInvite);
-router.post('/invite/:code/visit', rateLimit({ max: 40, windowMs: 60 * 60 * 1000 }), param('code').isLength({ min: 3, max: 20 }), validate, countInviteVisit);
+// Phones on one mobile network share an address, so the limit per address is loose and the one per visitor is tight.
+const visitLimits = [
+  rateLimit({ max: 400, windowMs: 60 * 60 * 1000 }),
+  rateLimit({ max: 40, windowMs: 60 * 60 * 1000, key: (req) => cleanVisitor(req.body?.visitor) ?? req.ip }),
+];
+router.post('/invite/cart', ...visitLimits, countInviteCart);
+router.post('/invite/:code/visit', ...visitLimits, param('code').isLength({ min: 3, max: 20 }), validate, countInviteVisit);
 
 router.use(protectedRoutes);
 

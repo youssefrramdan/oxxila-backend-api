@@ -2,17 +2,36 @@
 import { DIRECT, SHARE_SOURCES, cleanSource } from '../../constants/shareSources.js';
 import CommissionTransaction from '../../models/CommissionTransaction.js';
 import Coupon from '../../models/Coupon.js';
+import PartnerClick from '../../models/PartnerClick.js';
 import PartnerVisit from '../../models/PartnerVisit.js';
 import User from '../../models/User.js';
+import { cleanVisitor } from './attribution.js';
 import { LIVE_SALE } from './ledger.js';
 import { oid } from './shared.js';
 
 export const cairoDay = (at = new Date()) => new Intl.DateTimeFormat('en-CA', { timeZone: 'Africa/Cairo' }).format(at);
 
-/** One more visit from a partner's link. Codes that are not an active partner's count nothing. */
-export const recordVisit = async (code, via, at = new Date()) => {
+/** Opening the same link again inside this time is the same visit. */
+const SAME_VISIT_MS = 30 * 60 * 1000;
+
+/** Keep the visitor's click. False when it is the same visit going on. */
+const recordClick = async (visitor, partner, via, at) => {
+  const key = { visitor, partner, day: cairoDay(at), via };
+  const write = () => PartnerClick.findOneAndUpdate(key, { $set: { lastAt: at } }, { upsert: true, returnDocument: 'before' }).lean();
+  // Two first clicks at the same moment: the row is there now.
+  const before = await write().catch((error) => (error?.code === 11000 ? write() : Promise.reject(error)));
+  return !before || +at - +before.lastAt > SAME_VISIT_MS;
+};
+
+/**
+ * One more visit from a partner's link. Codes that are not an active partner's count nothing. `visitor` is missing from
+ * pages opened before visitors were counted, and from browsers that keep nothing.
+ */
+export const recordVisit = async (code, via, visitorId = null, at = new Date()) => {
   const coupon = await Coupon.findOne({ code: String(code || '').toUpperCase().trim(), source: 'referral', isActive: true }).select('owner').lean();
   if (!coupon?.owner || !(await User.exists({ _id: coupon.owner, 'partner.isPartner': true }))) return false;
+  const visitor = cleanVisitor(visitorId);
+  if (visitor && !(await recordClick(visitor, coupon.owner, cleanSource(via) ?? DIRECT, at))) return true;
   const key = { partner: coupon.owner, day: cairoDay(at), via: cleanSource(via) ?? DIRECT, demo: false };
   try {
     await PartnerVisit.updateOne(key, { $inc: { count: 1 } }, { upsert: true });

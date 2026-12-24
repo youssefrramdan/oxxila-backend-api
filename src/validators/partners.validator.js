@@ -44,6 +44,9 @@ export const settingsValidator = [
   body('reviewDays').optional().toInt().isInt({ min: 1, max: 30 }),
   body('caps').optional().isObject(),
   body(['caps.commission', 'caps.discount', 'caps.total', 'caps.margin']).optional({ values: 'null' }).toFloat().isFloat({ min: 0, max: 100 }),
+  body('attribution').optional().isObject(),
+  body('attribution.windowDays').optional().toInt().isInt({ min: 0, max: 90 }),
+  body('attribution.winner').optional().isIn(['code', 'link']),
   body('reapplyDays').optional().toInt().isInt({ min: 0, max: 365 }),
   validate,
 ];

@@ -11,6 +11,7 @@ import ApiError from '../utils/apiError.js';
 import sendResponse from '../utils/apiResponse.js';
 import { recordAdminActivity } from '../utils/adminActivity.js';
 import { applyPartnerDiscount } from '../services/partners/program.js';
+import { markCart } from '../services/partners/attribution.js';
 import { recordVisit } from '../services/partners/sources.js';
 import {
   ensureReferralCoupon,
@@ -245,7 +246,13 @@ export const getInvite = asyncHandler(async (req, res, next) => {
 
 /** @route POST /api/v1/loyalty/invite/:code/visit — someone opened a partner's link. Counted, never identified. */
 export const countInviteVisit = asyncHandler(async (req, res) => {
-  await recordVisit(req.params.code, req.body?.via);
+  await recordVisit(req.params.code, req.body?.via, req.body?.visitor);
+  sendResponse(res, { message: 'Counted' });
+});
+
+/** @route POST /api/v1/loyalty/invite/cart { visitor } — someone a partner's link brought put a product in the bag. */
+export const countInviteCart = asyncHandler(async (req, res) => {
+  await markCart(req.body?.visitor);
   sendResponse(res, { message: 'Counted' });
 });
 

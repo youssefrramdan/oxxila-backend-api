@@ -2,7 +2,7 @@
 import crypto from 'crypto';
 import Stripe from 'stripe';
 import asyncHandler from 'express-async-handler';
-import { orderSource } from '../constants/shareSources.js';
+import { attributionOf } from '../services/partners/attribution.js';
 import PaymentSession from '../models/PaymentSession.js';
 import Order from '../models/Order.js';
 import ApiError from '../utils/apiError.js';
@@ -181,7 +181,7 @@ const refundSoldOutPayment = async (session, paymentReference, cause) => {
 };
 
 /** Shape a new PaymentSession document from prepareCheckoutFromCart output. */
-const buildPaymentSessionDoc = (userId, provider, checkout, locale, ref) => ({
+const buildPaymentSessionDoc = (userId, provider, checkout, locale, attribution) => ({
   user: userId,
   ...(checkout.guest ? { guest: checkout.guest, customerName: checkout.customerName } : {}),
   locale: locale === 'en' ? 'en' : 'ar',
@@ -199,7 +199,8 @@ const buildPaymentSessionDoc = (userId, provider, checkout, locale, ref) => ({
   promotionDiscountAmount: checkout.promotionDiscountAmount ?? null,
   couponSource: checkout.couponSource ?? null,
   couponOwner: checkout.couponOwner ?? null,
-  couponVia: orderSource(ref, checkout.couponCode),
+  couponVia: attribution?.via ?? null,
+  attribution,
   provider,
   providerSessionId: 'pending',
   status: 'pending',
@@ -610,7 +611,7 @@ export const createPaymentSession = asyncHandler(async (req, res, next) => {
   const { paymentSession, providerPayload } = await startCardPayment({
     provider,
     checkout,
-    sessionDoc: { ...buildPaymentSessionDoc(userId, provider, checkout, locale, req.body.ref), adClient: adClientOf(req) },
+    sessionDoc: { ...buildPaymentSessionDoc(userId, provider, checkout, locale, await attributionOf({ ...checkout, userId, ref: req.body.ref })), adClient: adClientOf(req) },
     payer: req.user,
     req,
   });
@@ -632,7 +633,7 @@ export const createGuestPaymentSession = asyncHandler(async (req, res, next) => 
   const { paymentSession, providerPayload } = await startCardPayment({
     provider,
     checkout,
-    sessionDoc: { ...buildPaymentSessionDoc(null, provider, checkout, locale, ref), adClient: adClientOf(req) },
+    sessionDoc: { ...buildPaymentSessionDoc(null, provider, checkout, locale, await attributionOf({ ...checkout, ref })), adClient: adClientOf(req) },
     payer: { name: checkout.customerName, email: checkout.guest.email, phone: checkout.shippingAddress.phone },
     req,
   });

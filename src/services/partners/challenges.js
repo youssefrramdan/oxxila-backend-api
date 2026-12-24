@@ -9,8 +9,9 @@ import ChallengeRound from '../../models/ChallengeRound.js';
 import Order from '../../models/Order.js';
 import PartnerChallenge from '../../models/PartnerChallenge.js';
 import User from '../../models/User.js';
+import { SALE_FIELDS, isSelfSale, ownerOfSale, soldBy } from './attribution.js';
 import { demoPartnerIds, demoSales, realPartners } from './demo.js';
-import { DELIVERED, commissionBase, getPartnerSettings, measure, periodWindow, roundMoney, LIVE_ORDER } from './program.js';
+import { DELIVERED, commissionBase, firstOrders, getPartnerSettings, measure, periodWindow, roundMoney, LIVE_ORDER } from './program.js';
 import { stepOf } from './prizes.js';
 import { oid } from './shared.js';
 
@@ -30,26 +31,19 @@ export const measureMany = async (ids, metric, start, end, settings) => {
     for (const [id, n] of counts) out.set(id, { live: n, delivered: n, lastAt: null });
     return out;
   }
-  let orders = (await Promise.all([Order.find({ pr: null, couponOwner: { $in: ids.map(oid) }, createdAt: { $gte: start, $lt: end }, ...LIVE_ORDER })
-    .select('user couponOwner orderStatus subtotal discountAmount returnedAmount createdAt')
+  let orders = (await Promise.all([Order.find({ pr: null, ...soldBy(ids), createdAt: { $gte: start, $lt: end }, ...LIVE_ORDER })
+    .select(`${SALE_FIELDS} orderStatus subtotal discountAmount returnedAmount createdAt shippingAddress.phone`)
     .lean(), demoSales(ids, start, end)])).flat();
-  if (!settings.partnerSelfCommission) orders = orders.filter((o) => String(o.user) !== String(o.couponOwner));
+  if (!settings.partnerSelfCommission) orders = orders.filter((o) => !isSelfSale(o));
 
   let counted = orders;
   if (metric === 'newCustomers') {
-    const buyers = [...new Set(orders.filter((o) => o.user).map((o) => String(o.user)))];
-    if (!buyers.length) return out;
-    const firsts = await Order.aggregate([
-      { $match: { user: { $in: buyers.map(oid) }, pr: null, ...LIVE_ORDER } },
-      { $sort: { createdAt: 1 } },
-      { $group: { _id: '$user', first: { $first: '$_id' } } },
-    ]);
-    const firstIds = new Set(firsts.map((f) => String(f.first)));
+    const firstIds = await firstOrders(orders);
     counted = orders.filter((o) => firstIds.has(String(o._id)));
   }
   const value = (o) => (metric === 'sales' ? commissionBase(o) : 1);
   for (const o of counted) {
-    const row = out.get(String(o.couponOwner));
+    const row = out.get(ownerOfSale(o));
     if (!row) continue;
     row.live += value(o);
     if (DELIVERED.includes(o.orderStatus)) row.delivered += value(o);

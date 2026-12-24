@@ -4,10 +4,11 @@ import CampaignEntry from '../../../models/CampaignEntry.js';
 import CommissionTransaction from '../../../models/CommissionTransaction.js';
 import Order from '../../../models/Order.js';
 import PartnerCampaign from '../../../models/PartnerCampaign.js';
+import { SALE_FIELDS, isSelfSale, ownerOfSale, soldBy } from '../attribution.js';
 import { demoSales } from '../demo.js';
 import { addRow, isSettled, settleTo, standing, withOpenReturn } from '../ledger.js';
 import { DELIVERED, commissionBase, getPartnerSettings, roundMoney } from '../program.js';
-import { DAY, oid } from '../shared.js';
+import { DAY } from '../shared.js';
 import { tell } from './basics.js';
 
 // ── Sales campaigns ──
@@ -22,9 +23,9 @@ export const salesWindow = (campaign, at = new Date()) => {
 
 /** { value, settled }: what was delivered, and how much of it can no longer come back (what the reward is paid on). */
 const salesValue = async (partnerId, campaign, start, end, settings) => {
-  const match = { pr: null, couponOwner: oid(partnerId), createdAt: { $gte: start, $lt: end }, orderStatus: { $in: DELIVERED } };
-  if (!settings.partnerSelfCommission) match.user = { $ne: oid(partnerId) };
-  const [real, sample] = await Promise.all([Order.find(match).select('subtotal discountAmount returnedAmount orderStatus deliveredAt').lean(), demoSales([partnerId], start, end)]);
+  const match = { pr: null, ...soldBy([partnerId]), createdAt: { $gte: start, $lt: end }, orderStatus: { $in: DELIVERED } };
+  const [placed, sample] = await Promise.all([Order.find(match).select(`${SALE_FIELDS} subtotal discountAmount returnedAmount orderStatus deliveredAt`).lean(), demoSales([partnerId], start, end)]);
+  const real = settings.partnerSelfCommission ? placed : placed.filter((o) => !isSelfSale(o));
   const orders = [...real, ...sample.filter((o) => DELIVERED.includes(o.orderStatus))];
   const count = (list) => roundMoney(campaign.sales.metric === 'sales' ? list.reduce((n, o) => n + commissionBase(o), 0) : list.length);
   const open = await withOpenReturn(real.map((o) => o._id));
@@ -95,8 +96,9 @@ export const recheckSalesFor = async (partnerId) => {
   }
 };
 
-/** An order changed state: recount the sales campaigns of the partner whose code it used. */
+/** An order changed state: recount the sales campaigns of the partner whose sale it is. */
 export const onOrderChanged = async (orderId) => {
-  const order = await Order.findById(orderId).select('couponOwner').lean();
-  if (order?.couponOwner) await recheckSalesFor(order.couponOwner);
+  const order = await Order.findById(orderId).select(SALE_FIELDS).lean();
+  const owner = ownerOfSale(order);
+  if (owner) await recheckSalesFor(owner);
 };
