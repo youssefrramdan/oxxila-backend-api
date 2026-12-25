@@ -227,6 +227,8 @@ export const addByPartner = async ({ user, type, url, platform, format, task: ta
     if (!parsed.ok) throw err('This link is not valid', 400, 'BAD_LINK');
     fmt = resolveFormat(parsed, format);
     plat = parsed.platform;
+    // How the post looks to people, from their own phone: the team decides on it, and it stays with us if the post goes.
+    if (!files.postShot) throw err('Add a screenshot of the post', 400, 'POST_SHOT');
     if (!files.statShots?.length && needsStatShots(user, plat, settings)) throw err('Add a screenshot of the numbers', 400, 'SCREENSHOT_REQUIRED');
   }
   const found = parsed ? await PartnerContent.findOne({ $or: [{ url: parsed.url }, ...(parsed.externalId ? [{ platform: parsed.platform, externalId: parsed.externalId }] : [])] }) : null;
@@ -236,6 +238,7 @@ export const addByPartner = async ({ user, type, url, platform, format, task: ta
   if (fmt === 'reel' && mustSendFile(fmt, task) && !videoNext && !noFile) throw err('Send the original video', 400, 'FILE_REQUIRED');
 
   const _id = found?._id ?? new mongoose.Types.ObjectId();
+  const oldShot = found?.postShot ?? null;
   const saved = [];
   try {
     const taskRef = task ? { kind: task.kind, ref: task.parent._id } : { kind: 'none' };
@@ -277,6 +280,7 @@ export const addByPartner = async ({ user, type, url, platform, format, task: ta
     addHistory(c, 'in_review', user._id);
     if (task) await linkToTask(c, task, { match: 'none', push: true, now });
     await c.save();
+    if (postShot && oldShot) await removeMedia([oldShot]).catch(() => {});
     if (task) await refreshDelivery(task);
     if (storyFile) await keepStory(c, settings);
     if (plat === 'instagram' && parsed && igTagsOn(settings) && fmt !== 'story') void lookUp(c._id, { settings });

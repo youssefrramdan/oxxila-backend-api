@@ -73,8 +73,8 @@ export default {
     en: { url: 'https://res.cloudinary.com/an8gccrh/image/upload/v1797924643/oxxila/knowledge/how/deliveries-review-en.png', width: 764, height: 722 },
   },
   'deliveries-send': {
-    ar: { url: 'https://res.cloudinary.com/an8gccrh/image/upload/v1798216320/oxxila/knowledge/how/deliveries-send-2-ar.png', width: 764, height: 1622 },
-    en: { url: 'https://res.cloudinary.com/an8gccrh/image/upload/v1798216320/oxxila/knowledge/how/deliveries-send-2-en.png', width: 764, height: 1750 },
+    ar: { url: 'https://res.cloudinary.com/an8gccrh/image/upload/v1798217504/oxxila/knowledge/how/deliveries-send-3-ar.png', width: 764, height: 1780 },
+    en: { url: 'https://res.cloudinary.com/an8gccrh/image/upload/v1798217504/oxxila/knowledge/how/deliveries-send-3-en.png', width: 764, height: 1868 },
   },
   'deliveries-task': {
     ar: { url: 'https://res.cloudinary.com/an8gccrh/image/upload/v1797924644/oxxila/knowledge/how/deliveries-task-ar.png', width: 764, height: 870 },
