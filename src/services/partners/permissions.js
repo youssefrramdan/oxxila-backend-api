@@ -8,4 +8,6 @@ import { userHasPermission } from '../../utils/adminRole.js';
 export const canSeePartnerMoney = (req) => userHasPermission(req.user, 'partnerPayouts', 'read');
 /** May approve or reject a withdrawal; sending the money is `partnerTransfers`. */
 export const canDecidePayouts = (req) => userHasPermission(req.user, 'partnerPayouts', 'update');
+/** Product costs, and every profit or ROI worked out from them. */
+export const canSeeCosts = (req) => userHasPermission(req.user, 'productCosts', 'read');
 export const canSeePartnerContent = (req) => userHasPermission(req.user, 'partnerContent', 'read');

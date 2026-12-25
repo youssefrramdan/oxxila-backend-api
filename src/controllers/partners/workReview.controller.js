@@ -1,11 +1,8 @@
 // src/controllers/partners/workReview.controller.js — what is promised to partners now, and the free products they got.
 import asyncHandler from 'express-async-handler';
-import { canDecidePayouts, canSeePartnerMoney } from '../../services/partners/permissions.js';
+import { canDecidePayouts, canSeeCosts, canSeePartnerMoney } from '../../services/partners/permissions.js';
 import { freeProducts, reviewWork } from '../../services/partners/workReview.js';
-import { userHasPermission } from '../../utils/adminRole.js';
 import sendResponse from '../../utils/apiResponse.js';
-
-const canSeeCosts = (req) => userHasPermission(req.user, 'productCosts', 'read');
 
 /** The same row for someone who may not see partner money: what it is and where it stands. */
 const withoutMoney = ({ budget: _b, max: _m, used: _u, paid: _p, ...row }) => ({ ...row, ...(row.levels ? { levels: row.levels.map((l) => (l.rewardType === 'cash' ? { ...l, value: null } : l)) } : {}) });

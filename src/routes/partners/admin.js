@@ -78,6 +78,7 @@ import {
   messageValidator,
 } from '../../validators/partners.validator.js';
 import { referenceKeyOf } from '../../services/partners/payouts.js';
+import { listPartnerActivity } from '../../controllers/partners/activity.controller.js';
 import { create, read, remove, update, payouts, pay, payOrTransfer, payoutsOrTransfers, transfer } from './guards.js';
 
 const router = Router();
@@ -280,5 +281,17 @@ router.post(
 
 router.get('/reports', requirePermission('reports', 'read'), getPartnersReport);
 router.get('/reports/export', requirePermission('reports', 'read'), exportPartnersReport);
+
+/** Anyone with a part of the partners section: the controller leaves out the parts they may not read. */
+router.get(
+  '/activity',
+  ...['tab', 'action'].map((key) => query(key).optional({ values: 'falsy' }).isAlpha()),
+  ...['actor', 'resource'].map((key) => query(key).optional({ values: 'falsy' }).isMongoId()),
+  ...['from', 'to'].map((key) => query(key).optional({ values: 'falsy' }).isISO8601({ strict: true }).isLength({ min: 10, max: 10 })),
+  query('q').optional().isString().trim().isLength({ max: 80 }),
+  query('page').optional().isInt({ min: 1, max: 10000 }),
+  validate,
+  listPartnerActivity
+);
 
 export default router;

@@ -17,7 +17,8 @@ import { buildPartnersWorkbook, buildStatementWorkbook } from '../../services/pa
 import { LIVE_SALE, NET_BASE, addRow, commissionAfterReturns, standing } from '../../services/partners/ledger.js';
 import { notifyPartner } from '../../services/partners/notify.js';
 import { methodView } from '../../services/partners/payouts.js';
-import { canSeePartnerMoney } from '../../services/partners/permissions.js';
+import { canSeeCosts, canSeePartnerMoney } from '../../services/partners/permissions.js';
+import { campaignsRoi, partnersConversion, partnersProfit, partnersQuality } from '../../services/partners/profit.js';
 import { baseRateFor, cairoMidnight, getPartnerSettings, isPartner, partnerBalance, roundMoney } from '../../services/partners/program.js';
 import { stepOf } from '../../services/partners/prizes.js';
 import { oid, orderRef, pick } from '../../services/partners/shared.js';
@@ -291,7 +292,8 @@ export const exportStatement = asyncHandler(async (req, res) => {
 
 // ── Admin: reports ──
 
-const buildReport = async (query) => {
+/** `cost`: the reader may see product costs, so the report adds the profit and the ROI. */
+const buildReport = async (query, { cost = false } = {}) => {
   const { start, end, periodDays } = resolveReportDateRange(query);
   const onlyPartner = query.partner && mongoose.isValidObjectId(query.partner) ? oid(query.partner) : null;
   const settings = await getPartnerSettings();
@@ -330,6 +332,9 @@ const buildReport = async (query) => {
   const kindOf = (r) => (r.kind === 'reversal' ? r.reverses?.kind ?? 'order' : r.kind);
   const netBase = (r) => (r.base || 0) - (r.returnedBase || 0);
 
+  const period = formatReportPeriodIso(start, end);
+  const [quality, visits] = await Promise.all([partnersQuality(ids, start, end), partnersConversion(ids, period.start, period.end)]);
+
   const ranking = partners
     .map((p) => {
       const mine = rows.filter((r) => String(r.partner) === String(p._id));
@@ -362,6 +367,8 @@ const buildReport = async (query) => {
         adjustments,
         total: roundMoney(commission + challenges + campaigns + adjustments),
         paid,
+        quality: quality.get(String(p._id)) ?? null,
+        visits: visits.get(String(p._id)) ?? null,
       };
     })
     .sort((a, b) => b.sales - a.sales);
@@ -378,6 +385,22 @@ const buildReport = async (query) => {
     }),
     { orders: 0, sales: 0, commission: 0, challenges: 0, campaigns: 0, total: 0, paid: 0 }
   );
+
+  // Sample orders are not in the store, so a sample partner has no costs to count.
+  const [profit, campaigns] = demo
+    ? [null, []]
+    : await Promise.all([
+        cost
+          ? partnersProfit({
+              ids,
+              rows: rows.filter((r) => r.kind === 'order' && isLive(r)),
+              money: new Map(ranking.map((r) => [String(r._id), { commission: r.commission, rewards: roundMoney(r.total - r.commission) }])),
+              start,
+              end,
+            })
+          : null,
+        onlyPartner ? [] : campaignsRoi({ start, end, samples, settings, cost }),
+      ]);
 
   // Sales / commission over the period: one bucket per Cairo day, or per week past 62 days.
   const cairoDay = (d) => new Date(d).toLocaleDateString('en-CA', { timeZone: 'Africa/Cairo' });
@@ -420,14 +443,17 @@ const buildReport = async (query) => {
 
   return {
     demo,
-    period: { ...formatReportPeriodIso(start, end), days: periodDays },
+    period: { ...period, days: periodDays },
     interval: weekly ? 'weekly' : 'daily',
     series,
     challengeSummary,
     withdrawalSummary,
     store,
     totals: { ...totals, partners: ranking.length, share: shareOf(totals.sales) },
-    ranking,
+    ranking: profit ? ranking.map((r) => ({ ...r, profit: profit.partners.get(String(r._id)) })) : ranking,
+    /** Only for those who may see product costs. */
+    ...(profit ? { profit: { ...profit.total, missing: profit.missing } } : {}),
+    campaigns,
     orders: rows
       .filter((r) => r.kind === 'order')
       .map((r) => ({
@@ -466,7 +492,7 @@ const buildReport = async (query) => {
 
 /** @route GET /api/v1/partners/reports?period|startDate&endDate[&partner] */
 export const getPartnersReport = asyncHandler(async (req, res) => {
-  const report = await buildReport(req.query);
+  const report = await buildReport(req.query, { cost: canSeeCosts(req) });
   sendResponse(res, {
     message: 'Partners report',
     data: { ...report, orders: report.orders.slice(0, 200) },
@@ -475,7 +501,7 @@ export const getPartnersReport = asyncHandler(async (req, res) => {
 
 /** @route GET /api/v1/partners/reports/export — styled .xlsx (all partners or ?partner=id). */
 export const exportPartnersReport = asyncHandler(async (req, res) => {
-  const report = await buildReport(req.query);
+  const report = await buildReport(req.query, { cost: canSeeCosts(req) });
   const single = req.query.partner ? report.ranking[0] : null;
   const workbook = await buildPartnersWorkbook(report, { single });
   const name = `partners${single ? `-${single.code || 'partner'}` : ''}-${report.period.start}-to-${report.period.end}.xlsx`;

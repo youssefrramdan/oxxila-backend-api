@@ -92,6 +92,65 @@ export const addSheet = (wb, name, title, subtitle, columns, rows, { totals } = 
   return ws;
 };
 
+const MISSING = 'غير مكتمل';
+/** A total with something missing would read as the whole amount. */
+const known = (value, complete) => (complete ? value : MISSING);
+
+/** What each partner left the store. A cost that is not known reads «غير مكتمل», never zero. */
+const addProfitSheet = (wb, report, { who, period }) => {
+  const rows = report.ranking.filter((r) => r.profit && (r.profit.sales || r.profit.paid || !r.profit.complete)).sort((a, b) => (b.profit.net ?? -Infinity) - (a.profit.net ?? -Infinity));
+  const line = (name, p) => ({ ...p, name, goods: known(p.goods, !p.partial.goods), shipping: known(p.shipping, !p.partial.shipping), free: known(p.free, !p.partial.free), net: known(p.net, p.complete), roi: p.roi });
+  const { missing } = report.profit;
+  const note = [missing.products.length && `ناقص تكلفة: ${missing.products.map((p) => p.nameAr || p.nameEn).join('، ')}`, missing.shipping && `${missing.shipping} طلب من غير سعر توصيل`].filter(Boolean).join(' · ');
+  addSheet(
+    wb,
+    'صافي الربح',
+    'صافي الربح من مبيعات الشركاء',
+    `${who} · ${period}${note ? ` · ${note}` : ''}`,
+    [
+      { key: 'name', header: 'الشريك', width: 24 },
+      { key: 'sales', header: 'صافي المبيعات', width: 16, fmt: EGP },
+      { key: 'goods', header: 'تكلفة البضاعة', width: 16, fmt: EGP },
+      { key: 'commission', header: 'العمولات', width: 14, fmt: EGP },
+      { key: 'rewards', header: 'المكافآت', width: 14, fmt: EGP },
+      { key: 'free', header: 'منتجات مجانية', width: 14, fmt: EGP },
+      { key: 'shipping', header: 'شحن على المتجر', width: 14, fmt: EGP },
+      { key: 'net', header: 'صافي الربح', width: 16, fmt: EGP },
+      { key: 'roi', header: 'العائد ROI', width: 12, fmt: PCT },
+    ],
+    [...rows.map((r) => line(r.name, r.profit)), ...(rows.length > 1 ? [line('الإجمالي', report.profit)] : [])]
+  );
+};
+
+const CAMPAIGN = { content: 'محتوى', sales: 'مبيعات', boost: 'زيادة عمولة' };
+
+const addCampaignsSheet = (wb, report, { period }) => {
+  const costs = Boolean(report.profit);
+  addSheet(
+    wb,
+    'الحملات',
+    'الحملات والعائد منها',
+    `الحملات اللي كانت شغالة في ${period} · الأرقام من أول الحملة لحد النهارده`,
+    [
+      { key: 'title', header: 'الحملة', width: 30 },
+      { key: 'kind', header: 'النوع', width: 14 },
+      { key: 'partners', header: 'شركاء', width: 10 },
+      { key: 'posts', header: 'محتوى', width: 10 },
+      { key: 'orders', header: 'طلبات', width: 10 },
+      { key: 'sales', header: 'المبيعات', width: 16, fmt: EGP },
+      { key: 'cash', header: 'فلوس الحملة', width: 16, fmt: EGP },
+      ...(costs
+        ? [
+            { key: 'free', header: 'منتجات مجانية', width: 16, fmt: EGP },
+            { key: 'net', header: 'صافي الربح', width: 16, fmt: EGP },
+            { key: 'roi', header: 'العائد ROI', width: 12, fmt: PCT },
+          ]
+        : []),
+    ],
+    report.campaigns.map((c) => ({ ...c, title: c.titleAr || c.titleEn, kind: CAMPAIGN[c.kind] ?? c.kind, ...(costs ? { free: known(c.free, c.complete), net: known(c.net, c.complete) } : {}) }))
+  );
+};
+
 export const buildPartnersWorkbook = async (report, { single = null } = {}) => {
   const wb = new ExcelJS.Workbook();
   wb.creator = 'Oxxila';
@@ -155,12 +214,20 @@ export const buildPartnersWorkbook = async (report, { single = null } = {}) => {
         { key: 'adjustments', header: 'تعديلات', width: 12, fmt: EGP },
         { key: 'total', header: 'الإجمالي', width: 16, fmt: EGP },
         { key: 'paid', header: 'اتحوّل', width: 14, fmt: EGP },
+        { key: 'visitors', header: 'زوار الرابط', width: 12 },
+        { key: 'conversion', header: 'اشترى منهم', width: 12, fmt: PCT },
+        { key: 'posts', header: 'محتوى معتمد', width: 12 },
+        { key: 'stars', header: 'تقييم الفريق من 5', width: 14 },
+        { key: 'engagement', header: 'التفاعل من المشاهدات', width: 16, fmt: PCT },
         { key: 'phone', header: 'الموبايل', width: 16 },
       ],
-      report.ranking.map((r, i) => ({ ...r, rank: i + 1 })),
+      report.ranking.map((r, i) => ({ ...r, ...r.visits, ...r.quality, rank: i + 1 })),
       { totals: ['orders', 'reversed', 'customers', 'sales', 'share', 'commission', 'challenges', 'campaigns', 'adjustments', 'total', 'paid'] }
     );
   }
+
+  if (report.profit) addProfitSheet(wb, report, { who, period });
+  if (report.campaigns.length) addCampaignsSheet(wb, report, { period });
 
   addSheet(
     wb,

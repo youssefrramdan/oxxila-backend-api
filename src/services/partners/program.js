@@ -193,6 +193,8 @@ export const recordOrderCommission = async (order) => {
       order: order._id,
       buyer: order.user ?? null,
       via: order.couponVia ?? null,
+      // The day of the sale, so a report counts it in the same days as the store's sales, even if it is noted late.
+      ...(order.createdAt ? { createdAt: order.createdAt } : {}),
       base,
       rate,
       boost: Math.max(0, Math.min(boost, roundMoney(rate - own))),
