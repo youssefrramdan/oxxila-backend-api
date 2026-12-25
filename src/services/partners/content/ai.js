@@ -1,15 +1,31 @@
 // src/services/partners/content/ai.js
 //
-// Reads the numbers off a stats screenshot with Gemini (REST, key GEMINI_API_KEY, model from the
-// settings). Only numbers or null come back; the raw answer is never stored. Failures never block anything.
-// The in-process queue runs at most 2 reads at once and retries a failed one once.
+// Reads the numbers off the partner's screenshots with Gemini (REST, key GEMINI_API_KEY, model from the
+// settings), only when somebody on the team asks. What it reads is a suggestion (`ai.proposed`): it counts
+// after a person takes it. A failure always says why (`ai.reason`), and nothing waits for it.
+import logger from '../../../config/logger.js';
 import MediaFile from '../../../models/MediaFile.js';
 import PartnerContent from '../../../models/PartnerContent.js';
-import logger from '../../../config/logger.js';
 import { RELEVANT, mergeStats } from './stats.js';
 import { readFileBytes } from './storage.js';
 
 export const aiAvailable = () => Boolean(process.env.GEMINI_API_KEY);
+
+export const DEFAULT_MODEL = 'gemini-3.5-flash-lite';
+/** Google closed these to new projects: a setting saved with one uses the default. */
+const RETIRED = ['gemini-2.5-flash-lite'];
+export const modelOf = (ai) => (!ai?.model || RETIRED.includes(ai.model) ? DEFAULT_MODEL : ai.model);
+
+/** Every way a read can fail. The page has a sentence for each. */
+export const AI_REASONS = ['unclear', 'not_stats', 'bad_key', 'daily_limit', 'bad_model', 'network', 'busy', 'no_file', 'bad_answer'];
+
+export class AiError extends Error {
+  constructor(reason, message) {
+    super(message);
+    this.name = 'AiError';
+    this.reason = reason;
+  }
+}
 
 const ARABIC_DIGITS = '٠١٢٣٤٥٦٧٨٩';
 const toAscii = (s) => String(s).replace(/[٠-٩]/g, (d) => String(ARABIC_DIGITS.indexOf(d))).replace(/٫/g, '.').replace(/٬/g, ',');
@@ -20,26 +36,26 @@ export const toCount = (value) => {
   if (typeof value !== 'string') return null;
   const m = /^\s*([\d.,]+)\s*([kKmM]|ألف|الف|مليون)?\s*$/.exec(toAscii(value));
   if (!m) return null;
-  const raw = m[2] ? m[1].replace(/,/g, '') : m[1].replace(/,/g, '');
-  const n = Number(raw);
+  const n = Number(m[1].replace(/,/g, ''));
   if (!Number.isFinite(n)) return null;
   const unit = (m[2] || '').toLowerCase();
   const mult = unit === 'k' || unit === 'ألف' || unit === 'الف' ? 1e3 : unit === 'm' || unit === 'مليون' ? 1e6 : 1;
   return Math.round(n * mult);
 };
 
-/** The model's text → { stats, unclear } for a format. Tolerates code fences and extra words. */
+/** The model's text → { stats, unclear, isStats } for a format. Tolerates code fences and extra words. */
 export const parseAiResponse = (text, format = 'reel') => {
   const wanted = RELEVANT[format] ?? RELEVANT.reel;
-  let body = String(text ?? '').trim().replace(/^```(?:json)?/i, '').replace(/```$/, '').trim();
+  const bad = { stats: {}, unclear: [...wanted], isStats: false, ok: false };
+  const body = String(text ?? '').trim();
   const start = body.indexOf('{');
   const end = body.lastIndexOf('}');
-  if (start === -1 || end <= start) return { stats: {}, unclear: [...wanted], ok: false };
+  if (start === -1 || end <= start) return bad;
   let json;
   try {
     json = JSON.parse(body.slice(start, end + 1));
   } catch {
-    return { stats: {}, unclear: [...wanted], ok: false };
+    return bad;
   }
   const stats = {};
   const unclear = [];
@@ -48,119 +64,99 @@ export const parseAiResponse = (text, format = 'reel') => {
     if (n === null) unclear.push(key);
     else stats[key] = n;
   }
-  return { stats, unclear, ok: true };
+  return { stats, unclear, isStats: json?.isStats !== false, ok: true };
 };
 
-export const buildPrompt = (format) =>
-  `This is a screenshot of Instagram/Facebook/TikTok insights for a ${format}. ` +
-  `Read ONLY the numbers that are visibly shown. Return JSON only, no words, with exactly these keys: ${(RELEVANT[format] ?? RELEVANT.reel).join(', ')}. ` +
-  'Each value is a whole number, or null if the number is not shown or you are not sure. Do not guess or calculate. Numbers like 12.5K mean 12500.';
+export const buildPrompt = (format, pictures = 1) => {
+  const keys = RELEVANT[format] ?? RELEVANT.reel;
+  return [
+    `${pictures > 1 ? `These ${pictures} pictures are screens` : 'This picture is a screen'} of the insights of one ${format} on Instagram, Facebook or TikTok, in Arabic or English.`,
+    'Read ONLY the numbers that are visibly shown. Do not guess, add up or calculate.',
+    `Return JSON only, with exactly these keys: isStats, ${keys.join(', ')}.`,
+    'isStats is false when no picture shows the numbers of a post.',
+    'Every other key is a whole number, or null if it is not shown or you are not sure. 12.5K, 12.5 ألف and ١٢٫٥ ألف all mean 12500.',
+    'views = Views / Plays / المشاهدات / مرات التشغيل. reach = Accounts reached / Viewers / الوصول / الحسابات التي تم الوصول إليها. likes = الإعجابات. comments = التعليقات. shares = المشاركات / مرات المشاركة. saves = مرات الحفظ. replies = الردود. linkClicks = نقرات الرابط.',
+    'Icons say what a number is, with no words near it: a heart is likes, a speech bubble is comments, a paper plane is shares, a bookmark is saves, two circling arrows are reposts (not shares).',
+  ].join(' ');
+};
 
-/** Call Gemini once. Returns the text of the answer. Throws on any failure. */
-export const callGemini = async ({ bytes, mime, format, model, fetchImpl = fetch }) => {
+/** Google's answer to a failed call → our reason (pure). */
+export const failureReason = (status, message = '') => {
+  if (status === 429) return 'daily_limit';
+  if (status === 404) return 'bad_model';
+  if (status === 401 || status === 403 || /api[ _]key/i.test(message)) return 'bad_key';
+  if (status >= 500) return 'busy';
+  return 'bad_answer';
+};
+
+/** One call to Gemini with every picture. Returns the text of the answer. Throws AiError. */
+export const callGemini = async ({ images, format, model, fetchImpl = fetch }) => {
   const key = process.env.GEMINI_API_KEY;
-  if (!key) throw new Error('GEMINI_API_KEY is not set');
-  const res = await fetchImpl(`https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(model)}:generateContent`, {
-    method: 'POST',
-    headers: { 'Content-Type': 'application/json', 'x-goog-api-key': key },
-    body: JSON.stringify({
-      contents: [{ parts: [{ text: buildPrompt(format) }, { inline_data: { mime_type: mime, data: Buffer.from(bytes).toString('base64') } }] }],
-      generationConfig: { responseMimeType: 'application/json', temperature: 0 },
-    }),
-    signal: AbortSignal.timeout(45000),
-  });
-  const body = await res.json().catch(() => ({}));
-  if (!res.ok) throw new Error(`Gemini ${res.status}: ${String(body?.error?.message || '').slice(0, 160)}`);
+  if (!key) throw new AiError('bad_key', 'GEMINI_API_KEY is not set');
+  let res;
+  let body;
+  try {
+    res = await fetchImpl(`https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(model)}:generateContent`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', 'x-goog-api-key': key },
+      body: JSON.stringify({
+        contents: [{ parts: [{ text: buildPrompt(format, images.length) }, ...images.map((i) => ({ inline_data: { mime_type: i.mime, data: Buffer.from(i.bytes).toString('base64') } }))] }],
+        generationConfig: { responseMimeType: 'application/json', temperature: 0 },
+      }),
+      signal: AbortSignal.timeout(45000),
+    });
+    body = await res.json().catch(() => ({}));
+  } catch (error) {
+    throw new AiError('network', `Network: ${error.message}`);
+  }
+  if (!res.ok) {
+    const message = String(body?.error?.message || '').slice(0, 160);
+    throw new AiError(failureReason(res.status, message), `Gemini ${res.status}: ${message}`);
+  }
   return body?.candidates?.[0]?.content?.parts?.map((p) => p.text).join('') ?? '';
 };
 
-/** What to do with a read: the new stats fields for the content (pure). */
-export const applyRead = (content, parsed) => {
-  const merged = mergeStats(content.stats, content.statsSource, parsed.stats, 'ai');
-  return { ...merged, unclear: parsed.unclear.filter((k) => merged.stats[k] == null) };
-};
+/** Every screenshot of the numbers, old way and new way. */
+export const statShotsOf = (c) => [...new Set([...(c.statShots ?? []), c.screenshot].filter(Boolean).map(String))];
 
-/** Read one content's screenshot now. Never throws; records ai.status. */
-export const readContent = async (contentId, { settings, callImpl = callGemini } = {}) => {
-  const content = await PartnerContent.findById(contentId);
-  if (!content?.screenshot) return null;
+/** Read the content's screenshots now. Never throws and never touches the numbers: it fills `ai`. */
+export const readContent = async (content, { settings, callImpl = callGemini, load = (ids) => MediaFile.find({ _id: { $in: ids } }), bytes = readFileBytes } = {}) => {
+  const tries = (content.ai?.tries ?? 0) + 1;
+  const base = { readAt: new Date(), tries, queuedAt: null };
   try {
-    const media = await MediaFile.findById(content.screenshot);
-    if (!media) throw new Error('screenshot file missing');
-    const cfg = settings?.partnersHub?.content?.ai ?? {};
-    const text = await callImpl({ bytes: await readFileBytes(media), mime: media.mime, format: content.format, model: cfg.model || 'gemini-2.5-flash-lite' });
+    const files = await load(statShotsOf(content));
+    if (!files.length) throw new AiError('no_file', 'No screenshot');
+    const images = await Promise.all(files.map(async (m) => ({ mime: m.mime, bytes: await bytes(m) }))).catch((error) => {
+      throw new AiError('no_file', error.message);
+    });
+    const text = await callImpl({ images, format: content.format, model: modelOf(settings?.partnersHub?.content?.ai) });
     const parsed = parseAiResponse(text, content.format);
-    if (!parsed.ok) throw new Error('The answer was not JSON');
-    const next = applyRead(content, parsed);
-    content.stats = next.stats;
-    content.statsSource = next.statsSource;
-    content.statsAt = new Date();
-    content.ai = { status: 'done', readAt: new Date(), unclear: next.unclear, error: '', tries: (content.ai?.tries ?? 0) + 1, queuedAt: null };
-    await content.save();
-    return content;
+    if (!parsed.ok) throw new AiError('bad_answer', 'The answer was not JSON');
+    if (!Object.keys(parsed.stats).length) throw new AiError(parsed.isStats ? 'unclear' : 'not_stats', 'No number was read');
+    content.ai = { ...base, status: 'done', proposed: parsed.stats, unclear: parsed.unclear, error: '', reason: null };
   } catch (error) {
-    logger.error(`AI read failed for content ${contentId}: ${error.message}`);
-    content.ai = { ...(content.ai?.toObject?.() ?? {}), status: 'failed', error: String(error.message).slice(0, 200), tries: (content.ai?.tries ?? 0) + 1 };
-    await content.save().catch(() => {});
-    return null;
+    logger.error(`AI read failed for content ${content._id}: ${error.message}`);
+    content.ai = { ...base, status: 'failed', proposed: null, unclear: [], error: String(error.message).slice(0, 200), reason: error.reason ?? 'bad_answer' };
   }
+  await content.save();
+  return content;
 };
 
-// ── Queue ──
-
-const MAX_PARALLEL = 2;
-const waiting = [];
-const running = new Set();
-const known = new Set();
-
-const pump = () => {
-  while (running.size < MAX_PARALLEL && waiting.length) {
-    const job = waiting.shift();
-    running.add(job.id);
-    (async () => {
-      let result = null;
-      try {
-        const { getPartnerSettings } = await import('../program.js');
-        result = await readContent(job.id, { settings: await getPartnerSettings(), callImpl: job.callImpl });
-        if (!result && job.tries < 1) {
-          job.tries += 1;
-          waiting.push(job);
-        }
-      } catch (error) {
-        logger.error(`AI queue error: ${error.message}`);
-      } finally {
-        running.delete(job.id);
-        if (!waiting.includes(job)) known.delete(job.id);
-        pump();
-      }
-    })();
+/**
+ * The team takes the numbers it read (pure): `picked` holds the ones to keep, edited or not. An untouched number
+ * is the AI's; one that was changed, or that replaces Meta's, is the team's own. A number the team wrote before stays.
+ */
+export const takeRead = (content, picked) => {
+  const proposed = content.ai?.proposed ?? {};
+  const same = {};
+  const own = {};
+  for (const [key, value] of Object.entries(picked ?? {})) {
+    const source = content.statsSource?.[key];
+    if (source === 'manual') continue;
+    if (value === proposed[key] && source !== 'meta') same[key] = value;
+    else if (value !== content.stats?.[key]) own[key] = value;
   }
-};
-
-/** Queue a read when AI is available and switched on; otherwise mark ai.status 'off'. Returns the status. */
-export const enqueueRead = async (contentId, settings, { callImpl } = {}) => {
-  const on = aiAvailable() && Boolean(settings?.partnersHub?.content?.ai?.enabled);
-  if (!on) {
-    await PartnerContent.updateOne({ _id: contentId }, { $set: { 'ai.status': 'off' } });
-    return 'off';
-  }
-  await PartnerContent.updateOne({ _id: contentId }, { $set: { 'ai.status': 'queued', 'ai.queuedAt': new Date() } });
-  if (!known.has(String(contentId))) {
-    known.add(String(contentId));
-    waiting.push({ id: String(contentId), tries: 0, callImpl });
-    pump();
-  }
-  return 'queued';
-};
-
-/** Hourly: queued reads the process forgot (restart), and failed ones that never got a second try. */
-export const retryStuck = async (settings) => {
-  if (!aiAvailable() || !settings?.partnersHub?.content?.ai?.enabled) return 0;
-  const old = new Date(Date.now() - 10 * 60 * 1000);
-  const rows = await PartnerContent.find({ screenshot: { $ne: null }, $or: [{ 'ai.status': 'queued', 'ai.queuedAt': { $lte: old } }, { 'ai.status': 'failed', 'ai.tries': { $lt: 2 } }] })
-    .select('_id')
-    .limit(50)
-    .lean();
-  for (const r of rows) await enqueueRead(r._id, settings);
-  return rows.length;
+  const first = mergeStats(content.stats, content.statsSource, same, 'ai');
+  const next = mergeStats(first.stats, first.statsSource, own, 'manual');
+  return { stats: next.stats, statsSource: next.statsSource, changed: [...first.changed, ...next.changed] };
 };

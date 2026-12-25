@@ -10,6 +10,7 @@ import { NET_BASE, deliveredBetween, standing } from './ledger.js';
 import { levelStatus, monthOf, previousMonthOf, deliveredSalesByPartner } from './levels.js';
 import { unreadMessagesOf } from './messages.js';
 import { customersOf } from './sources.js';
+import { missingAccounts } from './accounts.js';
 import { funnelOf } from './tracking.js';
 import { methodView } from './payouts.js';
 import { OPEN_WITHDRAWAL, challengeBoard, evaluatePartner, getPartnerSettings, isPartner, partnerBalance, roundMoney, activeBoost, baseRateFor, maskName, planRate, tierFor } from './program.js';
@@ -216,6 +217,8 @@ export const buildAccount = async (user) => {
     since: user.partner?.since ?? null,
     code: coupon.code,
     ...social,
+    /** Required accounts still not saved (what shows above may come from their application). */
+    missing: missingAccounts(user),
     locale: user.partner?.locale || 'ar',
     emailPrefs: { campaigns: user.partner?.emailPrefs?.campaigns !== false, challenges: user.partner?.emailPrefs?.challenges !== false, tips: user.partner?.emailPrefs?.tips !== false },
     /** false = signs in with Google or Facebook, so there is no password to change */
@@ -348,10 +351,11 @@ export const withdrawalRow = (w, payoutDays) => ({
 });
 
 export const socialOf = async (user) => {
-  const application = await PartnerApplication.findOne({ user: user._id, status: 'approved' }).sort({ createdAt: -1 }).select('instagram facebook whatsapp').lean();
+  const application = await PartnerApplication.findOne({ user: user._id, status: 'approved' }).sort({ createdAt: -1 }).select('instagram facebook tiktok whatsapp').lean();
   return {
     instagram: user.partner?.instagram || application?.instagram || '',
     facebook: user.partner?.facebook || application?.facebook || '',
+    tiktok: user.partner?.tiktok || application?.tiktok || '',
   };
 };
 

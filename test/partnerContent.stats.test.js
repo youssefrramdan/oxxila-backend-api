@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import crypto from 'node:crypto';
 import { test } from 'node:test';
-import { applyRead, parseAiResponse, toCount } from '../src/services/partners/content/ai.js';
+import { parseAiResponse, toCount } from '../src/services/partners/content/ai.js';
 import { mapFbMention, codeCandidates } from '../src/services/partners/content/metaFacebook.js';
 import { igFormat, mapIgMedia } from '../src/services/partners/content/metaInstagram.js';
 import { verifyHandshake, verifySignature } from '../src/services/partners/content/metaStories.js';
@@ -65,16 +65,6 @@ test('merge: manual beats meta beats ai; ai only fills empty or ai numbers', () 
   const src = { views: 'manual' };
   mergeStats(stats, src, { views: 2 }, 'ai');
   assert.deepEqual([stats, src], [{ views: 1 }, { views: 'manual' }]);
-});
-
-test('applyRead: AI fills only what is empty and lists what is still unclear', () => {
-  const content = { stats: { views: 50, likes: null }, statsSource: { views: 'manual' } };
-  const parsed = parseAiResponse('{"views": 900, "reach": 400, "likes": 30, "comments": null, "shares": 2, "saves": null}', 'reel');
-  const r = applyRead(content, parsed);
-  assert.equal(r.stats.views, 50); // manual kept
-  assert.equal(r.stats.reach, 400);
-  assert.equal(r.stats.likes, 30);
-  assert.deepEqual(r.unclear.sort(), ['comments', 'saves']);
 });
 
 test('Instagram media → content data', () => {

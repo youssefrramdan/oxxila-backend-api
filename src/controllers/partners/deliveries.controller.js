@@ -9,10 +9,10 @@ import MediaUpload from '../../models/MediaUpload.js';
 import PartnerContent from '../../models/PartnerContent.js';
 import { MAX_FILE_MB, PIECE_BYTES, addPiece, dropUpload, openUpload, receivedOf, uploadState } from '../../services/mediaLibrary.js';
 import { langOf } from '../../services/partners/campaigns/index.js';
-import { addByPartner, cfg, confirmByPartner, notifyTeam, partnerMaySendFile, partnerOwnsFile, resubmitByPartner, settleWaiting, taskLabel } from '../../services/partners/content/content.js';
+import { addByPartner, cfg, confirmByPartner, needsStatShots, notifyTeam, partnerMaySendFile, partnerOwnsFile, readNoFile, resubmitByPartner, settleWaiting, taskLabel } from '../../services/partners/content/content.js';
 import { backfillDeliveries, extendByPartner, loadTask, quitAfterReceipt, refreshDelivery, reportProblem } from '../../services/partners/content/delivery.js';
 import { deliveredList, hasTasks, myContent, taskCards, taskLabels } from '../../services/partners/content/serialize.js';
-import { checkUpload, receiveFiles, saveUpload, streamMedia, uploaded } from '../../services/partners/content/storage.js';
+import { checkUpload, receiveFiles, saveUpload, streamMedia, uploaded, uploadedAll } from '../../services/partners/content/storage.js';
 import { parseTaskField } from '../../services/partners/content/tasks.js';
 import { getPartnerSettings } from '../../services/partners/program.js';
 import { effectiveTabs } from '../../services/partners/view.js';
@@ -69,6 +69,8 @@ export const myDeliveries = asyncHandler(async (req, res) => {
         done: cards.filter((c) => c.delivery.state === 'done').length,
       },
       meta: { ok: meta.enabled ? meta.health?.ok !== false : true, igTags: Boolean(meta.enabled && meta.igTags) },
+      /** Instagram posts need no screenshot of the numbers: Meta gives them for this account. */
+      autoNumbers: !needsStatShots(req.user, 'instagram', settings),
     },
   });
 });
@@ -100,7 +102,9 @@ export const addContent = asyncHandler(async (req, res) => {
     platform: b.platform,
     format: b.format,
     task: parseTaskField(b.task),
-    files: { screenshot: uploaded(req, 'screenshot'), story: uploaded(req, 'story') },
+    files: { statShots: uploadedAll(req, 'statShots'), postShot: uploaded(req, 'postShot'), story: uploaded(req, 'story') },
+    videoNext: b.videoNext === 'true' || b.videoNext === true,
+    noFile: readNoFile(b.noFile, b.noFileNote),
     settings,
   });
   const labels = await taskLabels([c]);
@@ -120,11 +124,11 @@ export const confirmContent = asyncHandler(async (req, res) => {
   sendResponse(res, { message: 'Saved', data: myContent(c.toObject(), await taskLabels([c])) });
 });
 
-/** @route POST /api/v1/partners/me/content/:id/resubmit (multipart { url?, screenshot? }) */
+/** @route POST /api/v1/partners/me/content/:id/resubmit (multipart { url?, statShots?, postShot? }) */
 export const resubmitContent = asyncHandler(async (req, res) => {
   const c = await ownContent(req);
   const settings = await getPartnerSettings();
-  await resubmitByPartner(c, { url: req.body?.url, screenshot: uploaded(req, 'screenshot'), settings });
+  await resubmitByPartner(c, { url: req.body?.url, statShots: uploadedAll(req, 'statShots'), postShot: uploaded(req, 'postShot'), settings });
   sendResponse(res, { message: 'Sent again', data: myContent(c.toObject(), await taskLabels([c])) });
 });
 

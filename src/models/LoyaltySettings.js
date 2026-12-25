@@ -161,10 +161,11 @@ const loyaltySettingsSchema = new mongoose.Schema(
             lastSyncAt: { type: Date, default: null },
           },
         },
+        /** Reads the numbers off a screenshot, only when the team asks. */
         ai: {
-          enabled: { type: Boolean, default: false },
+          enabled: { type: Boolean, default: true },
           provider: { type: String, default: 'gemini' },
-          model: { type: String, trim: true, default: 'gemini-2.5-flash-lite' },
+          model: { type: String, trim: true, default: 'gemini-3.5-flash-lite' },
         },
         autoConfirmHours: { type: Number, min: 1, max: 240, default: 24 },
         reminderDays: { type: Number, min: 0, max: 30, default: 3 },

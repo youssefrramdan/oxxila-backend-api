@@ -104,6 +104,8 @@ export const fileViews = async (files) => {
       content: file.content ?? null,
       partner: partner ? { _id: partner._id, name: partner.name } : null,
       task: content && content.task?.kind !== 'none' ? (labels.get(String(content.task.item ?? content.task.ref)) ?? null) : null,
+      /** A partner's work nobody of the team decided on yet. */
+      waiting: ['in_review', 'changes', 'awaiting_partner'].includes(content?.status),
       name: file.originalName,
       mime: file.mime,
       size: file.size,

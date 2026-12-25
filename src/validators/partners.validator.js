@@ -130,6 +130,7 @@ export const termsValidator = [
 export const accountValidator = [
   optionalText('instagram', 200),
   optionalText('facebook', 300),
+  optionalText('tiktok', 200),
   body('phone').optional().isString().trim().isLength({ min: 8, max: 20 }),
   body('locale').optional().isIn(['ar', 'en']),
   body('emailPrefs').optional().isObject(),

@@ -15,3 +15,6 @@ docs/
 scripts/
 # Data backups taken by scripts (contain customer data)
 backups/
+
+# Files partners upload while developing (videos, screenshots)
+partner-media/

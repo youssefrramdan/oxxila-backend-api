@@ -60,7 +60,7 @@ export const contestEntries = async ({ start, end, key }, { partner = null } = {
   const [active, samples, won] = await Promise.all([User.distinct('_id', { 'partner.isPartner': true, ...(partner ? { _id: partner } : {}) }), demoPartnerIds(), PartnerContest.distinct('content', { _id: { $ne: key } })]);
   const skip = new Set(samples.map(String));
   return PartnerContent.find({ partner: { $in: active.filter((id) => !skip.has(String(id))) }, _id: { $nin: won }, status: 'approved', format: 'reel', 'review.at': { $gte: start, $lt: end } })
-    .select('partner platform url file stats rating review createdAt task')
+    .select('partner platform url file postShot stats rating review createdAt task')
     .lean();
 };
 

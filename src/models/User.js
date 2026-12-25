@@ -116,6 +116,9 @@ const userSchema = new Schema(
           /** Their own links, edited from "حسابي" (the application's links are the fallback). */
           instagram: { type: String, trim: true, maxlength: 200, default: '' },
           facebook: { type: String, trim: true, maxlength: 300, default: '' },
+          tiktok: { type: String, trim: true, maxlength: 200, default: '' },
+          /** Meta gives the views of their Instagram posts (a professional account). null = not checked. */
+          metaViews: { type: Boolean, default: null },
           /** Optional emails the partner can switch off. Money, deadlines and a stopped code always email. */
           emailPrefs: {
             type: new Schema({ campaigns: { type: Boolean, default: true }, challenges: { type: Boolean, default: true }, tips: { type: Boolean, default: true } }, { _id: false }),

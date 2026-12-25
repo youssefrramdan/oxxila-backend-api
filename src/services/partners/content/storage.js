@@ -68,9 +68,10 @@ const uploadErrors = (error) => {
 
 /**
  * Express middleware: reads the multipart form into temp files (req.files[field][0]).
- * `fields`: ['screenshot', 'story'] ... `pdf`: PDFs are allowed too. Non-multipart requests pass through untouched.
+ * `fields`: ['file'] for one of each, or { statShots: 4, story: 1 }. `pdf`: PDFs are allowed too. Non-multipart requests pass through untouched.
  */
 export const receiveFiles = (fields, getSettings, { pdf = false } = {}) => async (req, res, next) => {
+  const allowed = Array.isArray(fields) ? Object.fromEntries(fields.map((name) => [name, 1])) : fields;
   try {
     if (!String(req.headers['content-type'] || '').startsWith('multipart/')) return next();
     const settings = await getSettings();
@@ -79,9 +80,9 @@ export const receiveFiles = (fields, getSettings, { pdf = false } = {}) => async
     fs.mkdirSync(tmpDir(), { recursive: true });
     const upload = multer({
       storage: multer.diskStorage({ destination: (r, f, cb) => cb(null, tmpDir()), filename: (r, f, cb) => cb(null, `${crypto.randomUUID()}.part`) }),
-      limits: { fileSize: (limits.videoMb ?? 200) * 1024 * 1024, files: fields.length, fields: 30 },
+      limits: { fileSize: (limits.videoMb ?? 200) * 1024 * 1024, files: Object.values(allowed).reduce((sum, n) => sum + n, 0), fields: 30 },
       fileFilter: (r, file, cb) => (MIME_EXT[file.mimetype] || (pdf && file.mimetype === PDF) ? cb(null, true) : cb(new ApiError('This file type is not allowed', 415, { code: 'BAD_FILE_TYPE' }))),
-    }).fields(fields.map((name) => ({ name, maxCount: 1 })));
+    }).fields(Object.entries(allowed).map(([name, maxCount]) => ({ name, maxCount })));
     // Whatever the handler leaves in the temp folder is removed when the response ends.
     res.on('close', () => discardUploads(req));
     upload(req, res, (error) => {
@@ -98,6 +99,9 @@ export const receiveFiles = (fields, getSettings, { pdf = false } = {}) => async
 
 /** The temp file the middleware wrote for a field, or null. */
 export const uploaded = (req, field) => req.files?.[field]?.[0] ?? null;
+
+/** Every temp file of a field. */
+export const uploadedAll = (req, field) => req.files?.[field] ?? [];
 
 /** Remove temp files nobody claimed (call on any error). */
 export const discardUploads = (req) => {

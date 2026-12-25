@@ -18,6 +18,7 @@ import { contactEmail } from '../../services/partners/access.js';
 import { overviewContent } from '../../services/partners/content/counts.js';
 import { ownPostsMany } from '../../services/partners/content/challengeMetric.js';
 import { commitment, commitmentMany, recentTasks } from '../../services/partners/content/delivery.js';
+import { missingAccounts } from '../../services/partners/accounts.js';
 import { buildAccount, buildHome, buildLevels, buildMoney, monthlyDelivered, reviewOf, rowState } from '../../services/partners/dashboard.js';
 import { demoPartnerIds, isDemoPartner, realPartners } from '../../services/partners/demo.js';
 import { lowMarginFilter } from '../../services/partners/caps.js';
@@ -201,10 +202,10 @@ export const listDirectory = asyncHandler(async (req, res) => {
   const isSample = (id) => samples.some((s) => String(s) === String(id));
   const [users, counts, everyone] = await Promise.all([
     User.find(search ? { $and: [filter, search] } : filter)
-      .select('name email phone referralCode lastActiveAt partner.isPartner partner.status partner.since partner.tier partner.view partner.tabs partner.rateMode partner.rateBonus partner.commissionRate partner.discountValue partner.portalActivatedAt partner.suspendReason partner.suspendedAt partner.tierKeptUntil')
+      .select('name email phone referralCode lastActiveAt partner.isPartner partner.status partner.since partner.tier partner.view partner.tabs partner.rateMode partner.rateBonus partner.commissionRate partner.discountValue partner.portalActivatedAt partner.suspendReason partner.suspendedAt partner.tierKeptUntil partner.instagram partner.facebook')
       .lean(),
     User.aggregate([{ $match: { _id: { $nin: samples }, $or: [ACTIVE, { 'partner.status': 'suspended' }] } }, { $group: { _id: '$partner.isPartner', count: { $sum: 1 } } }]),
-    User.find({ $or: [ACTIVE, { 'partner.status': 'suspended' }] }).select('_id partner.isPartner').lean(),
+    User.find({ $or: [ACTIVE, { 'partner.status': 'suspended' }] }).select('_id partner.isPartner partner.instagram partner.facebook').lean(),
   ]);
   // Groups for every partner (the counts above the list ignore the search), computed once.
   const now = new Date();
@@ -214,7 +215,10 @@ export const listDirectory = asyncHandler(async (req, res) => {
   const segmentCounts = countSegments(everyone.filter((u) => !isSample(u._id)).map(groupsOf));
   const tierKey = String(req.query.tier || '').trim().toLowerCase();
   const bySegment = segment === 'all' ? users : users.filter((u) => inSegment(groupsOf(u), segment));
-  const listed = tierKey ? bySegment.filter((u) => (u.partner?.tier || 'basic') === tierKey) : bySegment;
+  const byTier = tierKey ? bySegment.filter((u) => (u.partner?.tier || 'basic') === tierKey) : bySegment;
+  /** ?accounts=missing: active partners whose Instagram or Facebook is not saved yet. */
+  const lacks = (u) => isPartner(u) && missingAccounts(u).length > 0;
+  const listed = req.query.accounts === 'missing' ? byTier.filter(lacks) : byTier;
   const ids = listed.map((u) => u._id);
   const month = monthOf();
   const [placed, delivered, open, lastOrders, ownPosts] = await Promise.all([
@@ -259,6 +263,7 @@ export const listDirectory = asyncHandler(async (req, res) => {
       followUp: groupsOf(u).reasons,
       /** Approved posts on their own in the last 90 days. */
       ownPosts: ownPosts.get(id) ?? 0,
+      missingAccounts: isPartner(u) ? missingAccounts(u) : [],
       view: u.partner?.view || 'full',
       hasOwnTabs: Object.keys(ownTabChoices(u)).length > 0,
       opened: Boolean(u.partner?.portalActivatedAt),
@@ -281,7 +286,7 @@ export const listDirectory = asyncHandler(async (req, res) => {
     message: 'Partners',
     data: {
       rows,
-      counts: { active: counts.find((c) => c._id === true)?.count ?? 0, suspended: counts.find((c) => c._id === false)?.count ?? 0, ...segmentCounts },
+      counts: { active: counts.find((c) => c._id === true)?.count ?? 0, suspended: counts.find((c) => c._id === false)?.count ?? 0, ...segmentCounts, noAccounts: everyone.filter((u) => !isSample(u._id) && lacks(u)).length },
       tier: tierKey ? tierView(tiers.find((x) => x.key === tierKey)) ?? { key: tierKey, nameAr: tierKey, nameEn: tierKey } : null,
       total,
       page,
@@ -353,7 +358,8 @@ export const getPartnerPage = asyncHandler(async (req, res) => {
       facebook: user.partner.facebook || application?.facebook || '',
       governorate: application?.governorate ?? '',
       area: application?.area ?? '',
-      tiktok: application?.tiktok ?? '',
+      tiktok: user.partner.tiktok || application?.tiktok || '',
+      missingAccounts: missingAccounts(user),
       followers: application?.followers ?? '',
       interests: application?.interests ?? [],
       contentType: application?.contentType ?? '',

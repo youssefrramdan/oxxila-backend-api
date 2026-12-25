@@ -152,6 +152,7 @@ router.get(
   query('status').optional().isIn(['active', 'suspended', 'all']),
   query('sort').optional().isIn(['sales', 'name', 'since', 'level', 'active']),
   query('segment').optional().isIn(['all', 'selling', 'followUp', 'sleeping', 'suspended']),
+  query('accounts').optional().isIn(['missing']),
   validate,
   listDirectory
 );

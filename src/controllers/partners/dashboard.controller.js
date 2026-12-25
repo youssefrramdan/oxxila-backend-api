@@ -12,6 +12,7 @@ import { isDemoPartner } from '../../services/partners/demo.js';
 import { messageRow } from '../../services/partners/messages.js';
 import { notifyWithdrawalRequested } from '../../services/partners/emails.js';
 import { NEW_METHOD_WAIT_MS } from '../../services/partners/payouts.js';
+import { accountsToSave, afterInstagram } from '../../services/partners/accounts.js';
 import { OPEN_WITHDRAWAL, getPartnerSettings, isPartner, partnerBalance, roundMoney } from '../../services/partners/program.js';
 import ApiError from '../../utils/apiError.js';
 import sendResponse from '../../utils/apiResponse.js';
@@ -124,12 +125,11 @@ export const getAccount = asyncHandler(async (req, res) => {
   sendResponse(res, { message: 'Account', data: await buildAccount(req.user) });
 });
 
-/** @route PUT /api/v1/partners/me/account { instagram?, facebook?, phone?, locale?, emailPrefs? } */
+/** @route PUT /api/v1/partners/me/account { instagram?, facebook?, tiktok?, phone?, locale?, emailPrefs? } */
 export const updateAccount = asyncHandler(async (req, res) => {
   const set = {};
-  const { instagram, facebook, phone, locale, emailPrefs } = req.body;
-  if (instagram !== undefined) set['partner.instagram'] = String(instagram).trim();
-  if (facebook !== undefined) set['partner.facebook'] = String(facebook).trim();
+  const { instagram, facebook, tiktok, phone, locale, emailPrefs } = req.body;
+  Object.assign(set, await accountsToSave(req.user._id, { instagram, facebook, tiktok }));
   if (locale !== undefined) set['partner.locale'] = locale;
   for (const key of ['campaigns', 'challenges', 'tips']) if (emailPrefs?.[key] !== undefined) set[`partner.emailPrefs.${key}`] = Boolean(emailPrefs[key]);
   if (phone !== undefined) {
@@ -139,8 +139,10 @@ export const updateAccount = asyncHandler(async (req, res) => {
   }
   if (!Object.keys(set).length) throw new ApiError('Nothing to save', 400);
   const user = await User.findById(req.user._id);
+  const before = user.partner.instagram;
   user.set(set);
   await user.save();
+  if (user.partner.instagram !== before) void afterInstagram(user._id, user.partner.instagram, await getPartnerSettings());
   sendResponse(res, { message: 'Saved', data: await buildAccount(user) });
 });
 

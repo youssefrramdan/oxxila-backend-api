@@ -16,15 +16,21 @@ import Product from '../../models/Product.js';
 import User from '../../models/User.js';
 import { inAudience, orderBriefs, partnerRefs } from '../../services/partners/campaigns/index.js';
 import { fileViews } from '../../services/mediaCatalog.js';
-import { aiAvailable, readContent } from '../../services/partners/content/ai.js';
-import { addByAdmin, approveContent, askOriginal, assignOwner, attachFile, cfg, deleteContent, editContent, fileNotNeeded, markFile, markGone, noticeTo, notPartner, rejectContent, reopenContent, requestChanges, taskLabel } from '../../services/partners/content/content.js';
+import { watchLink } from '../../services/mediaLibrary.js';
+import { AiError, aiAvailable, failureReason, modelOf, readContent, statShotsOf, takeRead } from '../../services/partners/content/ai.js';
+import { LOOSE, TO_REVIEW, addByAdmin, approveContent, askOriginal, assignOwner, attachFile, cfg, claimFile, deleteContent, editContent, fileNotNeeded, forgetAccount, markFile, markGone, igTagsOn, lookUp, noticeTo, rejectContent, releaseFile, reopenContent, requestChanges, stillThere, taskLabel } from '../../services/partners/content/content.js';
 import { contentBadges } from '../../services/partners/content/counts.js';
 import { contentProducts } from '../../services/partners/content/products.js';
 import { answerProblem, extendByAdmin, loadTask, markMissed, openTasksOf, refreshDelivery, requiredText, backfillDeliveries } from '../../services/partners/content/delivery.js';
+import { approvalEffect } from '../../services/partners/content/effect.js';
 import { runMetaSync } from '../../services/partners/content/maintenance.js';
-import { igUserId, pageId, graph, MetaError, tokenSet } from '../../services/partners/content/metaClient.js';
+import { igUserId, pageId, graph, MetaError, TOKEN_CODES, tokenSet } from '../../services/partners/content/metaClient.js';
+import { pageToken } from '../../services/partners/content/metaFacebook.js';
+import { IN_PLAY } from '../../services/partners/content/metaInstagram.js';
+import { saveFromMeta } from '../../services/partners/content/metaFiles.js';
+import { STAT_KEYS } from '../../services/partners/content/stats.js';
 import { cardContext, contentCard, contentCards, contentLite, fileRef } from '../../services/partners/content/serialize.js';
-import { receiveFiles, streamMedia, uploaded, zipMedia } from '../../services/partners/content/storage.js';
+import { receiveFiles, streamMedia, uploaded, uploadedAll, zipMedia } from '../../services/partners/content/storage.js';
 import { parseTaskField } from '../../services/partners/content/tasks.js';
 import { canSeePartnerMoney } from '../../services/partners/permissions.js';
 import { getPartnerSettings, isPartner } from '../../services/partners/program.js';
@@ -54,24 +60,26 @@ const cardOf = async (c) => (await contentCards([c]))[0];
 
 // ── Review ──
 
-const DEFAULT_STATUSES = ['in_review', 'owner_unknown'];
-
 /** @route GET /api/v1/partners/content/review */
 export const reviewList = asyncHandler(async (req, res) => {
   const { status, source, format, partner } = req.query;
   const page = Math.max(1, Number(req.query.page) || 1);
   const limit = Math.min(100, Math.max(1, Number(req.query.limit) || 30));
   const filter = {};
-  if (!status) filter.status = { $in: DEFAULT_STATUSES };
+  if (!status) Object.assign(filter, TO_REVIEW);
+  else if (status === 'missing') Object.assign(filter, { missingAt: { $ne: null }, status: { $in: IN_PLAY } });
   else if (status !== 'all') filter.status = status;
   if (source) filter.source = source;
   if (format) filter.format = format;
   if (partner) filter.partner = partner;
-  const [all, counts] = await Promise.all([
+  const [all, inReview, changesN, missingN, filesN] = await Promise.all([
     PartnerContent.find(filter).sort({ createdAt: 1 }),
-    PartnerContent.aggregate([{ $match: { status: { $in: ['in_review', 'owner_unknown', 'awaiting_partner', 'changes'] } } }, { $group: { _id: '$status', n: { $sum: 1 } } }]),
+    PartnerContent.countDocuments(TO_REVIEW),
+    PartnerContent.countDocuments({ status: 'changes' }),
+    PartnerContent.countDocuments({ missingAt: { $ne: null }, status: { $in: IN_PLAY } }),
+    PartnerContent.countDocuments({ 'file.state': 'task', status: { $ne: 'rejected' } }),
   ]);
-  const queue = !status || ['in_review', 'owner_unknown'].includes(status);
+  const queue = !status;
   if (queue) {
     // stories about to vanish first (soonest), then the oldest
     all.sort((a, b) => {
@@ -84,28 +92,69 @@ export const reviewList = asyncHandler(async (req, res) => {
     });
   } else all.sort((a, b) => +b.createdAt - +a.createdAt);
   const rows = await contentCards(all.slice((page - 1) * limit, page * limit));
-  const by = Object.fromEntries(counts.map((c) => [c._id, c.n]));
   sendResponse(res, {
     message: 'Review',
-    data: { rows, counts: { in_review: by.in_review ?? 0, owner_unknown: by.owner_unknown ?? 0, awaiting_partner: by.awaiting_partner ?? 0, changes: by.changes ?? 0 } },
+    data: { rows, counts: { in_review: inReview, changes: changesN, missing: missingN, files: filesN } },
     pagination: { page, limit, total: all.length, pages: Math.ceil(all.length / limit) },
   });
 });
 
-/** The partner's open tasks the content could move to. */
-const relinkTasks = async (c) => {
-  if (!c.partner) return [];
-  const open = await openTasksOf(c.partner, { format: c.format });
-  const out = [];
-  for (const t of open) out.push({ kind: t.kind, ref: t.parent._id, item: t.doc._id, label: await taskLabel(t.kind, t.parent, t.doc), format: c.format });
-  return out;
+/** The partner's open tasks, each with the formats it takes. */
+const tasksToLink = async (partnerId, format = null) => {
+  const open = await openTasksOf(partnerId, { format });
+  return Promise.all(open.map(async (t) => ({ kind: t.kind, ref: t.parent._id, item: t.doc._id, label: await taskLabel(t.kind, t.parent, t.doc), formats: t.doc.delivery.anyOf })));
 };
+
+/** The partner's open tasks the content could move to. */
+const relinkTasks = (c) => (c.partner ? tasksToLink(c.partner, c.format) : []);
+
+/** @route GET /api/v1/partners/content/loose — posts Meta found with no task, grouped by the account that posted them. */
+export const looseList = asyncHandler(async (req, res) => {
+  const [rows, waiting] = await Promise.all([PartnerContent.find(LOOSE).sort({ postedAt: -1, createdAt: -1 }).limit(400), PartnerContent.countDocuments({ status: 'awaiting_partner' })]);
+  const cards = await contentCards(rows);
+  const groups = new Map();
+  for (const card of cards) {
+    const key = card.partner ? `partner:${card.partner._id}` : card.authorHandle ? `${card.platform}:${card.authorHandle}` : `post:${card._id}`;
+    if (!groups.has(key)) groups.set(key, { key, platform: card.platform, handle: card.authorHandle, partner: card.partner, suggestion: null, posts: [] });
+    const g = groups.get(key);
+    g.suggestion ??= card.suggestion;
+    g.posts.push(card);
+  }
+  const all = [...groups.values()];
+  const known = all.filter((g) => g.partner);
+  const tasks = await Promise.all(known.map((g) => tasksToLink(g.partner._id)));
+  const settings = await getPartnerSettings();
+  sendResponse(res, {
+    message: 'Content without a task',
+    data: {
+      known: known.map((g, i) => ({ ...g, tasks: tasks[i] })),
+      unknown: all.filter((g) => !g.partner).sort((a, b) => b.posts.length - a.posts.length),
+      /** Asked «ده تسليمك؟» and not answered yet. */
+      waiting,
+      metaOn: igTagsOn(settings),
+      lastSyncAt: cfg(settings).meta?.health?.lastSyncAt ?? null,
+    },
+  });
+});
+
+/** @route POST /api/v1/partners/content/loose/ignore { ids } — not ours, or not worth keeping. Nobody is told. */
+export const ignoreLoose = asyncHandler(async (req, res) => {
+  const done = await PartnerContent.updateMany(
+    { _id: { $in: req.body.ids }, ...LOOSE },
+    { $set: { status: 'rejected', review: { by: req.user._id, at: new Date(), note: '' } }, $push: { history: { status: 'rejected', at: new Date(), by: req.user._id, note: 'ignored' } } }
+  );
+  recordAdminActivity(req, { tab: 'partnerContent', action: 'update', resourceType: 'partnerContent', resourceId: req.body.ids[0], resourceLabel: `${done.modifiedCount} posts`, summary: 'Ignored posts found by Meta' });
+  sendResponse(res, { message: 'Ignored', data: { ignored: done.modifiedCount } });
+});
 
 /** @route GET /api/v1/partners/content/:id */
 export const getContent = asyncHandler(async (req, res) => {
   const c = await find(req.params.id);
-  const card = await cardOf(c);
-  sendResponse(res, { message: 'Content', data: { ...card, history: c.history, tasks: await relinkTasks(c), about: await contentProducts(c, { money: canSeePartnerMoney(req) }) } });
+  const money = canSeePartnerMoney(req);
+  const settings = await getPartnerSettings();
+  const metaOn = igTagsOn(settings);
+  const [card, tasks, about, effect] = await Promise.all([cardOf(c), relinkTasks(c), contentProducts(c, { money }), approvalEffect(c, { money, metaOn })]);
+  sendResponse(res, { message: 'Content', data: { ...card, history: c.history, tasks, about, effect, can: { ai: aiAvailable() && Boolean(cfg(settings).ai?.enabled), meta: metaOn } } });
 });
 
 /** @route PUT /api/v1/partners/content/:id { stats?, task?, format? } */
@@ -121,7 +170,7 @@ const act = (name, fn, summary) =>
     const c = await find(req.params.id);
     await fn(c, req);
     log(req, 'update', c, summary);
-    sendResponse(res, { message: name, data: await cardOf(c) });
+    sendResponse(res, { message: name, data: await cardOf(await find(c._id)) });
   });
 
 export const approve = act('Approved', async (c, req) => approveContent(c, { by: req.user._id, saveFile: req.body?.saveFile, settings: await getPartnerSettings() }), 'Approved a content');
@@ -136,19 +185,62 @@ export const gone = act('Marked gone', (c, req) => markGone(c, { by: req.user._i
 
 export const setOwner = act('Owner saved', (c, req) => assignOwner(c, { partnerId: req.body.partner, remember: Boolean(req.body.remember), by: req.user._id }), 'Set the owner of a content');
 
-export const notAPartner = act('Rejected', (c, req) => notPartner(c, { by: req.user._id }), 'Marked a content as not from a partner');
+export const unlinkAccount = act('Account forgotten', (c, req) => forgetAccount(c, { by: req.user._id }), 'Unlinked an account from a partner');
+
+export const keepPost = act('Saved', (c) => stillThere(c), 'Checked a post Meta stopped showing: still there');
+
+export const claimUpload = act('Yours now', (c, req) => claimFile(c._id, req.user._id), 'Took an upload task');
+
+export const releaseUpload = act('Left', (c) => releaseFile(c._id), 'Left an upload task');
+
+/** Bring the file from Meta now, instead of the team downloading it. */
+export const fetchUpload = act(
+  'Saved',
+  async (c) => {
+    const settings = await getPartnerSettings();
+    if (c.file?.state === 'saved') return;
+    if (c.platform !== 'instagram' || !igTagsOn(settings)) throw err('Meta does not give this file', 409, 'META_NO_FILE');
+    if (!(await saveFromMeta(c._id, settings))) throw err('Meta did not give this file', 409, 'META_NO_FILE');
+  },
+  'Brought a file from Meta'
+);
 
 export const askForOriginal = act('Asked', (c) => askOriginal(c), 'Asked a partner for the original video');
 
 export const markContentFile = act('Saved', (c, req) => markFile(c, req.body.mark ?? null), 'Checked a video for a platform mark');
 
-/** @route POST /api/v1/partners/content/:id/ai-read */
+/** @route POST /api/v1/partners/content/:id/ai-read — only when somebody asks. A failed read is an answer too: `ai.reason`. */
 export const aiRead = asyncHandler(async (req, res) => {
   const c = await find(req.params.id);
   const settings = await getPartnerSettings();
   if (!aiAvailable() || !cfg(settings).ai?.enabled) throw err('The AI reader is off', 409, 'AI_OFF');
-  if (!c.screenshot) throw err('There is no screenshot to read', 409, 'NO_SCREENSHOT');
-  await readContent(c._id, { settings });
+  if (!statShotsOf(c).length) throw err('There is no screenshot to read', 409, 'NO_SCREENSHOT');
+  await readContent(c, { settings });
+  sendResponse(res, { message: 'Read', data: await cardOf(c) });
+});
+
+/** @route POST /api/v1/partners/content/:id/ai-take { stats } — the team keeps the numbers it read, edited or not. */
+export const aiTake = asyncHandler(async (req, res) => {
+  const c = await find(req.params.id);
+  const picked = Object.fromEntries(STAT_KEYS.filter((k) => Number.isInteger(req.body.stats?.[k]) && req.body.stats[k] >= 0).map((k) => [k, req.body.stats[k]]));
+  if (!Object.keys(picked).length) throw err('There is no number to keep', 400, 'BAD_VALUE');
+  const next = takeRead(c, picked);
+  c.stats = next.stats;
+  c.statsSource = next.statsSource;
+  c.statsAt = new Date();
+  c.ai = { ...(c.ai?.toObject?.() ?? {}), proposed: null, unclear: (c.ai?.unclear ?? []).filter((k) => next.stats[k] == null) };
+  await c.save();
+  log(req, 'update', c, 'Kept the numbers the AI read');
+  sendResponse(res, { message: 'Saved', data: await cardOf(c) });
+});
+
+/** @route POST /api/v1/partners/content/:id/meta-read — asks Meta about this post now. */
+export const metaRead = asyncHandler(async (req, res) => {
+  const c = await find(req.params.id);
+  const settings = await getPartnerSettings();
+  if (c.platform !== 'instagram' || c.format === 'story') throw err('Meta does not read this one', 409, 'NOT_INSTAGRAM');
+  if (!igTagsOn(settings)) throw err('Turn on Meta and Instagram tags first', 409, 'META_OFF');
+  if (!(await lookUp(c._id, { settings }))) throw err('Meta did not answer', 502, 'META_ERROR');
   sendResponse(res, { message: 'Read', data: await cardOf(await find(c._id)) });
 });
 
@@ -162,7 +254,7 @@ export const createContent = asyncHandler(async (req, res) => {
     platform: req.body.platform,
     format: req.body.format,
     task: parseTaskField(req.body.task),
-    files: { screenshot: uploaded(req, 'screenshot'), file: uploaded(req, 'file') },
+    files: { statShots: uploadedAll(req, 'statShots'), file: uploaded(req, 'file') },
     settings,
   });
   log(req, 'create', c, 'Added a content');
@@ -227,19 +319,19 @@ const notJoinedList = async (kind, parent, joinedIds, settings) => {
     .map((u) => ({ partner: { _id: u._id, name: u.name, code: u.referralCode ?? null }, lastActive: u.lastActiveAt ?? null }));
 };
 
-const groupRows = async ({ kind, parent, money }) => {
+/** Everyone working on one campaign / batch, in groups. `full` also lists who could join and did not. */
+const groupRows = async ({ kind, parent, full = false }) => {
   const Model = kind === 'campaign' ? CampaignEntry : PrRequest;
   const key = kind === 'campaign' ? 'campaign' : 'batch';
   const docs = await Model.find({ [key]: parent._id, status: { $in: ['accepted', 'done', 'withdrawn', 'cancelled'] }, delivery: { $ne: null } });
   const live = docs.filter((d) => d.delivery.state !== 'cancelled' && !(d.status === 'withdrawn' && !d.delivery.quit));
   const contentIds = live.flatMap((d) => d.delivery.items);
-  const [contents, refs, orders, products] = await Promise.all([
-    PartnerContent.find({ _id: { $in: contentIds } }).select('status format url source stats file task').lean(),
+  const [contents, refs, orders] = await Promise.all([
+    PartnerContent.find({ _id: { $in: contentIds } }).sort({ createdAt: -1 }).lean(),
     partnerRefs(live.map((d) => d.partner)),
-    orderBriefs(live.map((d) => d.order)),
-    kind === 'batch' ? Product.find({ _id: { $in: live.map((d) => d.product).filter(Boolean) } }).select('nameAr nameEn name').lean() : [],
+    full ? orderBriefs(live.map((d) => d.order)) : new Map(),
   ]);
-  void products;
+  const cards = new Map((await contentCards(contents)).map((card) => [String(card._id), card]));
   const rows = live.map((d) => {
     const mine = contents.filter((c) => d.delivery.items.some((id) => same(id, c._id)));
     const counted = mine.filter((c) => c.status !== 'rejected' && d.delivery.anyOf.includes(c.format));
@@ -248,8 +340,14 @@ const groupRows = async ({ kind, parent, money }) => {
     return {
       item: d._id,
       partner: ref ? { _id: ref._id, name: ref.name, code: ref.code } : null,
-      delivery: { state: d.delivery.state, deliverBy: d.delivery.deliverBy, extension: d.delivery.extension ? { days: d.delivery.extension.days, by: d.delivery.extension.by } : null, problem: d.delivery.problem ?? null, quit: d.delivery.quit ?? null },
-      contents: mine.map((c) => ({ _id: c._id, status: c.status, format: c.format, url: c.url })),
+      delivery: { state: d.delivery.state, deliverBy: d.delivery.deliverBy, extension: d.delivery.extension ? { days: d.delivery.extension.days, by: d.delivery.extension.by } : null, problem: d.delivery.problem ?? null, quit: d.delivery.quit ?? null, doneAt: d.delivery.doneAt ?? null },
+      /** How many posts the task asks for, and how many count towards it. */
+      count: d.delivery.count,
+      sent: Math.min(counted.length, d.delivery.count),
+      contents: mine.map((c) => {
+        const card = cards.get(String(c._id));
+        return { ...contentLite(card), views: card.stats?.views ?? null, late: card.late };
+      }),
       checks: {
         content: counted.length >= d.delivery.count,
         tag: counted.length ? (counted.some((c) => ['meta_ig_tag', 'meta_fb_mention', 'meta_story'].includes(c.source)) ? true : null) : null,
@@ -266,22 +364,32 @@ const groupRows = async ({ kind, parent, money }) => {
     else if (row.delivery.state === 'in_review') groups.review.push(row);
     else groups.missing.push(row);
   }
-  void money;
+  if (!full) return groups;
   const joined = await Model.find({ [key]: parent._id }).distinct('partner');
   const settings = await getPartnerSettings();
   groups.notJoined = await notJoinedList(kind, parent, joined, settings);
   return groups;
 };
 
+/** Pictures for a card without a cover: { id, name, image }. */
+const productPictures = async (items) => {
+  const ids = items.map((x) => x.product).filter(Boolean);
+  const rows = ids.length ? await Product.find({ _id: { $in: ids } }).select('nameAr nameEn name images').lean() : [];
+  return rows.map((p) => ({ id: p._id, name: p.nameAr || p.nameEn || p.name, image: p.images?.[0] ?? null }));
+};
+
 const headOf = async (kind, parent, money, settings, lang = 'ar') => {
   void settings;
   const en = lang === 'en';
+  const items = kind === 'campaign' ? (parent.reward?.bundle ?? []) : (parent.products ?? []);
+  const about = { status: parent.status, picture: parent.coverImage || null, products: await productPictures(items) };
   const days = parent.content?.deliverDays ?? 14;
   const deadline = en ? `${days} days from receipt` : `${days} يوم من الاستلام`;
   if (kind === 'campaign') {
     const types = parent.content?.types ?? [];
     const first = parent.reward?.bundle?.[0]?.product ? await Product.findById(parent.reward.bundle[0].product).select('nameAr nameEn name').lean() : null;
     return {
+      ...about,
       label: en ? parent.titleEn || parent.titleAr : parent.titleAr || parent.titleEn,
       required: requiredText(types.length ? types : ['reel'], parent.content?.count ?? 1, lang),
       tag: parent.content?.tag ?? '@oxxila.pharma',
@@ -290,6 +398,7 @@ const headOf = async (kind, parent, money, settings, lang = 'ar') => {
     };
   }
   return {
+    ...about,
     label: en ? `Pitch: ${parent.titleEn || parent.titleAr || parent.number}` : `قدّم بفكرة: ${parent.titleAr || parent.number}`,
     required: (en ? BATCH_FORMAT_EN : BATCH_FORMAT)[parent.content?.min] ?? (en ? 'one reel' : 'ريل'),
     tag: parent.content?.tag ?? '@oxxila.pharma',
@@ -298,23 +407,42 @@ const headOf = async (kind, parent, money, settings, lang = 'ar') => {
   };
 };
 
-/** @route GET /api/v1/partners/content/deliveries/tasks */
+const LAST_FINISHED = 12;
+const PICTURES = 5;
+
+/** @route GET /api/v1/partners/content/deliveries/tasks — the running ones, then the last that finished. */
 export const deliveryTasks = asyncHandler(async (req, res) => {
   await backfillDeliveries();
-  const [campaigns, batches] = await Promise.all([
-    PartnerCampaign.find({ kind: 'content', status: 'running' }).sort({ createdAt: -1 }).lean(),
-    PrBatch.find({ status: 'sent' }).sort({ createdAt: -1 }).lean(),
+  const en = req.query.lang === 'en';
+  const [campaigns, batches, oldCampaigns, oldBatches] = await Promise.all([
+    PartnerCampaign.find({ kind: 'content', status: 'running' }).lean(),
+    PrBatch.find({ status: 'sent' }).lean(),
+    PartnerCampaign.find({ kind: 'content', status: 'done' }).sort({ updatedAt: -1 }).limit(LAST_FINISHED).lean(),
+    PrBatch.find({ status: 'done' }).sort({ updatedAt: -1 }).limit(LAST_FINISHED).lean(),
   ]);
-  const out = [];
   const row = async (kind, parent) => {
-    const g = await groupRows({ kind, parent, money: false });
-    const latest = [...g.review, ...g.missing, ...g.done].reduce((m, r) => (r.delivery.deliverBy && +new Date(r.delivery.deliverBy) > m ? +new Date(r.delivery.deliverBy) : m), 0);
-    out.push({ kind, ref: parent._id, label: kind === 'campaign' ? parent.titleAr : `قدّم بفكرة: ${parent.titleAr || parent.number}`, status: parent.status, counts: { review: g.review.length, done: g.done.length, missing: g.missing.length, notJoined: g.notJoined.length }, dueAt: latest ? new Date(latest) : null, createdAt: parent.createdAt });
+    const g = await groupRows({ kind, parent });
+    const all = [...g.review, ...g.missing, ...g.done];
+    const latest = all.reduce((m, r) => (r.delivery.deliverBy && +new Date(r.delivery.deliverBy) > m ? +new Date(r.delivery.deliverBy) : m), 0);
+    const posts = all.flatMap((r) => r.contents).filter((c) => c.status !== 'rejected' && (c.postShot || c.file?.mediaFile || c.storyFile));
+    posts.sort((a, b) => +new Date(b.createdAt) - +new Date(a.createdAt));
+    const title = en ? parent.titleEn || parent.titleAr : parent.titleAr || parent.titleEn;
+    return {
+      kind,
+      ref: parent._id,
+      label: kind === 'campaign' ? title : `${en ? 'Pitch' : 'قدّم بفكرة'}: ${title || parent.number}`,
+      status: parent.status,
+      picture: parent.coverImage || null,
+      products: await productPictures(kind === 'campaign' ? (parent.reward?.bundle ?? []) : (parent.products ?? [])),
+      posts: posts.slice(0, PICTURES),
+      counts: { review: g.review.length, done: g.done.length, missing: g.missing.length, late: g.missing.filter((r) => r.delivery.state === 'late').length, problems: [...g.review, ...g.missing].filter((r) => r.delivery.problem?.state === 'open').length },
+      dueAt: latest ? new Date(latest) : null,
+      createdAt: parent.createdAt,
+    };
   };
-  for (const c of campaigns) await row('campaign', c);
-  for (const b of batches) await row('batch', b);
+  const out = await Promise.all([...[...campaigns, ...oldCampaigns].map((c) => row('campaign', c)), ...[...batches, ...oldBatches].map((b) => row('batch', b))]);
   out.sort((a, b) => +new Date(b.createdAt) - +new Date(a.createdAt));
-  sendResponse(res, { message: 'Tasks', data: out.map(({ createdAt, ...rest }) => rest) });
+  sendResponse(res, { message: 'Tasks', data: out });
 });
 
 /** @route GET /api/v1/partners/content/deliveries?kind=campaign|batch&ref= */
@@ -326,7 +454,7 @@ export const deliveries = asyncHandler(async (req, res) => {
   await backfillDeliveries();
   const money = canSeePartnerMoney(req);
   const settings = await getPartnerSettings();
-  const [head, groups] = await Promise.all([headOf(kind, parent, money, settings, req.query.lang === 'en' ? 'en' : 'ar'), groupRows({ kind, parent, money })]);
+  const [head, groups] = await Promise.all([headOf(kind, parent, money, settings, req.query.lang === 'en' ? 'en' : 'ar'), groupRows({ kind, parent, full: true })]);
   sendResponse(res, { message: 'Deliveries', data: { head, groups } });
 });
 
@@ -417,13 +545,13 @@ const folderLabels = async (keys) => {
   return out;
 };
 
-const uploadRow = (card, label, extra = {}) => ({ content: contentLite(card), folderLabel: label, since: card.file?.taskAt ?? card.createdAt, storyVanishAt: card.format === 'story' ? card.expiresAt : null, ...extra });
+const uploadRow = (card, label, extra = {}) => ({ content: contentLite(card), folderLabel: label, canFetch: card.platform === 'instagram' && card.format !== 'story', since: card.file?.taskAt ?? card.createdAt, storyVanishAt: card.format === 'story' ? card.expiresAt : null, ...extra });
 
 /** @route GET /api/v1/partners/content/uploads */
 export const uploads = asyncHandler(async (req, res) => {
   const settings = await getPartnerSettings();
   const since = new Date(Date.now() - 8 * DAY);
-  const rows = await PartnerContent.find({ $or: [{ 'file.state': 'task' }, { 'file.taskAt': { $gte: since } }] }).sort({ 'file.taskAt': 1 });
+  const rows = await PartnerContent.find({ $or: [{ 'file.state': 'task' }, { 'file.taskAt': { $gte: since } }], status: { $ne: 'rejected' } }).sort({ 'file.taskAt': 1 });
   const ctx = await cardContext(rows);
   const labels = await folderLabels([...new Set(rows.map(folderKeyOf))]);
   const today = cairoDay(new Date());
@@ -452,11 +580,20 @@ export const uploads = asyncHandler(async (req, res) => {
       doneToday,
       days,
       reminder: { hour: cfg(settings).uploadReminderHour ?? 10 },
+      metaOn: igTagsOn(settings),
     },
   });
 });
 
 const BY = ['task', 'partner', 'day'];
+
+/** Each library file with its content: one that was turned down is not in the library; `waiting` = not reviewed yet; `face` = a still to show. */
+const WITH_CONTENT = [
+  { $lookup: { from: PartnerContent.collection.name, localField: 'content', foreignField: '_id', pipeline: [{ $project: { status: 1, postShot: 1 } }], as: 'about' } },
+  { $set: { about: { $first: '$about' } } },
+  { $match: { 'about.status': { $ne: 'rejected' } } },
+  { $set: { waiting: { $in: ['$about.status', ['in_review', 'changes', 'awaiting_partner']] }, face: { $cond: [{ $eq: [{ $substrCP: ['$mime', 0, 6] }, 'image/'] }, '$_id', { $ifNull: ['$about.postShot', null] }] } } },
+];
 
 const mediaKey = {
   task: { $cond: [{ $eq: ['$task.kind', 'none'] }, 'none', { $concat: ['$task.kind', ':', { $toString: '$task.ref' }] }] },
@@ -486,14 +623,17 @@ export const library = asyncHandler(async (req, res) => {
   const by = byOf(req);
   // Every partner has a folder from the start, before anything of theirs is uploaded.
   const [files, missing, partners] = await Promise.all([
-    MediaFile.aggregate([{ $match: { kind: 'content' } }, { $group: { _id: mediaKey[by], count: { $sum: 1 }, last: { $max: '$createdAt' } } }]),
+    MediaFile.aggregate([{ $match: { kind: 'content' } }, ...WITH_CONTENT, { $sort: { createdAt: -1 } }, { $group: { _id: mediaKey[by], count: { $sum: 1 }, waiting: { $sum: { $cond: ['$waiting', 1, 0] } }, last: { $max: '$createdAt' }, faces: { $push: '$face' } } }, { $set: { faces: { $slice: [{ $setDifference: ['$faces', [null]] }, 4] } } }]),
     PartnerContent.aggregate([{ $match: { 'file.state': 'task' } }, { $group: { _id: missingKey[by], count: { $sum: 1 } } }]),
     by === 'partner' ? User.find({ 'partner.isPartner': true }).select('_id').lean() : [],
   ]);
   const keys = [...new Set([...files.map((f) => f._id), ...missing.map((m) => m._id), ...partners.map((p) => String(p._id))].filter((k) => k !== null && k !== undefined && k !== 'null'))];
   const labels = await folderLabelsFor(by, keys);
   const folders = keys
-    .map((key) => ({ key, label: labels.get(key) ?? key, count: files.find((f) => f._id === key)?.count ?? 0, missing: missing.find((m) => m._id === key)?.count ?? 0, last: files.find((f) => f._id === key)?.last ?? null }))
+    .map((key) => {
+      const f = files.find((x) => x._id === key);
+      return { key, label: labels.get(key) ?? key, count: f?.count ?? 0, waiting: f?.waiting ?? 0, missing: missing.find((m) => m._id === key)?.count ?? 0, last: f?.last ?? null, pictures: (f?.faces ?? []).map((id) => watchLink(id)) };
+    })
     .sort((a, b) => +new Date(b.last ?? 0) - +new Date(a.last ?? 0) || a.label.localeCompare(b.label, 'ar'));
   sendResponse(res, { message: 'Library', data: { folders, totals: { files: folders.reduce((n, f) => n + f.count, 0), missing: folders.reduce((n, f) => n + f.missing, 0) } } });
 });
@@ -511,8 +651,8 @@ export const libraryFolder = asyncHandler(async (req, res) => {
   const limit = 40;
   const match = folderMatch(by, key);
   const [files, total, missingRows] = await Promise.all([
-    MediaFile.aggregate([{ $match: match.files }, { $sort: { createdAt: -1 } }, { $skip: (page - 1) * limit }, { $limit: limit }]),
-    MediaFile.aggregate([{ $match: match.files }, { $count: 'n' }]),
+    MediaFile.aggregate([{ $match: match.files }, ...WITH_CONTENT, { $sort: { createdAt: -1 } }, { $skip: (page - 1) * limit }, { $limit: limit }]),
+    MediaFile.aggregate([{ $match: match.files }, ...WITH_CONTENT, { $count: 'n' }]),
     PartnerContent.aggregate([{ $match: match.missing }, { $sort: { createdAt: 1 } }]),
   ]);
   const missingDocs = missingRows.map((r) => PartnerContent.hydrate(r));
@@ -533,7 +673,7 @@ export const libraryFolder = asyncHandler(async (req, res) => {
 export const libraryZip = asyncHandler(async (req, res) => {
   const by = byOf(req);
   const key = String(req.query.key ?? '');
-  const files = await MediaFile.aggregate([{ $match: folderMatch(by, key).files }, { $sort: { createdAt: 1 } }]);
+  const files = await MediaFile.aggregate([{ $match: folderMatch(by, key).files }, ...WITH_CONTENT, { $sort: { createdAt: 1 } }]);
   if (!files.length) throw err('This folder has no files', 404, 'NOT_FOUND');
   const users = await User.find({ _id: { $in: files.map((f) => f.partner).filter(Boolean) } }).select('name').lean();
   const labels = await folderLabelsFor(by, [key]);
@@ -548,7 +688,7 @@ const settingsView = (settings) => {
   const c = settings.partnersHub?.content?.toObject?.() ?? settings.partnersHub?.content ?? {};
   return {
     ...c,
-    ai: { ...(c.ai ?? {}), available: aiAvailable() },
+    ai: { ...(c.ai ?? {}), model: modelOf(c.ai), available: aiAvailable() },
     meta: { ...(c.meta ?? {}), tokenSet: tokenSet(), igUser: igUserId(), page: pageId() },
   };
 };
@@ -600,15 +740,40 @@ export const saveContentSettings = asyncHandler(async (req, res) => {
   sendResponse(res, { message: 'Saved', data: settingsView(settings) });
 });
 
-/** @route POST /api/v1/partners/content/meta/test — read-only calls. */
-export const metaTest = asyncHandler(async (req, res) => {
-  if (!tokenSet()) return sendResponse(res, { message: 'Meta test', data: { ok: false, account: null, tagsVisible: 0, error: 'META_SYSTEM_TOKEN is not set' } });
-  try {
+/** One card of the connection page, tried now with a read. Returns { ok, reason, detail }. */
+const TESTS = {
+  instagram: async () => {
     const account = await graph(igUserId(), { fields: 'username,followers_count' });
     const tags = await graph(`${igUserId()}/tags`, { fields: 'id', limit: 50 });
-    return sendResponse(res, { message: 'Meta test', data: { ok: true, account: { username: account.username, followers: account.followers_count ?? null }, tagsVisible: (tags.data ?? []).length } });
+    return { name: `@${account.username}`, followers: account.followers_count ?? null, posts: (tags.data ?? []).length };
+  },
+  facebook: async () => {
+    const token = await pageToken();
+    const [page, tagged] = await Promise.all([graph(pageId(), { fields: 'name,followers_count' }, { token }), graph(`${pageId()}/tagged`, { fields: 'id', limit: 50 }, { token })]);
+    return { name: page.name, followers: page.followers_count ?? null, posts: (tagged.data ?? []).length };
+  },
+  ai: async (settings) => {
+    const model = modelOf(cfg(settings).ai);
+    const answer = await fetch(`https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(model)}`, { headers: { 'x-goog-api-key': process.env.GEMINI_API_KEY }, signal: AbortSignal.timeout(15000) }).catch((error) => {
+      throw new AiError('network', error.message);
+    });
+    if (!answer.ok) throw new AiError(failureReason(answer.status, (await answer.json().catch(() => ({})))?.error?.message ?? ''), `Gemini ${answer.status}`);
+    return { name: model };
+  },
+};
+
+/** @route POST /api/v1/partners/content/meta/test { what: instagram | facebook | ai } — read-only calls. */
+export const metaTest = asyncHandler(async (req, res) => {
+  const { what = 'instagram' } = req.body ?? {};
+  const answer = (data) => sendResponse(res, { message: 'Test', data: { what, ...data } });
+  if (what === 'ai' ? !aiAvailable() : !tokenSet()) return answer({ ok: false, reason: 'no_key' });
+  try {
+    return answer({ ok: true, ...(await TESTS[what](await getPartnerSettings())) });
   } catch (error) {
-    return sendResponse(res, { message: 'Meta test', data: { ok: false, account: null, tagsVisible: 0, error: error instanceof MetaError ? `${error.code}: ${error.message}` : String(error.message) } });
+    if (error instanceof AiError) return answer({ ok: false, reason: error.reason });
+    if (!(error instanceof MetaError)) throw error;
+    const reason = error.code === 'NETWORK' ? 'network' : Number(error.code) === 190 ? 'bad_key' : TOKEN_CODES.includes(Number(error.code)) ? 'no_permission' : 'other';
+    return answer({ ok: false, reason, error: `${error.code}: ${error.message}` });
   }
 });
 
@@ -620,7 +785,7 @@ export const metaSync = asyncHandler(async (req, res) => {
   if (!meta.enabled || !meta.igTags) throw err('Turn on Meta and Instagram tags first', 409, 'META_OFF');
   try {
     const r = await runMetaSync();
-    sendResponse(res, { message: 'Synced', data: { found: r.found, new: r.new, updated: r.updated } });
+    sendResponse(res, { message: 'Synced', data: { found: r.found, new: r.new, updated: r.updated, missing: r.missing } });
   } catch (error) {
     throw error instanceof MetaError ? err(`Meta: ${error.message}`, 502, 'META_ERROR', { code: error.code }) : error;
   }

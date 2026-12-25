@@ -4,7 +4,7 @@ import PartnerContent from '../../models/PartnerContent.js';
 import PartnerContest from '../../models/PartnerContest.js';
 import { approveWinner, contestEntries, contestMonth, contestRules, rankEntries } from '../../services/partners/contest.js';
 import { cardContext, contentCard } from '../../services/partners/content/serialize.js';
-import { canDecidePayouts } from '../../services/partners/permissions.js';
+import { canDecidePayouts, canSeePartnerMoney } from '../../services/partners/permissions.js';
 import { getPartnerSettings } from '../../services/partners/program.js';
 import { diffFields, recordAdminActivity, saveAdminActivity } from '../../utils/adminActivity.js';
 import ApiError from '../../utils/apiError.js';
@@ -15,6 +15,8 @@ export const getContest = asyncHandler(async (req, res) => {
   const win = contestMonth(req.query.month);
   const rules = contestRules(await getPartnerSettings());
   const [entries, winners] = await Promise.all([contestEntries(win), PartnerContest.find().sort({ _id: -1 }).limit(24).populate('partner', 'name').lean()]);
+  // The prize is money: only for who may see partners' money.
+  const prizeOf = canSeePartnerMoney(req) ? (x) => x.prize : () => undefined;
   const ranked = rankEntries(entries, rules.teamWeight);
   const ctx = await cardContext(ranked);
   const winner = winners.find((w) => w._id === win.key) ?? (await PartnerContest.findById(win.key).populate('partner', 'name').lean());
@@ -24,14 +26,14 @@ export const getContest = asyncHandler(async (req, res) => {
       month: win.key,
       endsAt: win.end,
       over: win.end <= new Date(),
-      settings: rules,
+      settings: { ...rules, prize: prizeOf(rules) },
       canApprove: canDecidePayouts(req),
       rows: ranked.map((e) => {
-        const { _id, partner, platform, url, file } = contentCard(e, ctx);
-        return { _id, partner, platform, url, file, stats: e.stats, rating: e.rating, performance: e.performance, engagement: e.engagement, noStats: e.noStats, score: e.score, rank: e.rank, approvedAt: e.review.at };
+        const { _id, partner, platform, url, file, postShot } = contentCard(e, ctx);
+        return { _id, partner, platform, url, file, postShot, stats: e.stats, rating: e.rating, performance: e.performance, engagement: e.engagement, noStats: e.noStats, score: e.score, rank: e.rank, approvedAt: e.review.at };
       }),
-      winner: winner ? { content: winner.content, partner: winner.partner?.name ?? '', prize: winner.prize, score: winner.score, paidAt: winner.paidAt } : null,
-      winners: winners.map((w) => ({ month: w._id, partner: w.partner?.name ?? '', prize: w.prize })),
+      winner: winner ? { content: winner.content, partner: winner.partner?.name ?? '', prize: prizeOf(winner), score: winner.score, paidAt: winner.paidAt } : null,
+      winners: winners.map((w) => ({ month: w._id, partner: w.partner?.name ?? '', prize: prizeOf(w) })),
     },
   });
 });

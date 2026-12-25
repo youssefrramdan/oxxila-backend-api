@@ -35,3 +35,26 @@ export const mergeStats = (stats, statsSource, incoming, from) => {
   }
   return { stats: nextStats, statsSource: nextSource, changed };
 };
+
+/** Numbers a post never shows to other accounts, whatever kind it is. */
+const PRIVATE = ['reach', 'shares', 'saves', 'replies', 'linkClicks'];
+
+/**
+ * Why each missing number is missing: { views: 'personal', saves: 'private', … }. A key with a number is left out.
+ *   tiktok | facebook | other | story — Meta does not read these.   private — only its owner sees it.
+ *   personal — a personal Instagram account.   no_handle — the partner has no account saved.
+ *   not_found — not among the account's posts.   hidden — the account hides it.   off / waiting — Meta is off / did not look yet.
+ */
+export const missingWhy = (c, { metaOn = false } = {}) => {
+  const out = {};
+  for (const key of RELEVANT[c.format] ?? RELEVANT.reel) {
+    if (num(c.stats?.[key]) !== null) continue;
+    if (c.platform !== 'instagram') out[key] = c.platform;
+    else if (c.format === 'story') out[key] = 'story';
+    else if (PRIVATE.includes(key)) out[key] = 'private';
+    else if (c.metaLook === 'ok') out[key] = 'hidden';
+    else if (c.metaLook) out[key] = c.metaLook;
+    else out[key] = metaOn ? 'waiting' : 'off';
+  }
+  return out;
+};

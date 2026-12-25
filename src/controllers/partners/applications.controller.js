@@ -16,6 +16,7 @@ import { howTopics } from '../../services/partners/knowledge/library.js';
 import { unreadMessagesOf } from '../../services/partners/messages.js';
 import { notifyPartner } from '../../services/partners/notify.js';
 import { shownRate } from '../../services/partners/caps.js';
+import { missingAccounts } from '../../services/partners/accounts.js';
 import { LIVE_ORDER, baseRateFor, getPartnerSettings, isPartner } from '../../services/partners/program.js';
 import { DAY, escapeRegex, pick } from '../../services/partners/shared.js';
 import { savePartnerTerms } from '../../services/partners/terms.js';
@@ -160,7 +161,7 @@ export const getShell = asyncHandler(async (req, res) => {
     reading,
     ensureReferralCoupon(user),
     PartnerNotification.countDocuments({ partner: user._id, readAt: null }),
-    PartnerApplication.findOne({ user: user._id, status: 'approved' }).sort({ createdAt: -1 }).select('instagram facebook').lean(),
+    PartnerApplication.findOne({ user: user._id, status: 'approved' }).sort({ createdAt: -1 }).select('instagram facebook tiktok').lean(),
     reading.then((s) => shellCounts(user, s)),
     unreadMessagesOf(user._id),
     active ? howTopics().catch(() => []) : [],
@@ -187,7 +188,15 @@ export const getShell = asyncHandler(async (req, res) => {
       suspension: active ? null : { reason: user.partner?.suspendReason ?? '', at: user.partner?.suspendedAt ?? null },
       minWithdrawal: settings.partnerMinWithdrawal,
       payoutDays: settings.partnerPayoutDays ?? 3,
-      social: { instagram: application?.instagram || '', facebook: application?.facebook || '' },
+      /** Their accounts, from the application until they save them. `missing`: what still stops them applying and sending. */
+      social: {
+        instagram: user.partner?.instagram || application?.instagram || '',
+        facebook: user.partner?.facebook || application?.facebook || '',
+        tiktok: user.partner?.tiktok || application?.tiktok || '',
+        missing: missingAccounts(user),
+      },
+      /** They have somewhere to receive their money. */
+      hasPayout: Boolean(user.partner?.payoutMethods?.length),
       unread,
       ...messages,
       counts,

@@ -82,6 +82,8 @@ import { rateLimit } from '../../middlewares/rateLimit.middleware.js';
 import validate from '../../middlewares/validate.middleware.js';
 import { PARTNER_TOURS } from '../../constants/partnerTours.js';
 import { VIDEO_TYPES } from '../../services/mediaLibrary.js';
+import { requireAccounts } from '../../services/partners/accounts.js';
+import { MAX_STAT_SHOTS } from '../../services/partners/content/content.js';
 import { HOUR } from '../../services/partners/shared.js';
 import {
   mongoId,
@@ -145,7 +147,7 @@ const work = requirePartnerOrSuspended;
 const doWork = [requirePartnerOrSuspended, requireActivePartner];
 router.get('/me/campaigns', work, myCampaigns);
 router.get('/me/campaigns/:id', work, idParam, myCampaign);
-router.post('/me/campaigns/:id/apply', doWork, mongoId('id'), optionalText('pitch', 500), validate, applyCampaign);
+router.post('/me/campaigns/:id/apply', doWork, requireAccounts, mongoId('id'), optionalText('pitch', 500), validate, applyCampaign);
 router.post('/me/campaigns/:id/invite', doWork, mongoId('id'), body('accept').isBoolean().toBoolean(), validate, answerCampaignInvite);
 router.post('/me/campaigns/:id/withdraw', doWork, mongoId('id'), optionalText('reason', 300), validate, withdrawCampaign);
 router.get('/me/batches/open', work, myOpenBatch);
@@ -153,6 +155,7 @@ router.get('/me/batches/:id', work, idParam, myBatch);
 router.post(
   '/me/batches/:id/apply',
   doWork,
+  requireAccounts,
   mongoId('id'),
   body('product').isMongoId().withMessage('Choose a product'),
   body('format').isIn(['reel', 'post', 'stories3']).withMessage('Choose what you will post'),
@@ -178,9 +181,9 @@ const deliv = [requirePartnerOrSuspended, requireDeliveriesTab];
 const doDeliv = [requirePartnerOrSuspended, requireActivePartner, requireDeliveriesTab];
 router.get('/me/deliveries', deliv, myDeliveries);
 router.get('/me/deliveries/:kind/:item', deliv, taskParams, validate, myDelivery);
-router.post('/me/content', doDeliv, partnerUpload(['screenshot', 'story']), addContent);
+router.post('/me/content', doDeliv, requireAccounts, partnerUpload({ statShots: MAX_STAT_SHOTS, postShot: 1, story: 1 }), addContent);
 router.post('/me/content/:id/confirm', doDeliv, mongoId('id'), body('answer').isIn(['yes', 'other', 'no']), validate, confirmContent);
-router.post('/me/content/:id/resubmit', doDeliv, mongoId('id'), partnerUpload(['screenshot']), validate, resubmitContent);
+router.post('/me/content/:id/resubmit', doDeliv, mongoId('id'), partnerUpload({ statShots: MAX_STAT_SHOTS, postShot: 1 }), validate, resubmitContent);
 // The video itself, in pieces (services/mediaLibrary.js)
 router.post(
   '/me/content/:id/file',

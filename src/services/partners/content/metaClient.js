@@ -26,8 +26,9 @@ export class MetaError extends Error {
   }
 }
 
-/** "This object does not exist" (a deleted post): code 100 with subcode 33 / 24, or that wording. */
-export const isNotFound = (error) => Boolean(error) && ((Number(error.code) === 100 && [33, 24].includes(Number(error.error_subcode ?? error.subcode))) || /does not exist/i.test(error.message || ''));
+/** Meta answered "there is no such thing": an object (100 with 33 / 24) or a professional account (110, e.g. a personal one). */
+export const isNotFound = (error) =>
+  Boolean(error) && ((Number(error.code) === 100 && [33, 24].includes(Number(error.error_subcode ?? error.subcode))) || Number(error.code) === 110 || /does not exist/i.test(error.message || ''));
 
 /**
  * Pure: the next health after one call. `failures` is the run of failures so far.

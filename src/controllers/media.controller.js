@@ -230,7 +230,7 @@ export const cancelUpload = asyncHandler(async (req, res) => {
 export const watch = (what) =>
   asyncHandler(async (req, res) => {
     if (!isWatchLink(req.params.id, req.query.until, req.query.key)) throw new ApiError('This link has expired', 403);
-    const file = await MediaFile.findOne({ _id: req.params.id, kind: { $in: ['store', 'content'] } }).lean();
+    const file = await MediaFile.findOne({ _id: req.params.id, kind: { $ne: 'receipt' } }).lean();
     if (!file || (what === 'poster' && !file.poster)) throw new ApiError('File not found', 404);
     await streamMedia(req, res, what === 'poster' ? { path: file.poster, mime: 'image/jpeg' } : file, { download: req.query.download === '1' });
   });

@@ -3,21 +3,27 @@
 // The shapes of phase 5: `contentCard` (admin), `myContent` and `taskCard` (partner), file references.
 // Contract: docs/partners-hub/plans/phase5-api.md §5 and §6.
 import CampaignEntry from '../../../models/CampaignEntry.js';
+import LoyaltySettings from '../../../models/LoyaltySettings.js';
 import MediaFile from '../../../models/MediaFile.js';
 import PartnerCampaign from '../../../models/PartnerCampaign.js';
 import PartnerContent from '../../../models/PartnerContent.js';
+import PartnerSocialLink from '../../../models/PartnerSocialLink.js';
 import PrBatch from '../../../models/PrBatch.js';
 import PrRequest from '../../../models/PrRequest.js';
 import Product from '../../../models/Product.js';
 import User from '../../../models/User.js';
 import { DAY, pickLang, same } from '../shared.js';
-import { partnerMaySendFile } from './content.js';
+import { watchLink } from '../../mediaLibrary.js';
+import { statShotsOf } from './ai.js';
+import { accountKey, igTagsOn, partnerMaySendFile } from './content.js';
+import { normalizeHandle } from './manual.js';
+import { missingWhy } from './stats.js';
 import { OPEN_STATES, isApprovedItem, requiredText, tasksOf } from './delivery.js';
 
 export const ADMIN_FILES = '/api/v1/partners/content/files';
 export const PARTNER_FILES = '/api/v1/partners/me/files';
 
-export const fileRef = (m, base = ADMIN_FILES) => (m ? { _id: m._id, mime: m.mime, size: m.size, url: `${base}/${m._id}`, name: m.originalName || '', source: m.source ?? null } : null);
+export const fileRef = (m, base = ADMIN_FILES) => (m ? { _id: m._id, mime: m.mime, size: m.size, url: `${base}/${m._id}`, watch: watchLink(m._id), poster: m.poster ? watchLink(m._id, 'poster') : null, hevc: Boolean(m.hevc), name: m.originalName || '', source: m.source ?? null } : null);
 
 /** "قدّم بفكرة: عرض الشتا · سيروم فيتامين سي" for batch tasks, the title for campaign tasks. Map(taskItemId → label). */
 export const taskLabels = async (contents) => {
@@ -43,23 +49,34 @@ export const taskLabels = async (contents) => {
 
 /** Load everything the cards need for many contents at once. */
 export const cardContext = async (contents) => {
-  const userIds = [...new Set(contents.flatMap((c) => [c.partner, c.suggestion]).filter(Boolean).map(String))];
-  const fileIds = [...new Set(contents.flatMap((c) => [c.screenshot, c.storyFile, c.file?.mediaFile]).filter(Boolean).map(String))];
-  const [users, files, labels] = await Promise.all([
-    userIds.length ? User.find({ _id: { $in: userIds } }).select('name referralCode partner.instagram').lean() : [],
-    fileIds.length ? MediaFile.find({ _id: { $in: fileIds } }).select('mime size originalName source').lean() : [],
+  const userIds = [...new Set(contents.flatMap((c) => [c.partner, c.suggestion, c.file?.claimedBy]).filter(Boolean).map(String))];
+  const fileIds = [...new Set(contents.flatMap((c) => [c.postShot, c.storyFile, c.file?.mediaFile, ...statShotsOf(c)]).filter(Boolean).map(String))];
+  const handles = [...new Set(contents.filter((c) => c.partner && c.authorHandle).map((c) => accountKey(c.platform, c.authorHandle)))];
+  const [users, files, labels, settings, links] = await Promise.all([
+    userIds.length ? User.find({ _id: { $in: userIds } }).select('name referralCode partner.instagram partner.facebook').lean() : [],
+    fileIds.length ? MediaFile.find({ _id: { $in: fileIds } }).select('mime size originalName source poster hevc').lean() : [],
     taskLabels(contents),
+    LoyaltySettings.getSingleton(),
+    handles.length ? PartnerSocialLink.find({ key: { $in: handles } }).lean() : [],
   ]);
-  return { users: new Map(users.map((u) => [String(u._id), u])), files: new Map(files.map((f) => [String(f._id), f])), labels };
+  return { linked: new Set(links.map((l) => `${l.platform}:${l.key}:${l.partner}`)), metaOn: igTagsOn(settings), users: new Map(users.map((u) => [String(u._id), u])), files: new Map(files.map((f) => [String(f._id), f])), labels };
 };
 
 const partnerRef = (u) => (u ? { _id: u._id, name: u.name, code: u.referralCode ?? null, instagram: u.partner?.instagram ?? '' } : null);
+const by = (u) => (u ? { _id: u._id, name: u.name } : null);
+/** The post is from another Instagram account than the one this partner saved. */
+const otherAccount = (c, u) => {
+  const [author, own] = [normalizeHandle(c.authorHandle), normalizeHandle(u?.partner?.instagram)];
+  return c.platform === 'instagram' && Boolean(author && own && author !== own);
+};
 const lite = (u) => (u ? { _id: u._id, name: u.name, code: u.referralCode ?? null } : null);
 
 export const contentCard = (c, ctx, now = new Date()) => {
   const plain = c.toObject ? c.toObject() : c;
   const hoursLeft = plain.format === 'story' && plain.expiresAt ? Math.max(0, Math.ceil((+new Date(plain.expiresAt) - +now) / 3600000)) : null;
   const key = plain.task?.item ? String(plain.task.item) : plain.task?.ref ? String(plain.task.ref) : null;
+  const owner = ctx.users.get(String(plain.partner));
+  const shots = statShotsOf(plain).map((id) => fileRef(ctx.files.get(id))).filter(Boolean);
   return {
     _id: plain._id,
     partner: partnerRef(ctx.users.get(String(plain.partner))),
@@ -78,11 +95,22 @@ export const contentCard = (c, ctx, now = new Date()) => {
     stats: plain.stats,
     statsSource: plain.statsSource,
     statsAt: plain.statsAt,
-    ai: { status: plain.ai?.status ?? 'off', unclear: plain.ai?.unclear ?? [] },
-    screenshot: fileRef(ctx.files.get(String(plain.screenshot))),
+    /** Why each number that is not here is missing. */
+    missing: missingWhy(plain, { metaOn: ctx.metaOn }),
+    ai: { status: plain.ai?.status ?? 'off', unclear: plain.ai?.unclear ?? [], proposed: plain.ai?.proposed ?? null, reason: plain.ai?.reason ?? null, readAt: plain.ai?.readAt ?? null },
+    statShots: shots,
+    postShot: fileRef(ctx.files.get(String(plain.postShot))),
+    caption: plain.caption ?? '',
+    otherAccount: otherAccount(plain, owner),
+    /** The team said this account is this partner's, and it is remembered. */
+    linked: Boolean(plain.partner && plain.authorHandle) && ctx.linked.has(`${plain.platform}:${accountKey(plain.platform, plain.authorHandle)}:${plain.partner}`),
+    /** Meta stopped showing it: somebody has to look. */
+    missingAt: plain.missingAt ?? null,
+    /** true = Meta saw our tag, null = nobody can tell without opening the post. */
+    tag: plain.tagSeen || String(plain.source).startsWith('meta_') ? true : null,
     storyFile: fileRef(ctx.files.get(String(plain.storyFile))),
     rating: plain.rating?.stars ?? null,
-    file: { state: plain.file?.state ?? 'none', mark: plain.file?.mark ?? null, askedAt: plain.file?.askedAt ?? null, mediaFile: fileRef(ctx.files.get(String(plain.file?.mediaFile))) },
+    file: { state: plain.file?.state ?? 'none', mark: plain.file?.mark ?? null, askedAt: plain.file?.askedAt ?? null, expectedAt: plain.file?.expectedAt ?? null, noFile: plain.file?.noFile ?? null, claimedBy: by(ctx.users.get(String(plain.file?.claimedBy))), claimedAt: plain.file?.claimedAt ?? null, mediaFile: fileRef(ctx.files.get(String(plain.file?.mediaFile))) },
     review: plain.review,
     late: plain.late,
     gone: plain.gone,
@@ -106,6 +134,9 @@ export const contentLite = (card) => ({
   status: card.status,
   task: card.task,
   file: card.file,
+  postShot: card.postShot,
+  storyFile: card.storyFile,
+  authorHandle: card.authorHandle,
   expiresAt: card.expiresAt,
   hoursLeft: card.hoursLeft,
   createdAt: card.createdAt,
@@ -134,9 +165,10 @@ export const myContent = (c, labels = new Map(), files = new Map()) => {
     note: c.status === 'changes' ? c.review?.note ?? '' : '',
     late: c.late,
     authorHandle: c.authorHandle,
-    /** `send`: the partner can upload the video itself. `asked`: the team is waiting for it. */
-    file: { send: c.format === 'reel' && partnerMaySendFile(c, files.get(String(c.file?.mediaFile))), asked: Boolean(c.file?.askedAt), original: files.get(String(c.file?.mediaFile))?.source === 'partner_upload' },
-    screenshot: c.screenshot ? { _id: c.screenshot, url: `${PARTNER_FILES}/${c.screenshot}` } : null,
+    /** `send`: the partner can upload the video itself. `asked`: the team is waiting for it. `owed`: they said it follows, and it did not arrive whole. */
+    file: { send: c.format === 'reel' && partnerMaySendFile(c, files.get(String(c.file?.mediaFile))), asked: Boolean(c.file?.askedAt), owed: Boolean(c.file?.expectedAt) && c.file?.state !== 'saved', original: files.get(String(c.file?.mediaFile))?.source === 'partner_upload' },
+    shots: statShotsOf(c).map((id) => ({ _id: id, url: `${PARTNER_FILES}/${id}` })),
+    postShot: c.postShot ? { _id: c.postShot, url: `${PARTNER_FILES}/${c.postShot}` } : null,
   };
 };
 

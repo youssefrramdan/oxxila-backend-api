@@ -8,7 +8,7 @@ import mongoose from 'mongoose';
 import logger from '../../../config/logger.js';
 import CampaignEntry from '../../../models/CampaignEntry.js';
 import MediaFile from '../../../models/MediaFile.js';
-import PartnerContent from '../../../models/PartnerContent.js';
+import PartnerContent, { NO_FILE_REASONS } from '../../../models/PartnerContent.js';
 import PartnerSocialLink from '../../../models/PartnerSocialLink.js';
 import PrRequest from '../../../models/PrRequest.js';
 import Product from '../../../models/Product.js';
@@ -19,12 +19,13 @@ import sendEmail from '../../../utils/email.js';
 import { teamNoteEmail } from '../../../utils/emailTemplates/partnerTemplates.js';
 import { tell } from '../campaigns/index.js';
 import { HOUR, same } from '../shared.js';
-import { enqueueRead } from './ai.js';
 import { OPEN_STATES, autoConfirmTask, ensureDelivery, formatAllowed, isOpen, loadTask, onReceived, openTasksOf, refreshDelivery } from './delivery.js';
 import { parseLink, normalizeHandle, resolveFormat } from './manual.js';
-import { graph, igUserId, tokenSet } from './metaClient.js';
+import { applyAccount, readAccount } from './metaAccount.js';
+import { tokenSet } from './metaClient.js';
+import { saveFromMeta } from './metaFiles.js';
 import { mergeStats } from './stats.js';
-import { copyMedia, discardUploads, isVideo, removeMedia, saveBuffer, saveUpload } from './storage.js';
+import { copyMedia, discardUploads, isVideo, removeMedia, saveUpload } from './storage.js';
 
 const err = (message, status, code, details) => new ApiError(message, status, { code, ...(details ? { details } : {}) });
 export const cfg = (settings) => settings?.partnersHub?.content ?? {};
@@ -70,6 +71,11 @@ export const notifyMetaDown = async () => {
   return ids.length;
 };
 
+/** Found by Meta and under no task (or nobody's): it waits in «من غير مهمة», not in the review. */
+export const LOOSE = { $or: [{ status: 'owner_unknown' }, { status: 'in_review', source: /^meta_/, 'task.kind': 'none' }] };
+/** What the review page holds: everything sent for a task, or sent by the partner. */
+export const TO_REVIEW = { status: 'in_review', $nor: [{ source: /^meta_/, 'task.kind': 'none' }] };
+
 const addHistory = (c, status, by = null, note = '') => {
   c.history.push({ status, at: new Date(), by, note: String(note || '').slice(0, 300) });
   if (c.history.length > 30) c.history.splice(0, c.history.length - 30);
@@ -79,9 +85,12 @@ const addHistory = (c, status, by = null, note = '') => {
 
 const escapeRx = (s) => s.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
 
+/** How an account is remembered: the Instagram username, or the number Facebook gives the author. */
+export const accountKey = (platform, raw) => (platform === 'instagram' ? normalizeHandle(raw) : String(raw ?? '').trim().toLowerCase());
+
 /** The active partner behind an Instagram username / Facebook author id, or null. */
 export const ownerOf = async (platform, raw) => {
-  const key = platform === 'instagram' ? normalizeHandle(raw) : String(raw ?? '').trim().toLowerCase();
+  const key = accountKey(platform, raw);
   if (!key) return null;
   const link = await PartnerSocialLink.findOne({ platform, key }).lean();
   if (link) {
@@ -159,7 +168,14 @@ export const resolveTask = async (partnerId, taskField, format) => {
   return first ? { kind: first.kind, doc: first.doc, parent: first.parent } : null;
 };
 
-const igTagsOn = (settings) => Boolean(cfg(settings).meta?.enabled && cfg(settings).meta?.igTags && tokenSet());
+export const igTagsOn = (settings) => Boolean(cfg(settings).meta?.enabled && cfg(settings).meta?.igTags && tokenSet());
+
+/**
+ * Meta found this post before the partner sent it: nobody decided on it, it is under no task, and it is theirs or
+ * nobody's yet. Sending the link fills that one instead of being refused as a duplicate.
+ */
+export const canAdopt = (found, partnerId) =>
+  String(found.source).startsWith('meta_') && ['owner_unknown', 'awaiting_partner', 'in_review'].includes(found.status) && (!found.partner || same(found.partner, partnerId)) && !(found.status === 'in_review' && found.task?.kind && found.task.kind !== 'none');
 
 /** Duplicate check; throws 409 DUPLICATE_LINK. `exceptId` lets a resubmit keep its own link. */
 const assertNew = async (parsed, partnerId, exceptId = null) => {
@@ -169,11 +185,28 @@ const assertNew = async (parsed, partnerId, exceptId = null) => {
   if (found) throw err('This link was already sent', 409, 'DUPLICATE_LINK', { status: found.status, mine: Boolean(found.partner) && same(found.partner, partnerId) });
 };
 
+/** Must this partner send a screen of the numbers? Not for an Instagram account whose views Meta gives us. */
+export const needsStatShots = (user, platform, settings) => !(platform === 'instagram' && igTagsOn(settings) && user.partner?.metaViews === true);
+
+export const MAX_STAT_SHOTS = 4;
+
+/** The partner sends the file itself for every story, and for the video of a task. A picture or a free post may go without. */
+export const mustSendFile = (format, task) => format === 'story' || (format === 'reel' && Boolean(task));
+
+/** «الملف مش معايا»: { reason, note, at }, or null when they did not say so. */
+export const readNoFile = (reason, note) => {
+  if (!reason) return null;
+  if (!NO_FILE_REASONS.includes(reason)) throw err('Choose why the file is not with you', 400, 'BAD_REQUEST');
+  const text = String(note ?? '').trim().slice(0, 300);
+  if (reason === 'other' && text.length < 3) throw err('Write why the file is not with you', 400, 'NOTE_REQUIRED');
+  return { reason, note: text, at: new Date() };
+};
+
 /**
- * A partner adds a post (type 'post': a link) or a story (a file and/or a screenshot).
- * `files`: { screenshot, story } temp uploads. Returns the new content. Throws 400/409 with codes.
+ * A partner adds a post (type 'post': a link) or a story (its file and/or a screenshot).
+ * `files`: { statShots: [], postShot, story } temp uploads. `videoNext`: the original video follows in pieces; `noFile`: why it does not. Returns the new content. Throws 400/409 with codes.
  */
-export const addByPartner = async ({ user, type, url, platform, format, task: taskField, files = {}, settings }) => {
+export const addByPartner = async ({ user, type, url, platform, format, task: taskField, files = {}, videoNext = false, noFile = null, settings }) => {
   const limits = cfg(settings).limits ?? {};
   let parsed = null;
   let fmt;
@@ -185,76 +218,102 @@ export const addByPartner = async ({ user, type, url, platform, format, task: ta
       if (!parsed.ok) throw err('This link is not valid', 400, 'BAD_LINK');
     }
     plat = parsed?.platform ?? (['instagram', 'facebook', 'tiktok', 'other'].includes(platform) ? platform : 'instagram');
-    if (!files.story && !files.screenshot) throw err('Send the story file or a screenshot', 400, 'SCREENSHOT_REQUIRED');
+    if (!files.story && !noFile) throw err('Send the story file', 400, 'FILE_REQUIRED');
+    if (!files.story && !files.statShots?.length) throw err('Send a screenshot of the numbers', 400, 'SCREENSHOT_REQUIRED');
   } else {
     parsed = parseLink(url);
     if (!parsed.ok) throw err('This link is not valid', 400, 'BAD_LINK');
     fmt = resolveFormat(parsed, format);
     plat = parsed.platform;
-    if (!files.screenshot && !(plat === 'instagram' && igTagsOn(settings))) throw err('Add a screenshot of the numbers', 400, 'SCREENSHOT_REQUIRED');
+    if (!files.statShots?.length && needsStatShots(user, plat, settings)) throw err('Add a screenshot of the numbers', 400, 'SCREENSHOT_REQUIRED');
   }
-  if (parsed) await assertNew(parsed, user._id);
+  const found = parsed ? await PartnerContent.findOne({ $or: [{ url: parsed.url }, ...(parsed.externalId ? [{ platform: parsed.platform, externalId: parsed.externalId }] : [])] }) : null;
+  if (found && !canAdopt(found, user._id)) await assertNew(parsed, user._id);
+  if (found) fmt = found.format;
   const task = await resolveTask(user._id, taskField, fmt);
+  if (fmt === 'reel' && mustSendFile(fmt, task) && !videoNext && !noFile) throw err('Send the original video', 400, 'FILE_REQUIRED');
 
-  const _id = new mongoose.Types.ObjectId();
+  const _id = found?._id ?? new mongoose.Types.ObjectId();
   const saved = [];
   try {
     const taskRef = task ? { kind: task.kind, ref: task.parent._id } : { kind: 'none' };
     const base = { content: _id, partner: user._id, task: taskRef, uploadedBy: user._id, source: 'partner_upload', limits };
-    const screenshot = files.screenshot ? await saveUpload(files.screenshot, { ...base, kind: 'screenshot' }) : null;
-    if (screenshot) saved.push(screenshot._id);
+    const statShots = [];
+    for (const shot of (files.statShots ?? []).slice(0, MAX_STAT_SHOTS)) {
+      const media = await saveUpload(shot, { ...base, kind: 'screenshot' });
+      saved.push(media._id);
+      statShots.push(media._id);
+    }
+    const postShot = files.postShot ? await saveUpload(files.postShot, { ...base, kind: 'screenshot' }) : null;
+    if (postShot) saved.push(postShot._id);
     const storyFile = files.story ? await saveUpload(files.story, { ...base, kind: 'story' }) : null;
     if (storyFile) saved.push(storyFile._id);
     const now = new Date();
-    const c = new PartnerContent({
-      _id,
-      partner: user._id,
-      platform: plat,
-      format: fmt,
-      url: parsed?.url ?? null,
-      externalId: parsed?.externalId ?? null,
-      source: 'partner_link',
-      authorHandle: parsed?.handle ? `@${parsed.handle}` : null,
-      postedAt: fmt === 'story' ? now : null,
-      expiresAt: fmt === 'story' ? new Date(+now + 24 * HOUR) : null,
-      screenshot: screenshot?._id ?? null,
-      storyFile: storyFile?._id ?? null,
-      status: 'in_review',
-    });
+    const c =
+      found ??
+      new PartnerContent({
+        _id,
+        platform: plat,
+        format: fmt,
+        url: parsed?.url ?? null,
+        externalId: parsed?.externalId ?? null,
+        source: 'partner_link',
+        authorHandle: parsed?.handle ? `@${parsed.handle}` : null,
+        postedAt: fmt === 'story' ? now : null,
+        expiresAt: fmt === 'story' ? new Date(+now + 24 * HOUR) : null,
+      });
+    c.partner = user._id;
+    c.status = 'in_review';
+    c.statShots = statShots;
+    if (postShot) c.postShot = postShot._id;
+    if (storyFile) c.storyFile = storyFile._id;
+    if (fmt !== 'post' && !storyFile) c.file = fileWith(c, { expectedAt: fmt === 'reel' && videoNext ? now : null, noFile: videoNext ? null : noFile });
+    if (found) {
+      c.task = { kind: 'none', ref: null, item: null };
+      c.match = 'none';
+    }
     addHistory(c, 'in_review', user._id);
     if (task) await linkToTask(c, task, { match: 'none', push: true, now });
     await c.save();
     if (task) await refreshDelivery(task);
-    if (screenshot) await enqueueRead(c._id, settings);
-    if (plat === 'instagram' && parsed && igTagsOn(settings) && fmt !== 'story') void discoverStats(c._id, user, parsed).catch(() => {});
+    if (storyFile) await keepStory(c, settings);
+    if (plat === 'instagram' && parsed && igTagsOn(settings) && fmt !== 'story') void lookUp(c._id, { settings });
     return c;
   } catch (error) {
     if (saved.length) await removeMedia(saved).catch(() => {});
     if (error?.code === 11000) throw err('This link was already sent', 409, 'DUPLICATE_LINK', { status: 'in_review', mine: true });
     throw error;
   } finally {
-    discardUploads({ files: Object.fromEntries(Object.entries(files).filter(([, f]) => f).map(([k, f]) => [k, [f]])) });
+    discardUploads({ files: Object.fromEntries(Object.entries(files).filter(([, f]) => f).map(([k, f]) => [k, [f].flat()])) });
   }
 };
 
-/** Instagram post link while Meta is on: try to read likes/comments from the public account (silent on failure). */
-const discoverStats = async (contentId, user, parsed) => {
-  const handle = normalizeHandle(user.partner?.instagram) || parsed.handle;
-  if (!handle || !tokenSet()) return;
+/** The story the partner sent goes to their folder at once (a copy: the sent one stays with the delivery). */
+const keepStory = async (c, settings) => {
+  const media = await copyStoryFile(c, settings);
+  if (!media) return;
+  c.file = fileWith(c, { state: 'saved', mediaFile: media._id });
+  await c.save();
+};
+
+/** Ask Meta about one Instagram post now: its numbers, a still and the video itself. Never throws. */
+export const lookUp = async (contentId, { settings, call } = {}) => {
   try {
-    const res = await graph(igUserId(), { fields: `business_discovery.username(${handle}){media.limit(30){id,permalink,like_count,comments_count}}` });
-    const media = res?.business_discovery?.media?.data ?? [];
-    const hit = media.find((m) => parseLink(m.permalink).url === parsed.url);
-    if (!hit) return;
     const c = await PartnerContent.findById(contentId);
-    const merged = mergeStats(c.stats, c.statsSource, { likes: hit.like_count, comments: hit.comments_count }, 'meta');
-    c.stats = merged.stats;
-    c.statsSource = merged.statsSource;
-    c.metaId = hit.id;
-    c.statsAt = new Date();
+    if (!c || c.platform !== 'instagram' || c.format === 'story') return null;
+    const user = c.partner ? await User.findById(c.partner).select('partner.instagram').lean() : null;
+    const account = await readAccount(normalizeHandle(c.authorHandle) || user?.partner?.instagram, call ? { call } : {});
+    applyAccount(c, account);
     await c.save();
-  } catch {
-    /* silent by contract */
+    if (c.partner && account.state !== 'no_handle') {
+      const { rememberViews } = await import('./metaInstagram.js');
+      await rememberViews(c.partner, account);
+    }
+    await saveFromMeta(c._id, settings);
+    return c;
+  } catch (error) {
+    logger.error(`Meta could not be asked about content ${contentId}: ${error.message}`);
+    return null;
   }
 };
 
@@ -310,7 +369,10 @@ export const ingestFound = async (data) => {
     existing.statsSource = merged.statsSource;
     if (merged.changed.length) existing.statsAt = new Date();
     if (data.metaId && !existing.metaId) existing.metaId = data.metaId;
-    if (data.mediaUrl && !existing.mediaUrl) existing.mediaUrl = data.mediaUrl;
+    if (data.mediaUrl) existing.mediaUrl = data.mediaUrl;
+    if (data.thumbUrl) existing.thumbUrl = data.thumbUrl;
+    existing.missingAt = null;
+    if (data.source === 'meta_ig_tag') existing.tagSeen = true;
     await existing.save();
     return { created: false, content: existing, updated: merged.changed.length > 0 };
   }
@@ -329,7 +391,9 @@ export const ingestFound = async (data) => {
     caption: String(data.caption || '').slice(0, 2200),
     status: 'owner_unknown',
     mediaUrl: data.mediaUrl ?? null,
+    thumbUrl: data.thumbUrl ?? null,
     suggestion: data.suggestion ?? null,
+    tagSeen: data.source === 'meta_ig_tag',
     statsAt: data.stats ? new Date() : null,
   });
   const merged = mergeStats({}, {}, data.stats, 'meta');
@@ -418,7 +482,7 @@ export const autoConfirmAll = async (settings, now = new Date()) => {
 };
 
 /** The partner fixes a content the team asked to change. */
-export const resubmitByPartner = async (c, { url, screenshot, settings }) => {
+export const resubmitByPartner = async (c, { url, statShots = [], postShot = null, settings }) => {
   if (c.status !== 'changes') throw err('Only a content with requested changes can be sent again', 409, 'BAD_STATE', { status: c.status });
   const limits = cfg(settings).limits ?? {};
   if (url) {
@@ -429,19 +493,27 @@ export const resubmitByPartner = async (c, { url, screenshot, settings }) => {
     c.externalId = parsed.externalId ?? c.externalId;
     c.platform = parsed.platform;
   }
-  let fresh = null;
-  if (screenshot) {
-    fresh = await saveUpload(screenshot, { kind: 'screenshot', content: c._id, partner: c.partner, task: c.task?.kind && c.task.kind !== 'none' ? { kind: c.task.kind, ref: c.task.ref } : { kind: 'none' }, uploadedBy: c.partner, source: 'partner_upload', limits });
-    const old = c.screenshot;
-    c.screenshot = fresh._id;
-    if (old) await removeMedia([old]).catch(() => {});
+  const task = c.task?.kind && c.task.kind !== 'none' ? { kind: c.task.kind, ref: c.task.ref } : { kind: 'none' };
+  const base = { kind: 'screenshot', content: c._id, partner: c.partner, task, uploadedBy: c.partner, source: 'partner_upload', limits };
+  if (statShots.length) {
+    const old = [...(c.statShots ?? []), c.screenshot];
+    const fresh = [];
+    for (const shot of statShots.slice(0, MAX_STAT_SHOTS)) fresh.push((await saveUpload(shot, base))._id);
+    c.statShots = fresh;
+    c.screenshot = null;
     c.ai = { status: 'off', unclear: [], error: '', tries: 0 };
+    await removeMedia(old).catch(() => {});
+  }
+  if (postShot) {
+    const old = c.postShot;
+    c.postShot = (await saveUpload(postShot, base))._id;
+    await removeMedia([old]).catch(() => {});
   }
   c.status = 'in_review';
   addHistory(c, 'in_review', c.partner, 'resubmitted');
   await c.save();
   await refreshTaskOf(c);
-  if (fresh) await enqueueRead(c._id, settings);
+  if (url && c.platform === 'instagram' && igTagsOn(settings)) void lookUp(c._id, { settings });
   return c;
 };
 
@@ -455,23 +527,6 @@ const afterChange = async (c, before) => {
   await refreshTaskOf(c);
   if (c.task?.kind === 'none' || !c.task?.kind) await recountChallenges(c);
   void before;
-};
-
-/** Try to fetch the file Meta shows for a content we found (silent on failure). Returns a MediaFile or null. */
-export const tryMetaDownload = async (c, settings) => {
-  if (!c.mediaUrl || !String(c.source).startsWith('meta_')) return null;
-  try {
-    const res = await fetch(c.mediaUrl, { signal: AbortSignal.timeout(60000) });
-    if (!res.ok) return null;
-    const mime = (res.headers.get('content-type') || '').split(';')[0].trim();
-    const maxMb = cfg(settings).limits?.videoMb ?? 200;
-    if (Number(res.headers.get('content-length') || 0) > maxMb * 1024 * 1024) return null;
-    const buffer = Buffer.from(await res.arrayBuffer());
-    if (buffer.length > maxMb * 1024 * 1024) return null;
-    return await saveBuffer(buffer, mime, { kind: 'content', content: c._id, partner: c.partner, task: c.task?.kind && c.task.kind !== 'none' ? { kind: c.task.kind, ref: c.task.ref } : { kind: 'none' }, uploadedBy: null, source: 'meta_download', limits: cfg(settings).limits ?? {} });
-  } catch {
-    return null;
-  }
 };
 
 /** The story the partner sent becomes the library file (no upload task for it). */
@@ -488,7 +543,7 @@ const copyStoryFile = async (c, settings) => {
   }
 };
 
-const fileWith = (c, patch) => ({ state: c.file?.state ?? 'none', mediaFile: c.file?.mediaFile ?? null, taskAt: c.file?.taskAt ?? null, notNeededBy: c.file?.notNeededBy ?? null, mark: c.file?.mark ?? null, askedAt: c.file?.askedAt ?? null, ...patch });
+const fileWith = (c, patch) => ({ state: c.file?.state ?? 'none', mediaFile: c.file?.mediaFile ?? null, taskAt: c.file?.taskAt ?? null, notNeededBy: c.file?.notNeededBy ?? null, mark: c.file?.mark ?? null, askedAt: c.file?.askedAt ?? null, claimedBy: c.file?.claimedBy ?? null, claimedAt: c.file?.claimedAt ?? null, expectedAt: c.file?.expectedAt ?? null, noFile: c.file?.noFile ?? null, ...patch });
 
 export const approveContent = async (c, { by, saveFile = true, settings = null }) => {
   mustBe(c, ['in_review', 'changes']);
@@ -499,12 +554,14 @@ export const approveContent = async (c, { by, saveFile = true, settings = null }
   if (saveFile === false) {
     if (c.file.state !== 'saved') c.file = fileWith(c, { state: 'not_needed', notNeededBy: by });
   } else if (c.file.state !== 'saved') {
-    const media = (await copyStoryFile(c, settings)) ?? (settings ? await tryMetaDownload(c, settings) : null);
+    const media = await copyStoryFile(c, settings);
     c.file = media ? fileWith(c, { state: 'saved', mediaFile: media._id }) : fileWith(c, { state: 'task', taskAt: new Date() });
   }
   await c.save();
   await afterChange(c, before);
   if (c.partner) await noticeTo(c.partner, 'contentApproved', { contentId: String(c._id), format: c.format });
+  // Meta may still give the video: the upload task closes by itself when it does.
+  if (c.file.state === 'task' && c.platform === 'instagram' && settings && igTagsOn(settings)) void saveFromMeta(c._id, settings);
   return c;
 };
 
@@ -556,6 +613,7 @@ export const reopenContent = async (c, { by }) => {
   addHistory(c, 'in_review', by, 'reopened');
   if (c.file.state === 'task') c.file = fileWith(c, { state: 'none', taskAt: null });
   c.gone = null;
+  c.missingAt = null;
   if (c.task?.item && c.task.kind !== 'none') {
     const task = await loadTask(c.task.kind, c.task.item);
     if (task?.doc?.delivery && !task.doc.delivery.items.some((id) => same(id, c._id))) {
@@ -574,20 +632,36 @@ export const markGone = async (c, { by = null } = {}) => {
   const before = c.status;
   c.gone = { at: new Date(), lastStats: c.stats?.toObject?.() ?? c.stats, prev: before };
   c.status = 'gone';
+  c.missingAt = null;
   addHistory(c, 'gone', by);
   await c.save();
   await afterChange(c, before);
   return c;
 };
 
-/** The team says whose it is. `remember` keeps the username → partner link. */
+/** Every post we found from this account and could not place now belongs to `partnerId`. Returns how many moved. */
+export const giveToOwner = async (platform, handle, partnerId, { by = null } = {}) => {
+  const key = accountKey(platform, handle);
+  if (!key) return 0;
+  const rows = await PartnerContent.find({ platform, status: 'owner_unknown', authorHandle: platform === 'instagram' ? `@${key}` : key }).sort({ postedAt: 1 });
+  for (const c of rows) {
+    c.partner = partnerId;
+    c.suggestion = null;
+    await placeFound(c, { by });
+    await c.save();
+    await sendFoundNotice(c);
+  }
+  return rows.length;
+};
+
+/** The team says whose it is. `remember` keeps the username → partner link, and moves the account's other posts too. */
 export const assignOwner = async (c, { partnerId, remember, by }) => {
   mustBe(c, ['owner_unknown']);
   const user = await User.findById(partnerId).select('name email partner referralCode').lean();
   if (!user?.partner?.isPartner) throw err('This person is not an active partner', 409, 'NOT_PARTNER');
   c.partner = user._id;
   if (remember) {
-    const key = c.platform === 'instagram' ? normalizeHandle(c.authorHandle) : String(c.authorHandle || '').toLowerCase();
+    const key = accountKey(c.platform, c.authorHandle);
     if (key && ['instagram', 'facebook'].includes(c.platform)) {
       await PartnerSocialLink.updateOne({ platform: c.platform, key }, { $set: { partner: user._id, by, at: new Date() } }, { upsert: true });
     }
@@ -595,10 +669,26 @@ export const assignOwner = async (c, { partnerId, remember, by }) => {
   await placeFound(c, { by });
   await c.save();
   await sendFoundNotice(c);
+  if (remember && c.authorHandle) await giveToOwner(c.platform, c.authorHandle, user._id, { by });
   return c;
 };
 
-export const notPartner = async (c, { by }) => rejectContent(c, { by, note: 'Not a partner' });
+/** The account was remembered for the wrong partner: forget it, and take back its posts nobody decided on. Returns how many. */
+export const forgetAccount = async (c, { by = null } = {}) => {
+  const key = accountKey(c.platform, c.authorHandle);
+  const gone = key && c.partner ? await PartnerSocialLink.findOneAndDelete({ platform: c.platform, key, partner: c.partner }) : null;
+  if (!gone) throw err('This account is not remembered', 409, 'BAD_STATE');
+  const rows = await PartnerContent.find({ platform: c.platform, authorHandle: c.authorHandle, partner: c.partner, source: /^meta_/, $or: [{ status: 'awaiting_partner' }, { status: 'in_review', 'task.kind': 'none' }] });
+  for (const row of rows) {
+    row.partner = null;
+    row.status = 'owner_unknown';
+    row.task = { kind: 'none', ref: null, item: null };
+    row.match = 'none';
+    addHistory(row, 'owner_unknown', by, 'account unlinked');
+    await row.save();
+  }
+  return rows.length;
+};
 
 /** Admin edits: stats (become manual), format, products, relink. */
 export const editContent = async (c, { stats, task, format, products }) => {
@@ -640,7 +730,7 @@ export const deleteContent = async (c) => {
   if (shown.length) throw err(`Its video is on: ${shown.map((p) => p.name).join(', ')}. Take it off first.`, 409, 'FILE_IN_USE', { products: shown.map((p) => p.nameAr || p.name) });
   const approved = c.status === 'approved';
   await unlinkFromTask(c);
-  await removeMedia([...files.map((f) => f._id), c.screenshot, c.storyFile, c.file?.mediaFile].filter(Boolean));
+  await removeMedia([...files.map((f) => f._id), c.screenshot, ...(c.statShots ?? []), c.postShot, c.storyFile, c.file?.mediaFile].filter(Boolean));
   await PartnerContent.deleteOne({ _id: c._id });
   if (approved) await recountChallenges(c);
 };
@@ -678,7 +768,7 @@ export const fileFields = (c) => ({ kind: 'content', content: c._id, partner: c.
 /** Make a saved file the content's file. A file it replaces is removed, and products that showed it show the new one. */
 export const useFile = async (c, media) => {
   const old = c.file?.mediaFile;
-  c.file = fileWith(c, { state: 'saved', mediaFile: media._id, taskAt: c.file?.taskAt ?? new Date(), notNeededBy: null, mark: null, askedAt: null });
+  c.file = fileWith(c, { state: 'saved', mediaFile: media._id, taskAt: c.file?.taskAt ?? new Date(), notNeededBy: null, mark: null, askedAt: null, claimedBy: null, claimedAt: null, expectedAt: null, noFile: null });
   await c.save();
   if (old && !same(old, media._id)) {
     await Product.updateMany({ 'videos.file': old }, { $set: { 'videos.$[video].file': media._id } }, { arrayFilters: [{ 'video.file': old }] });
@@ -692,6 +782,27 @@ export const attachFile = async (c, upload, { by, source = 'admin_upload', setti
   const old = c.file?.mediaFile;
   if (old && !isVideo(upload.mimetype) && (await Product.exists({ 'videos.file': old }))) throw err('A product shows this video. Replace it with a video, or take it off the product first.', 409, 'FILE_IN_USE');
   return useFile(c, await saveUpload(upload, { ...fileFields(c), uploadedBy: by, source, limits: cfg(settings).limits ?? {} }));
+};
+
+/** «أنا هعملها»: one person holds an upload task at a time, so two people never do the same work. */
+export const claimFile = async (id, userId) => {
+  const done = await PartnerContent.updateOne({ _id: id, 'file.state': 'task', 'file.claimedBy': { $in: [null, userId] } }, { $set: { 'file.claimedBy': userId, 'file.claimedAt': new Date() } });
+  if (done.matchedCount) return;
+  const c = await PartnerContent.findById(id).select('file').populate('file.claimedBy', 'name').lean();
+  if (!c) throw err('Content not found', 404, 'NOT_FOUND');
+  if (c.file?.state !== 'task') throw err('This file is done already', 409, 'BAD_STATE');
+  throw err('Someone else has it', 409, 'CLAIMED', { by: c.file.claimedBy?.name ?? '' });
+};
+
+export const releaseFile = (id) => PartnerContent.updateOne({ _id: id }, { $set: { 'file.claimedBy': null, 'file.claimedAt': null } });
+
+/** The team looked: a post Meta stopped showing is still there. */
+export const stillThere = async (c) => {
+  c.missingAt = null;
+  // Its own look says it exists, so the list of tags no longer decides.
+  c.metaLook = 'ok';
+  await c.save();
+  return c;
 };
 
 export const fileNotNeeded = async (c, { by }) => {
@@ -727,8 +838,12 @@ export const addByAdmin = async ({ by, partnerId, url, platform, format, task: t
   try {
     const taskRef = task ? { kind: task.kind, ref: task.parent._id } : { kind: 'none' };
     const base = { content: _id, partner: partnerId, task: taskRef, uploadedBy: by, source: 'admin_upload', limits };
-    const screenshot = files.screenshot ? await saveUpload(files.screenshot, { ...base, kind: 'screenshot' }) : null;
-    if (screenshot) saved.push(screenshot._id);
+    const statShots = [];
+    for (const shot of (files.statShots ?? []).slice(0, MAX_STAT_SHOTS)) {
+      const media = await saveUpload(shot, { ...base, kind: 'screenshot' });
+      saved.push(media._id);
+      statShots.push(media._id);
+    }
     const library = files.file ? await saveUpload(files.file, { ...base, kind: 'content' }) : null;
     if (library) saved.push(library._id);
     const now = new Date();
@@ -743,7 +858,7 @@ export const addByAdmin = async ({ by, partnerId, url, platform, format, task: t
       authorHandle: parsed?.handle ? `@${parsed.handle}` : null,
       postedAt: fmt === 'story' ? now : null,
       expiresAt: fmt === 'story' ? new Date(+now + 24 * HOUR) : null,
-      screenshot: screenshot?._id ?? null,
+      statShots,
       status: 'in_review',
       file: library ? { state: 'saved', mediaFile: library._id, taskAt: now } : {},
     });
@@ -751,13 +866,13 @@ export const addByAdmin = async ({ by, partnerId, url, platform, format, task: t
     if (task) await linkToTask(c, task, { match: 'confirmed', push: true, now });
     await c.save();
     if (task) await refreshDelivery(task);
-    if (screenshot) await enqueueRead(c._id, settings);
+    if (plat === 'instagram' && parsed && igTagsOn(settings) && fmt !== 'story') void lookUp(c._id, { settings });
     return c;
   } catch (error) {
     if (saved.length) await removeMedia(saved).catch(() => {});
     if (error?.code === 11000) throw err('This link was already sent', 409, 'DUPLICATE_LINK', { status: 'in_review', mine: false });
     throw error;
   } finally {
-    discardUploads({ files: Object.fromEntries(Object.entries(files).filter(([, f]) => f).map(([k, f]) => [k, [f]])) });
+    discardUploads({ files: Object.fromEntries(Object.entries(files).filter(([, f]) => f).map(([k, f]) => [k, [f].flat()])) });
   }
 };
