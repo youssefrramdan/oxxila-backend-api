@@ -1,5 +1,11 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
+import FAQ from '../src/models/FAQ.js';
+import Product from '../src/models/Product.js';
+import Review from '../src/models/Review.js';
+import SiteSettings from '../src/models/SiteSettings.js';
+import Offer from '../src/models/Offer.js';
+import { resolvePage } from '../src/services/seo/index.js';
 import { buildFixedPage, buildProductPage, shorten } from '../src/services/seo/meta.js';
 import { renderHtml } from '../src/services/seo/html.js';
 import { findPage } from '../src/services/seo/pages.js';
@@ -49,10 +55,60 @@ test('the offer follows the live price and stock, in EGP', () => {
   assert.match(over.offers.availability, /OutOfStock$/);
 });
 
-test('ratings appear only when there are real reviews', () => {
-  assert.equal(node(buildProductPage({ product: product(), settings: {}, lang: 'ar' }), 'Product').aggregateRating, undefined);
-  const rated = node(buildProductPage({ product: product({ ratingsAverage: 4.5, ratingsQuantity: 2 }), settings: {}, lang: 'ar' }), 'Product');
-  assert.equal(rated.aggregateRating.reviewCount, 2);
+const review = (over = {}) => ({
+  _id: 'r1', rating: 5, title: 'ممتاز', comment: 'فرق معايا </script>', createdAt: new Date('2026-12-20T10:00:00Z'),
+  user: { _id: 'u1', name: 'منى أحمد', email: 'mona@example.com', phone: '01000000000' }, ...over,
+});
+
+test('a product with reviews carries its rating and the reviews on the page', () => {
+  const page = buildProductPage({
+    product: product(), rating: { ratingsAverage: 4.5, ratingsQuantity: 2 },
+    reviews: [review(), review({ _id: 'r2', rating: 4, title: '', user: null })], settings: {}, lang: 'ar',
+  });
+  const html = renderHtml(TEMPLATE, page);
+  const graph = JSON.parse(/<script type="application\/ld\+json"[^>]*>([\s\S]*?)<\/script>/.exec(html)[1])['@graph'];
+  const ld = graph.find((n) => n['@type'] === 'Product');
+  assert.deepEqual(ld.aggregateRating, { '@type': 'AggregateRating', ratingValue: 4.5, reviewCount: 2, bestRating: 5, worstRating: 1 });
+  // The second review counts, but its account is gone: no author, so it is not quoted.
+  assert.deepEqual(ld.review, [{
+    '@type': 'Review', author: { '@type': 'Person', name: 'منى أحمد' }, datePublished: '2026-12-20T10:00:00.000Z',
+    name: 'ممتاز', reviewBody: 'فرق معايا </script>', reviewRating: { '@type': 'Rating', ratingValue: 5, bestRating: 5, worstRating: 1 },
+  }]);
+  assert.ok(html.includes('4.5 / 5 (2)'));
+  assert.ok(!/mona@example|01000000000/.test(html));
+});
+
+test('a product without reviews has neither field, whatever rating is stored on it', () => {
+  const stored = product({ ratingsAverage: 4.9, ratingsQuantity: 120 });
+  const page = buildProductPage({ product: stored, rating: { ratingsAverage: 0, ratingsQuantity: 0 }, reviews: [], settings: {}, lang: 'ar' });
+  const ld = node(page, 'Product');
+  assert.ok(!('aggregateRating' in ld) && !('review' in ld));
+  assert.ok(!renderHtml(TEMPLATE, page).includes('/ 5'));
+});
+
+test('the page asks only for reviews shoppers can see, fresh on every request', async (t) => {
+  const chain = (result) => new Proxy({}, { get: (_, key) => (key === 'lean' ? async () => result : () => chain(result)) });
+  let shown = [review(), review({ _id: 'r2', rating: 4 })];
+  const filters = [];
+  t.mock.method(SiteSettings, 'getSingleton', async () => ({ toObject: () => ({}) }));
+  t.mock.method(Product, 'findOne', () => chain(product()));
+  t.mock.method(Offer, 'find', async () => []);
+  t.mock.method(FAQ, 'find', () => chain([]));
+  t.mock.method(Review, 'find', (filter) => (filters.push(filter), chain(shown)));
+  t.mock.method(Review, 'aggregate', async ([{ $match }]) => {
+    filters.push($match);
+    return shown.length ? [{ ratingsQuantity: shown.length, ratingsAverage: shown.reduce((sum, r) => sum + r.rating, 0) / shown.length }] : [];
+  });
+  const productNode = async () => node((await resolvePage('/products/cleanser-250ml')).page, 'Product');
+
+  const rated = await productNode();
+  assert.equal(rated.aggregateRating.ratingValue, 4.5);
+  assert.equal(rated.review.length, 2);
+  assert.ok(filters.length === 2 && filters.every((filter) => filter.isVisible === true));
+
+  shown = []; // hidden or deleted by the team
+  const empty = await productNode();
+  assert.ok(!('aggregateRating' in empty) && !('review' in empty));
 });
 
 test('FAQ data on /en needs English text', () => {

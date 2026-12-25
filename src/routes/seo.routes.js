@@ -32,7 +32,7 @@ router.get('/meta', guarded(async (req, res) => {
   const path = String(req.query.path ?? '');
   if (!path.startsWith('/') || path.length > 500) return res.status(400).json({ success: false, message: 'path is required' });
   const { page, location } = await resolvePage(path);
-  const { body, faq, links, ...data } = page ?? {}; // only the served HTML needs these
+  const { body, faq, links, rating, reviews, ...data } = page ?? {}; // only the served HTML needs these
   return res.set('Cache-Control', 'no-cache').json({ success: true, message: 'OK', data: location ? { moved: location } : data });
 }));
 

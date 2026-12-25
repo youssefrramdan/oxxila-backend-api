@@ -175,6 +175,7 @@ export const getProductRatingStats = asyncHandler(async (req, res, next) => {
     { $sort: { _id: -1 } },
   ]);
 
+  const rating = await Review.visibleRating(product._id);
   const totalReviews = stats.reduce((acc, s) => acc + s.count, 0);
   const breakdown = [5, 4, 3, 2, 1].map((star) => {
     const found = stats.find((s) => s._id === star);
@@ -189,8 +190,7 @@ export const getProductRatingStats = asyncHandler(async (req, res, next) => {
   sendResponse(res, {
     message: 'Rating stats retrieved successfully',
     data: {
-      ratingsAverage: product.ratingsAverage,
-      ratingsQuantity: product.ratingsQuantity,
+      ...rating,
       breakdown,
     },
   });

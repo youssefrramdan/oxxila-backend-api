@@ -2,6 +2,7 @@
 // permanent redirect, or "not found".
 import FAQ from '../../models/FAQ.js';
 import Product from '../../models/Product.js';
+import Review from '../../models/Review.js';
 import SiteSettings from '../../models/SiteSettings.js';
 import { refreshProductOffers } from '../../utils/productOffer.js';
 import { buildFixedPage, buildProductPage, mergedPages, plainText, productTexts, shareImage } from './meta.js';
@@ -11,7 +12,10 @@ import { escapeHtml } from './html.js';
 
 const OBJECT_ID = /^[a-f\d]{24}$/i;
 const PRODUCT_FIELDS =
-  'name nameEn nameAr slug images price priceAfterDiscount offerEndsAt stock description descriptionAr ratingsAverage ratingsQuantity category brand seo catalogId isActive updatedAt';
+  'name nameEn nameAr slug images price priceAfterDiscount offerEndsAt stock description descriptionAr category brand seo catalogId isActive updatedAt';
+
+// The product page opens with its three newest reviews; search data may only name reviews on screen.
+const REVIEWS_ON_PAGE = 3;
 
 const populated = (query) =>
   query.select(PRODUCT_FIELDS).populate('category', 'name nameEn nameAr slug').populate('brand', 'name nameEn nameAr');
@@ -69,8 +73,19 @@ export const resolvePage = async (pathname, search = '') => {
       return { status: 301, location: `${localPath(productPath(found.product.slug), lang)}${search}` };
     }
     await refreshProductOffers(found.product);
-    const faqs = await FAQ.find({ product: found.product._id, isActive: true }).sort({ createdAt: -1 }).lean();
-    return { status: 200, productId: found.product._id, page: buildProductPage({ product: found.product, faqs, settings, lang }), options };
+    const product = found.product._id;
+    const [faqs, rating, reviews] = await Promise.all([
+      FAQ.find({ product, isActive: true }).sort({ createdAt: -1 }).lean(),
+      Review.visibleRating(product),
+      Review.find({ product, isVisible: true })
+        .select('title comment rating createdAt user')
+        .sort({ createdAt: -1 })
+        .limit(REVIEWS_ON_PAGE)
+        .populate('user', 'name')
+        .lean(),
+    ]);
+    const page = buildProductPage({ product: found.product, faqs, rating, reviews, settings, lang });
+    return { status: 200, productId: product, page, options };
   }
 
   const fixed = findPage(path);

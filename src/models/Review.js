@@ -60,7 +60,8 @@ reviewSchema.index({ product: 1 });
 reviewSchema.index({ isVisible: 1, createdAt: -1 });
 reviewSchema.index({ isFlagged: 1, createdAt: -1 });
 
-reviewSchema.statics.calcAverageRatings = async function (productId) {
+/** Count and average of the reviews shoppers can see: the numbers on the product page and in its search data. */
+reviewSchema.statics.visibleRating = async function (productId) {
   const pid =
     productId instanceof mongoose.Types.ObjectId
       ? productId
@@ -77,17 +78,14 @@ reviewSchema.statics.calcAverageRatings = async function (productId) {
     },
   ]);
 
-  if (stats.length > 0) {
-    await Product.findByIdAndUpdate(pid, {
-      ratingsQuantity: stats[0].ratingsQuantity,
-      ratingsAverage: Math.round(stats[0].ratingsAverage * 10) / 10,
-    });
-  } else {
-    await Product.findByIdAndUpdate(pid, {
-      ratingsQuantity: 0,
-      ratingsAverage: 0,
-    });
-  }
+  return {
+    ratingsQuantity: stats[0]?.ratingsQuantity ?? 0,
+    ratingsAverage: Math.round((stats[0]?.ratingsAverage ?? 0) * 10) / 10,
+  };
+};
+
+reviewSchema.statics.calcAverageRatings = async function (productId) {
+  await Product.findByIdAndUpdate(productId, await this.visibleRating(productId));
 };
 
 reviewSchema.post('save', function () {

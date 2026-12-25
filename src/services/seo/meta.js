@@ -92,6 +92,46 @@ export const faqLd = (faqs, lang) => {
   };
 };
 
+/** Reviews as the page shows them: public name, stars, title and text, nothing else about the person. */
+export const visibleReviews = (reviews) =>
+  (reviews ?? [])
+    .map((review) => ({
+      name: String(review.user?.name ?? '').trim(),
+      rating: review.rating,
+      title: String(review.title ?? '').trim(),
+      comment: String(review.comment ?? '').trim(),
+      date: new Date(review.createdAt).toISOString(),
+    }))
+    // Google needs an author: the review of a deleted account still counts, but is not quoted.
+    .filter((review) => review.name && review.comment);
+
+/** Only real reviews: a made-up or empty rating is a policy breach, so without reviews there are no fields. */
+export const ratingLd = (rating, reviews) => {
+  if (!(rating?.ratingsQuantity > 0 && rating.ratingsAverage > 0)) return {};
+  const scale = { bestRating: 5, worstRating: 1 };
+  const list = visibleReviews(reviews);
+  return {
+    aggregateRating: {
+      '@type': 'AggregateRating',
+      ratingValue: rating.ratingsAverage,
+      reviewCount: rating.ratingsQuantity,
+      ...scale,
+    },
+    ...(list.length
+      ? {
+          review: list.map((review) => ({
+            '@type': 'Review',
+            author: { '@type': 'Person', name: review.name },
+            datePublished: review.date,
+            ...(review.title ? { name: review.title } : {}),
+            reviewBody: review.comment,
+            reviewRating: { '@type': 'Rating', ratingValue: review.rating, ...scale },
+          })),
+        }
+      : {}),
+  };
+};
+
 export const productTexts = (product, lang) => {
   const name = nameOf(product, lang);
   const description = lang === 'en' ? product.description : product.descriptionAr || product.description;
@@ -105,7 +145,7 @@ export const productTexts = (product, lang) => {
   };
 };
 
-export const productLd = (product, lang, settings) => {
+export const productLd = (product, lang, settings, { rating, reviews } = {}) => {
   const texts = productTexts(product, lang);
   const url = pageUrl(productPath(product.slug), lang);
   const delivery = settings?.delivery ?? {};
@@ -118,16 +158,7 @@ export const productLd = (product, lang, settings) => {
     sku: String(product.catalogId || product._id),
     brand: { '@type': 'Brand', name: product.brand?.nameEn || product.brand?.name || 'Oxxila Pharma' },
     ...(product.category ? { category: nameOf(product.category, lang) } : {}),
-    // Only real reviews: a made-up or empty rating is a policy breach.
-    ...(product.ratingsQuantity > 0 && product.ratingsAverage > 0
-      ? {
-          aggregateRating: {
-            '@type': 'AggregateRating',
-            ratingValue: product.ratingsAverage,
-            reviewCount: product.ratingsQuantity,
-          },
-        }
-      : {}),
+    ...ratingLd(rating, reviews),
     offers: {
       '@type': 'Offer',
       url,
@@ -160,7 +191,7 @@ const graph = (...nodes) => ({ '@context': 'https://schema.org', '@graph': nodes
 
 const homeCrumb = (lang) => ({ name: lang === 'en' ? 'Home' : 'الرئيسية', url: pageUrl('/', lang) });
 
-export const buildProductPage = ({ product, faqs, settings, lang }) => {
+export const buildProductPage = ({ product, faqs, rating, reviews, settings, lang }) => {
   const texts = productTexts(product, lang);
   const path = productPath(product.slug);
   const faq = visibleFaqs(faqs, lang);
@@ -174,9 +205,11 @@ export const buildProductPage = ({ product, faqs, settings, lang }) => {
     price: Number(resolveProductPrice(product)).toFixed(2),
     inStock: product.stock > 0,
     faq,
+    rating: rating?.ratingsQuantity > 0 ? rating : null,
+    reviews: visibleReviews(reviews),
     jsonLd: graph(
       organizationLd(settings),
-      productLd(product, lang, settings),
+      productLd(product, lang, settings, { rating, reviews }),
       breadcrumbLd([
         homeCrumb(lang),
         { name: lang === 'en' ? 'Shop' : 'المتجر', url: pageUrl('/shop', lang) },

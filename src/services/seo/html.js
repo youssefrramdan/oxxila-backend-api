@@ -62,6 +62,14 @@ const bodyHtml = (page) => {
     const stock = page.inStock ? (en ? 'In stock' : 'متوفر') : en ? 'Out of stock' : 'غير متوفر';
     parts.push(`<p>${page.price} ${en ? 'EGP' : 'جنيه'} · ${stock}</p>`);
   }
+  if (page.rating) {
+    const { ratingsAverage, ratingsQuantity } = page.rating;
+    parts.push(`<p>${en ? 'Rating' : 'التقييم'}: ${ratingsAverage} / 5 (${ratingsQuantity})</p>`);
+  }
+  for (const review of page.reviews ?? []) {
+    const title = review.title ? `${review.title}: ` : '';
+    parts.push(`<blockquote>${escapeHtml(`${review.name} (${review.rating} / 5): ${title}${review.comment}`)}</blockquote>`);
+  }
   for (const faq of page.faq ?? []) {
     parts.push(`<h2>${escapeHtml(faq.question)}</h2><p>${escapeHtml(faq.answer)}</p>`);
   }
