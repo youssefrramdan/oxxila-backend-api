@@ -1,5 +1,5 @@
-// src/models/PartnerGroup.js — a saved group of partners: only its rules are kept, who is in it is worked out each time
-// (services/partners/groups.js).
+// src/models/PartnerGroup.js — a saved group of partners: its rules, and who was added by hand. Who is in it is worked
+// out each time (services/partners/groups.js).
 import mongoose from 'mongoose';
 
 export const GROUP_ACTIVITY = ['any', 'selling', 'sleeping', 'never'];
@@ -27,6 +27,8 @@ const partnerGroupSchema = new mongoose.Schema(
   {
     name: { type: String, required: true, trim: true, maxlength: 60 },
     rules: { type: rulesSchema, required: true },
+    /** Added by hand: in the group whatever the rules say. */
+    people: { type: [{ type: mongoose.Schema.Types.ObjectId, ref: 'User' }], default: [] },
     /** Written by src/scripts/partnerGroups.js: its key there. */
     seedKey: { type: String, default: null },
     createdBy: { type: mongoose.Schema.Types.ObjectId, ref: 'User', default: null },

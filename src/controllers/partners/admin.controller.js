@@ -26,7 +26,7 @@ import { casesOf, countCases } from '../../services/partners/risk.js';
 import { trackingOf } from '../../services/partners/tracking.js';
 import { WITH_CUSTOMER } from '../../services/partners/sources.js';
 import { deliveredSalesByPartner, endOfNextMonth, evaluateTier, levelStatus, monthOf, nearCounts, previousMonthOf, sortedTiers, tierForSales, tierIndex } from '../../services/partners/levels.js';
-import { cleanRules, membersOf } from '../../services/partners/groups.js';
+import { membersOf } from '../../services/partners/groups.js';
 import { DEFAULT_BUTTON_LABEL, messageRow, normalizeButton, personalize } from '../../services/partners/messages.js';
 import { notifyPartner } from '../../services/partners/notify.js';
 import { methodView } from '../../services/partners/payouts.js';
@@ -848,7 +848,7 @@ const audienceUsers = async (audience) => {
   if (audience.type === 'group') {
     const group = await PartnerGroup.findById(audience.group).lean();
     if (!group) throw new ApiError('This group was deleted', 404, { code: 'NO_GROUP' });
-    return (await membersOf([cleanRules(group.rules)]))[0];
+    return (await membersOf([group]))[0];
   }
   const active = await User.find(ACTIVE).select(PICK);
   if (audience.type === 'segment') {

@@ -169,6 +169,8 @@ export const groupRules = [
   body('rules.activity').optional().isIn(GROUP_ACTIVITY),
   body('rules.content').optional().isIn(GROUP_CONTENT),
   body('rules.followUp').optional().isBoolean().toBoolean(),
+  body('people').optional().isArray({ max: 500 }),
+  body('people.*').isMongoId(),
 ];
 const threeDays = (name) =>
   body(name)

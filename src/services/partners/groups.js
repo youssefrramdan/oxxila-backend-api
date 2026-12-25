@@ -36,12 +36,16 @@ export const matches = (r, facts, now = new Date()) => {
 
 const FIELDS = 'name email partner referralCode avatar';
 
-/** The active partners of each rule set, in the same order. Partners on sample data are in none. */
-export const membersOf = async (list, now = new Date()) => {
-  if (!list.length) return [];
+/**
+ * The active partners of each group ({ rules, people }), in the same order: who fits the rules, and who was added by
+ * hand. A group without rules is only the second. Partners on sample data are in none.
+ */
+export const membersOf = async (groups, now = new Date()) => {
+  if (!groups.length) return [];
+  const list = groups.map((g) => ({ rules: cleanRules(g.rules), ruled: hasRule(cleanRules(g.rules)), people: new Set((g.people ?? []).map(String)) }));
   const [users, settings] = await Promise.all([User.find({ 'partner.isPartner': true, _id: { $nin: await demoPartnerIds() } }).select(FIELDS).sort({ name: 1 }), getPartnerSettings()]);
   const ids = users.map((u) => u._id);
-  const windows = [...new Set(list.map((r) => r.days))];
+  const windows = [...new Set(list.map((g) => g.rules.days))];
   const [facts, counted] = await Promise.all([
     segmentFacts(ids, settings.partnerPayoutDays ?? 3, now),
     Promise.all(
@@ -57,9 +61,10 @@ export const membersOf = async (list, now = new Date()) => {
     ),
   ]);
   const byDays = new Map(counted);
-  return list.map((rules) =>
+  return list.map(({ rules, ruled, people }) =>
     users.filter((u) => {
       const id = String(u._id);
+      if (people.has(id) || !ruled) return people.has(id);
       const lately = byDays.get(rules.days);
       return matches(
         rules,

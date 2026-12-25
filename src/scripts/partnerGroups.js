@@ -16,7 +16,7 @@ const write = process.argv.includes('--write');
 async function main() {
   await databaseConnection();
   try {
-    const members = await membersOf(STARTER_GROUPS.map((g) => cleanRules(g.rules)));
+    const members = await membersOf(STARTER_GROUPS);
     for (const [i, { key, name, rules }] of STARTER_GROUPS.entries()) {
       const there = await PartnerGroup.exists({ seedKey: key });
       let state = there ? 'already there' : 'to add';
