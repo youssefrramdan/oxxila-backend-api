@@ -18,7 +18,7 @@ import { inAudience, orderBriefs, partnerRefs } from '../../services/partners/ca
 import { fileViews } from '../../services/mediaCatalog.js';
 import { watchLink } from '../../services/mediaLibrary.js';
 import { AiError, aiAvailable, failureReason, modelOf, readContent, statShotsOf, takeRead } from '../../services/partners/content/ai.js';
-import { LOOSE, TO_REVIEW, addByAdmin, approveContent, askOriginal, assignOwner, attachFile, cfg, claimFile, deleteContent, editContent, fileNotNeeded, forgetAccount, markFile, markGone, igTagsOn, lookUp, noticeTo, rejectContent, releaseFile, reopenContent, requestChanges, stillThere, taskLabel } from '../../services/partners/content/content.js';
+import { CAN_TAKE_FILE, KEPT_UNOWNED, LOOSE, TO_REVIEW, addByAdmin, approveContent, askOriginal, assignOwner, attachFile, cfg, claimFile, deleteContent, editContent, fileNotNeeded, forgetAccount, markFile, markGone, igTagsOn, lookUp, noticeTo, rejectContent, releaseFile, reopenContent, requestChanges, stillThere, taskLabel } from '../../services/partners/content/content.js';
 import { contentBadges } from '../../services/partners/content/counts.js';
 import { contentProducts } from '../../services/partners/content/products.js';
 import { answerProblem, extendByAdmin, loadTask, markMissed, openTasksOf, refreshDelivery, requiredText, backfillDeliveries } from '../../services/partners/content/delivery.js';
@@ -140,7 +140,7 @@ export const looseList = asyncHandler(async (req, res) => {
 /** @route POST /api/v1/partners/content/loose/ignore { ids } — not ours, or not worth keeping. Nobody is told. */
 export const ignoreLoose = asyncHandler(async (req, res) => {
   const done = await PartnerContent.updateMany(
-    { _id: { $in: req.body.ids }, ...LOOSE },
+    { _id: { $in: req.body.ids }, ...LOOSE, $nor: [KEPT_UNOWNED] },
     { $set: { status: 'rejected', review: { by: req.user._id, at: new Date(), note: '' } }, $push: { history: { status: 'rejected', at: new Date(), by: req.user._id, note: 'ignored' } } }
   );
   recordAdminActivity(req, { tab: 'partnerContent', action: 'update', resourceType: 'partnerContent', resourceId: req.body.ids[0], resourceLabel: `${done.modifiedCount} posts`, summary: 'Ignored posts found by Meta' });
@@ -200,7 +200,7 @@ export const fetchUpload = act(
     const settings = await getPartnerSettings();
     if (c.file?.state === 'saved') return;
     if (c.platform !== 'instagram' || !igTagsOn(settings)) throw err('Meta does not give this file', 409, 'META_NO_FILE');
-    if (!(await saveFromMeta(c._id, settings))) throw err('Meta did not give this file', 409, 'META_NO_FILE');
+    if (!(await saveFromMeta(c._id, settings, { unowned: true }))) throw err('Meta did not give this file', 409, 'META_NO_FILE');
   },
   'Brought a file from Meta'
 );
@@ -284,7 +284,7 @@ export const uploadFile = asyncHandler(async (req, res) => {
   const c = await find(req.params.id ?? req.body.content);
   const upload = uploaded(req, 'file');
   if (!upload) throw err('Choose a file', 400, 'FILE_REQUIRED');
-  if (!['approved', 'in_review', 'changes'].includes(c.status)) throw err('This content cannot take a file now', 409, 'BAD_STATE', { status: c.status });
+  if (!CAN_TAKE_FILE.includes(c.status)) throw err('This content cannot take a file now', 409, 'BAD_STATE', { status: c.status });
   await attachFile(c, upload, { by: req.user._id, settings: await getPartnerSettings() });
   log(req, 'update', c, 'Saved a file for a content');
   sendResponse(res, { message: 'Saved', data: await cardOf(await find(c._id)) });
@@ -597,13 +597,13 @@ const WITH_CONTENT = [
 
 const mediaKey = {
   task: { $cond: [{ $eq: ['$task.kind', 'none'] }, 'none', { $concat: ['$task.kind', ':', { $toString: '$task.ref' }] }] },
-  partner: { $toString: '$partner' },
+  partner: { $ifNull: [{ $toString: '$partner' }, 'none'] },
   day: { $dateToString: { format: '%Y-%m-%d', date: '$createdAt', timezone: 'Africa/Cairo' } },
 };
 
 const missingKey = {
   task: { $cond: [{ $eq: ['$task.kind', 'none'] }, 'none', { $concat: ['$task.kind', ':', { $toString: '$task.ref' }] }] },
-  partner: { $toString: '$partner' },
+  partner: { $ifNull: [{ $toString: '$partner' }, 'none'] },
   day: { $dateToString: { format: '%Y-%m-%d', date: { $ifNull: ['$file.taskAt', '$createdAt'] }, timezone: 'Africa/Cairo' } },
 };
 
@@ -613,7 +613,7 @@ const folderLabelsFor = async (by, keys) => {
   if (by === 'task') return folderLabels(keys);
   if (by === 'partner') {
     const users = await User.find({ _id: { $in: keys.filter((k) => mongoose.isValidObjectId(k)) } }).select('name').lean();
-    return new Map(users.map((u) => [String(u._id), u.name]));
+    return new Map([['none', 'محتوى مش منسوب لحد'], ...users.map((u) => [String(u._id), u.name])]);
   }
   return new Map(keys.map((k) => [k, k]));
 };

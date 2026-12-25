@@ -71,8 +71,12 @@ const keep = async (c, got, kind, filter, set, limits) => {
 
 const busy = new Set();
 
-/** Bring what Meta has for this content: the still always, the file itself once we know whose it is. */
-export const saveFromMeta = async (contentId, settings, { call = graph, fetchImpl = fetch } = {}) => {
+/** Is the file itself wanted? `unowned`: the team asked to keep a post whose owner nobody knows. */
+export const wantsFile = (c, { unowned = false } = {}) =>
+  (c.partner ? ['in_review', 'changes', 'approved'].includes(c.status) : unowned && c.status === 'owner_unknown') && ['none', 'task'].includes(c.file?.state ?? 'none') && !c.storyFile;
+
+/** Bring what Meta has for this content: the still always, the file itself once we know whose it is (or when asked). */
+export const saveFromMeta = async (contentId, settings, { call = graph, fetchImpl = fetch, unowned = false } = {}) => {
   const key = String(contentId);
   if (busy.has(key)) return null;
   busy.add(key);
@@ -80,8 +84,8 @@ export const saveFromMeta = async (contentId, settings, { call = graph, fetchImp
     const c = await PartnerContent.findById(contentId).lean();
     if (!c || c.platform !== 'instagram') return null;
     const limits = settings?.partnersHub?.content?.limits ?? {};
-    const wantsFile = Boolean(c.partner) && ['in_review', 'changes', 'approved'].includes(c.status) && ['none', 'task'].includes(c.file?.state ?? 'none') && !c.storyFile;
-    if (!wantsFile && c.postShot) return null;
+    const wanted = wantsFile(c, { unowned });
+    if (!wanted && c.postShot) return null;
     await assertSpace(limits.minFreeGb);
     let fresh;
     const get = async (field, maxMb) => {
@@ -94,7 +98,7 @@ export const saveFromMeta = async (contentId, settings, { call = graph, fetchImp
       const still = await get('thumbUrl', 10);
       if (still?.mime.startsWith('image/')) await keep(c, still, 'screenshot', { postShot: null }, (id) => ({ postShot: id }), limits);
     }
-    if (!wantsFile) return null;
+    if (!wanted) return null;
     const file = await get('mediaUrl', limits.videoMb ?? 200);
     // A reel's picture is not its video.
     if (!file || (c.format === 'reel' && !file.mime.startsWith('video/'))) return null;

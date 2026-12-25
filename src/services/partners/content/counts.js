@@ -6,21 +6,22 @@ import LoyaltySettings from '../../../models/LoyaltySettings.js';
 import PartnerContent from '../../../models/PartnerContent.js';
 import PrRequest from '../../../models/PrRequest.js';
 import { realPartners } from '../demo.js';
-import { LOOSE, TO_REVIEW } from './content.js';
+import { KEPT_UNOWNED, LOOSE, TO_REVIEW } from './content.js';
 
-/** { review, loose, uploads, problems, late } */
+/** { review, loose (of partners), unowned (nobody's, not kept yet), uploads, problems, late } */
 export const contentCounts = async () => {
   const real = await realPartners();
-  const [review, loose, uploads, pe, pr, lateE, lateR] = await Promise.all([
+  const [review, loose, unowned, uploads, pe, pr, lateE, lateR] = await Promise.all([
     PartnerContent.countDocuments({ ...real, ...TO_REVIEW }),
-    PartnerContent.countDocuments({ $and: [real, LOOSE] }),
+    PartnerContent.countDocuments({ $and: [real, LOOSE, { status: 'in_review' }] }),
+    PartnerContent.countDocuments({ $and: [real, LOOSE, { status: 'owner_unknown' }], $nor: [KEPT_UNOWNED] }),
     PartnerContent.countDocuments({ ...real, 'file.state': 'task' }),
     CampaignEntry.countDocuments({ ...real, 'delivery.problem.state': 'open' }),
     PrRequest.countDocuments({ ...real, 'delivery.problem.state': 'open' }),
     CampaignEntry.countDocuments({ ...real, 'delivery.state': 'late' }),
     PrRequest.countDocuments({ ...real, 'delivery.state': 'late' }),
   ]);
-  return { review, loose, uploads, problems: pe + pr, late: lateE + lateR };
+  return { review, loose, unowned, uploads, problems: pe + pr, late: lateE + lateR };
 };
 
 /** Overview block: { review, uploads, problems, metaDown, metaError }. */
@@ -31,8 +32,8 @@ export const overviewContent = async () => {
   return { review: c.review, uploads: c.uploads, problems: c.problems, metaDown: down, metaError: down ? meta.health.lastError || null : null };
 };
 
-/** Nav badges: { review, loose, deliveries (problems + late), uploads }. */
+/** Nav badges: { review, loose, unowned, deliveries (problems + late), uploads }. */
 export const contentBadges = async () => {
   const c = await contentCounts();
-  return { review: c.review, loose: c.loose, deliveries: c.problems + c.late, uploads: c.uploads };
+  return { review: c.review, loose: c.loose, unowned: c.unowned, deliveries: c.problems + c.late, uploads: c.uploads };
 };

@@ -2,6 +2,7 @@
 //
 // One post / reel / story from any source (partner link, team, Meta). Phase 5, plans/phase5-api.md §1.1.
 import mongoose from 'mongoose';
+import MediaFile from './MediaFile.js';
 
 const { Schema } = mongoose;
 
@@ -132,6 +133,18 @@ contentSchema.index({ platform: 1, externalId: 1 }, { unique: true, partialFilte
 contentSchema.index({ status: 1, createdAt: 1 });
 contentSchema.index({ 'task.item': 1 });
 contentSchema.index({ 'file.state': 1 });
+
+// Its files stand in the library under its partner and task, so they move with it.
+contentSchema.pre('save', function () {
+  this.$locals.moved = this.isNew ? [] : ['partner', 'task'].filter((key) => this.isModified(key));
+});
+contentSchema.post('save', async function (c) {
+  const { moved } = c.$locals;
+  if (!moved?.length) return;
+  c.$locals.moved = [];
+  const task = c.task?.kind && c.task.kind !== 'none' ? { kind: c.task.kind, ref: c.task.ref } : { kind: 'none', ref: null };
+  await MediaFile.updateMany({ content: c._id }, { $set: { ...(moved.includes('partner') && { partner: c.partner }), ...(moved.includes('task') && { task }) } });
+});
 
 const PartnerContent = mongoose.model('PartnerContent', contentSchema);
 export default PartnerContent;

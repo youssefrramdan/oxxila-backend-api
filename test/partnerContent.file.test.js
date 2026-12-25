@@ -1,7 +1,8 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { accountKey, mustSendFile, readNoFile } from '../src/services/partners/content/content.js';
+import { CAN_TAKE_FILE, accountKey, mustSendFile, readNoFile } from '../src/services/partners/content/content.js';
 import { authorOf, mapFbMention } from '../src/services/partners/content/metaFacebook.js';
+import { wantsFile } from '../src/services/partners/content/metaFiles.js';
 import { pageId } from '../src/services/partners/content/metaClient.js';
 
 const code = (fn) => {
@@ -40,4 +41,14 @@ test('Facebook: the author is the first number of the post id', () => {
   assert.equal(mapFbMention({ id: '77_88', permalink_url: 'https://www.facebook.com/77/posts/88' }).authorHandle, '77');
   assert.equal(accountKey('facebook', ' 77 '), '77');
   assert.equal(accountKey('instagram', '@Sara.M'), 'sara.m');
+});
+
+test('a post of nobody we know keeps its file only when the team asks', () => {
+  const post = { partner: null, status: 'owner_unknown', file: { state: 'none' } };
+  assert.equal(wantsFile(post), false);
+  assert.equal(wantsFile(post, { unowned: true }), true);
+  assert.equal(wantsFile({ ...post, file: { state: 'saved' } }, { unowned: true }), false);
+  assert.equal(wantsFile({ ...post, status: 'rejected' }, { unowned: true }), false);
+  assert.equal(wantsFile({ ...post, partner: 'p', status: 'in_review' }), true);
+  assert.ok(CAN_TAKE_FILE.includes('owner_unknown'));
 });

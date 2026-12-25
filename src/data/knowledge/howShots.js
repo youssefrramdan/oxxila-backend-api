@@ -73,8 +73,8 @@ export default {
     en: { url: 'https://res.cloudinary.com/an8gccrh/image/upload/v1797924643/oxxila/knowledge/how/deliveries-review-en.png', width: 764, height: 722 },
   },
   'deliveries-send': {
-    ar: { url: 'https://res.cloudinary.com/an8gccrh/image/upload/v1797924644/oxxila/knowledge/how/deliveries-send-ar.png', width: 780, height: 1440 },
-    en: { url: 'https://res.cloudinary.com/an8gccrh/image/upload/v1797924644/oxxila/knowledge/how/deliveries-send-en.png', width: 780, height: 1440 },
+    ar: { url: 'https://res.cloudinary.com/an8gccrh/image/upload/v1798216320/oxxila/knowledge/how/deliveries-send-2-ar.png', width: 764, height: 1622 },
+    en: { url: 'https://res.cloudinary.com/an8gccrh/image/upload/v1798216320/oxxila/knowledge/how/deliveries-send-2-en.png', width: 764, height: 1750 },
   },
   'deliveries-task': {
     ar: { url: 'https://res.cloudinary.com/an8gccrh/image/upload/v1797924644/oxxila/knowledge/how/deliveries-task-ar.png', width: 764, height: 870 },
@@ -83,6 +83,10 @@ export default {
   'deliveries-time': {
     ar: { url: 'https://res.cloudinary.com/an8gccrh/image/upload/v1797924645/oxxila/knowledge/how/deliveries-time-ar.png', width: 764, height: 1160 },
     en: { url: 'https://res.cloudinary.com/an8gccrh/image/upload/v1797924645/oxxila/knowledge/how/deliveries-time-en.png', width: 764, height: 1160 },
+  },
+  'deliveries-video': {
+    ar: { url: 'https://res.cloudinary.com/an8gccrh/image/upload/v1798216321/oxxila/knowledge/how/deliveries-video-2-ar.png', width: 764, height: 410 },
+    en: { url: 'https://res.cloudinary.com/an8gccrh/image/upload/v1798216321/oxxila/knowledge/how/deliveries-video-2-en.png', width: 764, height: 410 },
   },
   'levels-sales': {
     ar: { url: 'https://res.cloudinary.com/an8gccrh/image/upload/v1797924646/oxxila/knowledge/how/levels-sales-ar.png', width: 764, height: 572 },

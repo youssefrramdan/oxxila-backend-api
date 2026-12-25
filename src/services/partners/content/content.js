@@ -72,6 +72,8 @@ export const notifyMetaDown = async () => {
 };
 
 /** Found by Meta and under no task (or nobody's): it waits in «من غير مهمة», not in the review. */
+/** Already in the library with no owner: nothing is left to do about it, and «ignore» never takes it out. */
+export const KEPT_UNOWNED = { status: 'owner_unknown', 'file.state': 'saved' };
 export const LOOSE = { $or: [{ status: 'owner_unknown' }, { status: 'in_review', source: /^meta_/, 'task.kind': 'none' }] };
 /** What the review page holds: everything sent for a task, or sent by the partner. */
 export const TO_REVIEW = { status: 'in_review', $nor: [{ source: /^meta_/, 'task.kind': 'none' }] };
@@ -717,7 +719,6 @@ export const editContent = async (c, { stats, task, format, products }) => {
       c.task = { kind: 'none', ref: null, item: null };
       c.match = 'none';
     }
-    await MediaFile.updateMany({ content: c._id }, { $set: { task: c.task.kind === 'none' ? { kind: 'none' } : { kind: c.task.kind, ref: c.task.ref } } });
   }
   await c.save();
   return c;
@@ -735,7 +736,8 @@ export const deleteContent = async (c) => {
   if (approved) await recountChallenges(c);
 };
 
-const CAN_TAKE_FILE = ['approved', 'in_review', 'changes'];
+/** A post whose owner nobody knows takes one too: the team may keep it in the library. */
+export const CAN_TAKE_FILE = ['approved', 'in_review', 'changes', 'owner_unknown'];
 
 /**
  * May the partner send the video itself? While nothing is saved, in place of a copy taken from the platform, or when
