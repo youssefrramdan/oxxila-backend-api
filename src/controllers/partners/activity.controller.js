@@ -34,7 +34,14 @@ const withNames = async (rows) => {
 };
 
 const MONEY_FIELDS = ['cash', 'budgetCash'];
-const withoutMoney = (row) => (row.changes ? { ...row, changes: Object.fromEntries(Object.entries(row.changes).filter(([key]) => !MONEY_FIELDS.includes(key))) } : row);
+/** Amounts also sit inside what an approval covered, and in the text of a challenge's steps («3: 100 cash»). */
+const hideMoney = (value) => {
+  if (typeof value === 'string') return value.replace(/: [\d.]+ cash\b/g, ': cash');
+  if (!value || typeof value !== 'object' || Array.isArray(value) || value instanceof Date) return value;
+  return Object.fromEntries(Object.entries(value).filter(([key]) => !MONEY_FIELDS.includes(key)).map(([key, v]) => [key, hideMoney(v)]));
+};
+/** An entry for someone who may not see partner money. */
+export const withoutMoney = (row) => (row.changes ? { ...row, changes: hideMoney(row.changes) } : row);
 
 /** @route GET /api/v1/partners/activity?tab&action&actor&resource&q&from&to&page */
 export const listPartnerActivity = asyncHandler(async (req, res) => {
