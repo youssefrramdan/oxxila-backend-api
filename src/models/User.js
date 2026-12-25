@@ -118,8 +118,23 @@ const userSchema = new Schema(
           facebook: { type: String, trim: true, maxlength: 300, default: '' },
           /** Optional emails the partner can switch off. Money, deadlines and a stopped code always email. */
           emailPrefs: {
-            type: new Schema({ campaigns: { type: Boolean, default: true }, challenges: { type: Boolean, default: true } }, { _id: false }),
+            type: new Schema({ campaigns: { type: Boolean, default: true }, challenges: { type: Boolean, default: true }, tips: { type: Boolean, default: true } }, { _id: false }),
             default: () => ({}),
+          },
+          /** Which automatic messages they already got (services/partners/automation.js). */
+          automation: {
+            type: new Schema(
+              {
+                welcomeStep: { type: Number, default: 0 },
+                welcomeAt: { type: Date, default: null },
+                /** The last day something happened, and how many nudges were sent since. */
+                idleFrom: { type: String, default: null },
+                idleStep: { type: Number, default: 0 },
+                firstSaleAt: { type: Date, default: null },
+              },
+              { _id: false }
+            ),
+            default: undefined,
           },
           /** Where PR products are sent (one address, reused). */
           prAddress: {

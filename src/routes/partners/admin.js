@@ -57,6 +57,8 @@ import {
   setReceipt,
 } from '../../controllers/partners/withdrawals.controller.js';
 import { countOpenCases, decideCase, listCases } from '../../controllers/partners/risk.controller.js';
+import { getAutomation, saveAutomation } from '../../controllers/partners/automation.controller.js';
+import { createGroup, deleteGroup, listGroups, previewGroup, updateGroup } from '../../controllers/partners/groups.controller.js';
 import { requirePermission } from '../../middlewares/permission.middleware.js';
 import validate from '../../middlewares/validate.middleware.js';
 import { HUB_FEATURE_STATES } from '../../models/LoyaltySettings.js';
@@ -71,10 +73,12 @@ import {
   levelsBody,
   viewTemplate,
   audienceRules,
+  automationValidator,
+  groupRules,
   messageValidator,
 } from '../../validators/partners.validator.js';
 import { referenceKeyOf } from '../../services/partners/payouts.js';
-import { read, update, payouts, pay, payOrTransfer, payoutsOrTransfers, transfer } from './guards.js';
+import { create, read, remove, update, payouts, pay, payOrTransfer, payoutsOrTransfers, transfer } from './guards.js';
 
 const router = Router();
 
@@ -197,6 +201,16 @@ router.post(
   validate,
   bulkSetView
 );
+
+router.get('/automation', read, getAutomation);
+router.put('/automation', update, automationValidator, saveAutomation);
+
+const groupName = body('name').isString().trim().isLength({ min: 2, max: 60 }).withMessage('Write a name (2-60 characters)');
+router.get('/groups', read, listGroups);
+router.post('/groups/preview', read, groupRules, validate, previewGroup);
+router.post('/groups', create, groupName, groupRules, validate, createGroup);
+router.put('/groups/:id', update, mongoId('id'), groupName, groupRules, validate, updateGroup);
+router.delete('/groups/:id', remove, idParam, deleteGroup);
 
 router.get('/messages', read, listMessages);
 router.post('/messages/preview', requirePermission('partners', 'create'), audienceRules, validate, previewMessage);

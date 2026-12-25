@@ -10,6 +10,7 @@ import CommissionTransaction from '../../models/CommissionTransaction.js';
 import Coupon from '../../models/Coupon.js';
 import { HUB_FEATURES, HUB_FEATURE_STATES } from '../../models/LoyaltySettings.js';
 import PartnerApplication from '../../models/PartnerApplication.js';
+import PartnerGroup from '../../models/PartnerGroup.js';
 import PartnerNotification from '../../models/PartnerNotification.js';
 import User from '../../models/User.js';
 import WithdrawalRequest from '../../models/WithdrawalRequest.js';
@@ -25,6 +26,7 @@ import { casesOf, countCases } from '../../services/partners/risk.js';
 import { trackingOf } from '../../services/partners/tracking.js';
 import { WITH_CUSTOMER } from '../../services/partners/sources.js';
 import { deliveredSalesByPartner, endOfNextMonth, evaluateTier, levelStatus, monthOf, nearCounts, previousMonthOf, sortedTiers, tierForSales, tierIndex } from '../../services/partners/levels.js';
+import { cleanRules, membersOf } from '../../services/partners/groups.js';
 import { DEFAULT_BUTTON_LABEL, messageRow, normalizeButton, personalize } from '../../services/partners/messages.js';
 import { notifyPartner } from '../../services/partners/notify.js';
 import { methodView } from '../../services/partners/payouts.js';
@@ -843,6 +845,11 @@ const audienceUsers = async (audience) => {
     return User.find({ _id: { $in: (audience.ids ?? []).map(oid) }, $or: [ACTIVE, { 'partner.status': 'suspended' }] }).select(PICK);
   }
   if (audience.type === 'tiers') return User.find({ ...ACTIVE, 'partner.tier': { $in: audience.tiers ?? [] } }).select(PICK);
+  if (audience.type === 'group') {
+    const group = await PartnerGroup.findById(audience.group).lean();
+    if (!group) throw new ApiError('This group was deleted', 404, { code: 'NO_GROUP' });
+    return (await membersOf([cleanRules(group.rules)]))[0];
+  }
   const active = await User.find(ACTIVE).select(PICK);
   if (audience.type === 'segment') {
     const settings = await getPartnerSettings();

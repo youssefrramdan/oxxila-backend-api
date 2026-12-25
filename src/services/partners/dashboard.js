@@ -217,7 +217,7 @@ export const buildAccount = async (user) => {
     code: coupon.code,
     ...social,
     locale: user.partner?.locale || 'ar',
-    emailPrefs: { campaigns: user.partner?.emailPrefs?.campaigns !== false, challenges: user.partner?.emailPrefs?.challenges !== false },
+    emailPrefs: { campaigns: user.partner?.emailPrefs?.campaigns !== false, challenges: user.partner?.emailPrefs?.challenges !== false, tips: user.partner?.emailPrefs?.tips !== false },
     /** false = signs in with Google or Facebook, so there is no password to change */
     hasPassword: Boolean(fullUser.password),
     passwordChangedAt: fullUser.passwordChangedAt ?? null,

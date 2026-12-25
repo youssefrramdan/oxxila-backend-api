@@ -12,12 +12,16 @@ import {
   applicationRejectedEmail,
   batchOpenEmail,
   campaignNewEmail,
+  challengeCloseEmail,
   challengeWonEmail,
+  commissionReadyEmail,
   contentChangesEmail,
   contentFoundEmail,
   contestWonEmail,
   deliveryReminderEmail,
+  firstSaleEmail,
   giftSentEmail,
+  idleEmail,
   inviteEmail,
   levelUpEmail,
   originalAskedEmail,
@@ -30,6 +34,9 @@ import {
   productShippedEmail,
   resultEmail,
   teamMessageEmail,
+  welcomeEarnEmail,
+  welcomeShareEmail,
+  welcomeStartEmail,
 } from '../../utils/emailTemplates/partnerTemplates.js';
 
 const EVENTS = {
@@ -78,6 +85,14 @@ const EVENTS = {
   problemAnswered: { bell: true, email: problemAnsweredEmail },
   /** Meta is down: «ابعت اللينك لحد ما يرجع». */
   metaDown: { bell: true },
+  // What the program sends on its own (automation.js). emailPrefs.tips switches off the welcome and the nudges.
+  welcomeEarn: { bell: true, email: welcomeEarnEmail, optional: 'tips' },
+  welcomeShare: { bell: true, email: welcomeShareEmail, optional: 'tips' },
+  welcomeStart: { bell: true, email: welcomeStartEmail, optional: 'tips' },
+  idle: { bell: true, email: idleEmail, optional: 'tips' },
+  firstSale: { bell: true, email: firstSaleEmail },
+  commissionReady: { bell: true, email: commissionReadyEmail },
+  challengeClose: { bell: true, email: challengeCloseEmail, emailOnRequest: true, optional: 'challenges' },
   /** A message from the team. The email only goes out when `mail` is passed. */
   message: { bell: true, email: teamMessageEmail, emailOnRequest: true },
 };

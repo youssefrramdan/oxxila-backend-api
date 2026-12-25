@@ -64,6 +64,8 @@ const commissionTransactionSchema = new mongoose.Schema(
     entry: { type: mongoose.Schema.Types.ObjectId, ref: 'CampaignEntry', default: null },
     award: { type: mongoose.Schema.Types.ObjectId, ref: 'ChallengeAward', default: null },
     availableAt: { type: Date, default: null },
+    /** When the partner was told it is available (services/partners/automation.js). */
+    toldAt: { type: Date, default: null },
     note: { type: String, trim: true, maxlength: 200, default: '' },
     createdBy: { type: mongoose.Schema.Types.ObjectId, ref: 'User', default: null },
     reversedAt: { type: Date, default: null },

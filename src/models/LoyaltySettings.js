@@ -126,6 +126,26 @@ const loyaltySettingsSchema = new mongoose.Schema(
         prize: { type: Number, min: 1, max: 100000, default: 1000 },
         teamWeight: { type: Number, min: 0, max: 100, default: 60 },
       },
+      /** What partners are told on their own (services/partners/automation.js). `since`: when it was last switched on. */
+      automation: {
+        welcome: {
+          enabled: { type: Boolean, default: false },
+          since: { type: Date, default: null },
+          /** Days after joining for each message. */
+          days: { type: [Number], default: () => [1, 3, 5] },
+        },
+        idle: {
+          enabled: { type: Boolean, default: false },
+          since: { type: Date, default: null },
+          /** Days with no visit, sale or content before each nudge. */
+          days: { type: [Number], default: () => [3, 7, 14] },
+        },
+        events: {
+          firstSale: { type: Boolean, default: true },
+          commissionReady: { type: Boolean, default: true },
+          challengeClose: { type: Boolean, default: true },
+        },
+      },
       /** Phase 5: deliveries, content review, Meta and AI (docs/partners-hub/plans/phase5-api.md §1.5). */
       content: {
         meta: {

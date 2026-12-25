@@ -2,6 +2,7 @@
 import { body, param, query } from 'express-validator';
 import validate from '../middlewares/validate.middleware.js';
 import { APPLICATION_INTERESTS, APPLICATION_FOLLOWERS } from '../models/PartnerApplication.js';
+import { GROUP_ACTIVITY, GROUP_CONTENT } from '../models/PartnerGroup.js';
 import { CHALLENGE_METRICS, CHALLENGE_PERIODS, CHALLENGE_REWARDS } from '../models/PartnerChallenge.js';
 import { isButtonPath } from '../services/partners/messages.js';
 import { STATEMENT_TYPES } from '../services/partners/statement.js';
@@ -134,6 +135,7 @@ export const accountValidator = [
   body('emailPrefs').optional().isObject(),
   body('emailPrefs.campaigns').optional().isBoolean().toBoolean(),
   body('emailPrefs.challenges').optional().isBoolean().toBoolean(),
+  body('emailPrefs.tips').optional().isBoolean().toBoolean(),
   validate,
 ];
 
@@ -146,12 +148,38 @@ export const levelsBody = [
 export const viewTemplate = body('view').isIn(['full', 'sales']).withMessage('Pick a template');
 export const audienceRules = [
   body('audience').isObject().withMessage('Choose who gets it'),
-  body('audience.type').isIn(['all', 'tiers', 'ids', 'segment']).withMessage('Choose who gets it'),
+  body('audience.type').isIn(['all', 'tiers', 'ids', 'segment', 'group']).withMessage('Choose who gets it'),
   body('audience.segment').if(body('audience.type').equals('segment')).isIn(['selling', 'sleeping']).withMessage('Choose selling or sleeping'),
+  body('audience.group').if(body('audience.type').equals('group')).isMongoId().withMessage('Choose a group'),
   body('audience.tiers').optional().isArray({ max: 8 }),
   body('audience.tiers.*').optional().isString().trim().isLength({ max: 30 }),
   body('audience.ids').optional().isArray({ max: 500 }),
   body('audience.ids.*').optional().isMongoId(),
+];
+const day = (name) => body(name).optional({ values: 'null' }).isInt({ min: 1, max: 365 }).withMessage('Write a number of days from 1 to 365').toInt();
+const amount = (name) => body(name).optional({ values: 'null' }).isFloat({ min: 0, max: 10000000 }).withMessage('Write an amount').toFloat();
+export const groupRules = [
+  body('rules').isObject().withMessage('Choose who is in the group'),
+  day('rules.days'),
+  day('rules.joinedDays'),
+  amount('rules.salesMin'),
+  amount('rules.salesMax').custom((max, { req }) => max == null || req.body.rules?.salesMin == null || Number(max) >= Number(req.body.rules.salesMin)).withMessage('The most must not be under the least'),
+  body('rules.tiers').optional().isArray({ max: 8 }),
+  body('rules.tiers.*').isString().trim().isLength({ min: 1, max: 30 }),
+  body('rules.activity').optional().isIn(GROUP_ACTIVITY),
+  body('rules.content').optional().isIn(GROUP_CONTENT),
+  body('rules.followUp').optional().isBoolean().toBoolean(),
+];
+const threeDays = (name) =>
+  body(name)
+    .optional()
+    .custom((v) => Array.isArray(v) && v.length === 3 && v.every((n, i) => Number.isInteger(n) && n >= 1 && n <= 90 && (i === 0 || n > v[i - 1])))
+    .withMessage('Write three numbers of days, each more than the one before it');
+export const automationValidator = [
+  ...['welcome.enabled', 'idle.enabled', 'events.firstSale', 'events.commissionReady', 'events.challengeClose'].map((name) => body(name).optional().isBoolean({ strict: true })),
+  threeDays('welcome.days'),
+  threeDays('idle.days'),
+  validate,
 ];
 export const messageValidator = [
   ...audienceRules,

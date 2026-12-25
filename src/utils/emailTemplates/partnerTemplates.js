@@ -155,6 +155,133 @@ export const challengeWonEmail = ({ locale = 'ar', name, challenge, rewardType, 
   });
 };
 
+const amountText = (value, en) => `${Number(value).toLocaleString('en', { maximumFractionDigits: 2 })} ${en ? 'EGP' : 'ج'}`;
+
+/** One title, a few paragraphs and one button. */
+const simple = ({ locale, subject, title, lines, action, path }) =>
+  mail(subject, { locale, foot: FOOT.ask[locale], body: `${h1(title)}${lines.map((l) => p(l)).join('')}${button(action, dashUrl(path))}` });
+
+/** Welcome 1: how the money works. */
+export const welcomeEarnEmail = ({ locale = 'ar', name, rate }) => {
+  const en = locale === 'en';
+  const who = esc(firstName(name));
+  return simple({
+    locale,
+    subject: en ? 'How you earn with Oxxila' : 'بتكسب إزاي مع أوكسيلا',
+    title: en ? `${who}, this is how you earn` : `يا ${who}، بتكسب كده`,
+    lines: en
+      ? [`You get <b>${rate}%</b> of every order that comes through you, after its discount and without shipping.`, 'The commission shows in your account when the order is placed. You can withdraw it once the order is delivered and its return period is over.']
+      : [`ليك <b>${rate}%</b> من كل طلب ييجي عن طريقك، بعد الخصم ومن غير الشحن.`, 'العمولة بتظهر في حسابك أول ما الطلب يتعمل، وتقدر تسحبها بعد ما الطلب يوصل وفترة المرتجعات تخلص.'],
+    action: en ? 'See how it works' : 'اعرف التفاصيل',
+    path: '/knowledge/how/commission',
+  });
+};
+
+/** Welcome 2: the code and the link. */
+export const welcomeShareEmail = ({ locale = 'ar', name, code }) => {
+  const en = locale === 'en';
+  const who = esc(firstName(name));
+  const c = `<b dir="ltr">${esc(code)}</b>`;
+  return simple({
+    locale,
+    subject: en ? 'Your code and your link' : 'كودك ولينكك',
+    title: en ? `${who}, there are two ways to share` : `يا ${who}، عندك طريقتين تشارك بيهم`,
+    lines: en
+      ? [`<b>Your code</b> ${c}: say it in a video or write it in a caption. The customer types it at checkout and gets a discount.`, '<b>Your link</b>: put it in your bio and stories. Whoever opens it and buys counts for you, with no code to type.']
+      : [`<b>كودك</b> ${c}: قوله في الفيديو أو اكتبه في الوصف. العميل بيكتبه وهو بيشتري وبياخد خصم.`, '<b>لينكك</b>: حطه في البايو والستوري. اللي يفتحه ويشتري بيتحسب ليك من غير ما يكتب حاجة.'],
+    action: en ? 'Get my link' : 'هات اللينك',
+    path: '',
+  });
+};
+
+/** Welcome 3: one thing to do now. */
+export const welcomeStartEmail = ({ locale = 'ar', name }) => {
+  const en = locale === 'en';
+  const who = esc(firstName(name));
+  return simple({
+    locale,
+    subject: en ? 'Your first step: one story' : 'أول خطوة: ستوري واحدة',
+    title: en ? `${who}, start with one story` : `يا ${who}، ابدأ بستوري واحدة`,
+    lines: en
+      ? ['Pick a product you like, say in one sentence why, and add your link. Your visits show in your dashboard the same day.']
+      : ['اختار منتج بتحبه، وقول في جملة ليه، وحط لينكك. الزيارات بتظهر في لوحتك في نفس اليوم.'],
+    action: en ? 'Get my link' : 'هات اللينك',
+    path: '',
+  });
+};
+
+/** Nothing happened for some days. `step`: 1, 2 or 3. */
+export const idleEmail = ({ locale = 'ar', name, step = 1 }) => {
+  const en = locale === 'en';
+  const who = esc(firstName(name));
+  const [subject, line, action, path] = (
+    en
+      ? [
+          ['Share your link today', 'Your link has been quiet for a few days. One story today is enough to bring it back.', 'Get my link', ''],
+          ['Need an idea for a post?', 'It has been a while since your last visit or sale. We put ready ideas and pictures together for you: pick one and post it.', 'Open the ideas', '/knowledge'],
+          ['Is something in your way?', 'We noticed you have been away. If something is not clear or not working, reply to this email and the team will help you.', 'Open my dashboard', ''],
+        ]
+      : [
+          ['شارك لينكك النهارده', 'لينكك هادي بقاله كام يوم. ستوري واحدة النهارده كفاية ترجّع الحركة.', 'هات اللينك', ''],
+          ['محتاج فكرة تنشرها؟', 'بقالك فترة من غير زيارات ولا مبيعات. جهزنالك أفكار وصور: اختار واحدة وانشرها.', 'شوف الأفكار', '/knowledge'],
+          ['فيه حاجة واقفة معاك؟', 'لاحظنا إنك غايب بقالك فترة. لو فيه حاجة مش واضحة أو مش شغالة، رد على الإيميل ده والفريق هيساعدك.', 'افتح لوحتك', ''],
+        ]
+  )[step - 1];
+  return simple({ locale, subject, title: en ? `Hi ${who}` : `أهلاً ${who}`, lines: [line], action, path });
+};
+
+/** The first order through a partner. */
+export const firstSaleEmail = ({ locale = 'ar', name, amount }) => {
+  const en = locale === 'en';
+  const who = esc(firstName(name));
+  return simple({
+    locale,
+    subject: en ? 'Your first sale is in' : 'أول بيعة ليك وصلت',
+    title: en ? `Congrats ${who}, your first sale` : `مبروك يا ${who}، أول بيعة`,
+    lines: en
+      ? [`Someone just ordered through you. Your commission is <b>${amountText(amount, true)}</b>, yours to withdraw after the order is delivered and its return period is over.`]
+      : [`فيه حد طلب عن طريقك. عمولتك <b>${amountText(amount)}</b>، وتقدر تسحبها بعد ما الطلب يوصل وفترة المرتجعات تخلص.`],
+    action: en ? 'Open my money' : 'افتح فلوسي',
+    path: '/money',
+  });
+};
+
+/** Commission that can be withdrawn now. */
+export const commissionReadyEmail = ({ locale = 'ar', name, amount }) => {
+  const en = locale === 'en';
+  const who = esc(firstName(name));
+  return simple({
+    locale,
+    subject: en ? `${amountText(amount, true)} added to your balance` : `نزل في رصيدك ${amountText(amount)}`,
+    title: en ? `${who}, your commission is ready` : `يا ${who}، عمولتك جهزت`,
+    lines: en
+      ? [`<b>${amountText(amount, true)}</b> is now in the balance you can withdraw. Its orders were delivered and their return period is over.`]
+      : [`<b>${amountText(amount)}</b> بقوا في الرصيد اللي تقدر تسحبه. طلباتهم وصلت وفترة المرتجعات خلصت.`],
+    action: en ? 'Open my money' : 'افتح فلوسي',
+    path: '/money',
+  });
+};
+
+/** Close to a challenge prize. */
+export const challengeCloseEmail = ({ locale = 'ar', name, challenge, metric, missing, rewardType, value, endsAt }) => {
+  const en = locale === 'en';
+  const who = esc(firstName(name));
+  const n = Number(missing).toLocaleString('en');
+  const left = metric === 'sales' ? (en ? `${amountText(missing, true)} of sales` : `مبيعات بـ${amountText(missing)}`) : en ? `${n} more` : `${n} كمان`;
+  const v = Number(value).toLocaleString('en');
+  const prize = rewardType === 'cash' ? amountText(value, en) : rewardType === 'points' ? (en ? `${v} points` : `${v} نقطة`) : en ? `+${v}% commission` : `+${v}% عمولة`;
+  return simple({
+    locale,
+    subject: en ? `You are close in "${challenge}"` : `قربت تكسب «${challenge}»`,
+    title: en ? `${who}, you are almost there` : `يا ${who}، قربت توصل`,
+    lines: en
+      ? [`You need <b>${left}</b> in <b>${esc(challenge)}</b> to win <b>${prize}</b>. It ends on ${esc(partnerDate(new Date(+new Date(endsAt) - 1), locale))}.`]
+      : [`فاضلك <b>${left}</b> في <b>${esc(challenge)}</b> وتكسب <b>${prize}</b>. آخر يوم ${esc(partnerDate(new Date(+new Date(endsAt) - 1), locale))}.`],
+    action: en ? 'See the challenge' : 'شوف التحدي',
+    path: '/challenges',
+  });
+};
+
 /** A week before a level may drop. */
 export const levelWarnEmail = ({ locale = 'ar', name, tierName, nextName, missing, until, rate }) => {
   const en = locale === 'en';

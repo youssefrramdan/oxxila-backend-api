@@ -131,8 +131,7 @@ export const updateAccount = asyncHandler(async (req, res) => {
   if (instagram !== undefined) set['partner.instagram'] = String(instagram).trim();
   if (facebook !== undefined) set['partner.facebook'] = String(facebook).trim();
   if (locale !== undefined) set['partner.locale'] = locale;
-  if (emailPrefs?.campaigns !== undefined) set['partner.emailPrefs.campaigns'] = Boolean(emailPrefs.campaigns);
-  if (emailPrefs?.challenges !== undefined) set['partner.emailPrefs.challenges'] = Boolean(emailPrefs.challenges);
+  for (const key of ['campaigns', 'challenges', 'tips']) if (emailPrefs?.[key] !== undefined) set[`partner.emailPrefs.${key}`] = Boolean(emailPrefs[key]);
   if (phone !== undefined) {
     const normalized = normalizePhone(phone);
     if (!/^01[0125]\d{8}$/.test(normalized)) throw new ApiError('Enter an Egyptian mobile number (11 digits)', 400);

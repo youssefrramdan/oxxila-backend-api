@@ -210,6 +210,10 @@ export const recordOrderCommission = async (order) => {
       await assessOrder(order._id).catch((error) => logger.error(`Risk check failed for order ${order._id}: ${error.message}`));
     }
     await evaluatePartner(ownerId);
+    if (created) {
+      const { tellFirstSale } = await import('./automation.js');
+      void tellFirstSale(ownerId);
+    }
   } catch (error) {
     logger.error(`Partner commission failed for order ${order?._id}: ${error.message}`);
   }
@@ -570,4 +574,6 @@ export const runPartnerMaintenance = async () => {
   await runCampaignMaintenance();
   const { runContentMaintenance } = await import('./content/maintenance.js');
   await runContentMaintenance();
+  const { runPartnerAutomation } = await import('./automation.js');
+  await runPartnerAutomation();
 };
