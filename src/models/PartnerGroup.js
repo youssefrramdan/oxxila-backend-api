@@ -27,6 +27,8 @@ const partnerGroupSchema = new mongoose.Schema(
   {
     name: { type: String, required: true, trim: true, maxlength: 60 },
     rules: { type: rulesSchema, required: true },
+    /** Written by src/scripts/partnerGroups.js: its key there. */
+    seedKey: { type: String, default: null },
     createdBy: { type: mongoose.Schema.Types.ObjectId, ref: 'User', default: null },
   },
   { timestamps: true }

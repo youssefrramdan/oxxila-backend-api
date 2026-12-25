@@ -23,6 +23,8 @@
     "loyalty:backfill": "node src/scripts/backfillReferralCoupons.js",
     "phones:backfill": "node src/scripts/backfillUserPhones.js",
     "partners:backfill": "node src/scripts/backfillPartnerStatus.js",
+    "seed:partner-groups": "node src/scripts/partnerGroups.js --write",
+    "seed:partner-groups:dry": "node src/scripts/partnerGroups.js",
     "partners:verify-rates": "node src/scripts/verifyPartnerRates.js",
     "meta:probe": "node src/scripts/metaProbe.js",
     "reviews:remove": "node src/scripts/removeAllReviews.js",

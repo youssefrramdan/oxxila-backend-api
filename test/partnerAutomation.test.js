@@ -87,3 +87,14 @@ test('every automatic email has its words in both languages, and escapes names',
     assert.doesNotMatch(en.text, /[\u0600-\u06ff]/);
   }
 });
+
+test('the starter groups are valid groups with their own keys', async () => {
+  const { STARTER_GROUPS } = await import('../src/constants/partnerStarterGroups.js');
+  const { default: PartnerGroup } = await import('../src/models/PartnerGroup.js');
+  assert.equal(new Set(STARTER_GROUPS.map((g) => g.key)).size, STARTER_GROUPS.length);
+  for (const g of STARTER_GROUPS) {
+    const rules = cleanRules(g.rules);
+    assert.ok(hasRule(rules));
+    assert.equal(new PartnerGroup({ name: g.name, rules, seedKey: g.key }).validateSync(), undefined);
+  }
+});
