@@ -11,7 +11,7 @@ import { autoConfirmAll, cfg, noticeTo, notifyTeam, taskLabel } from './content.
 import { refreshAll } from './delivery.js';
 import { tokenSet } from './metaClient.js';
 import { syncFbMentions } from './metaFacebook.js';
-import { refreshMetaStats, syncIgTags } from './metaInstagram.js';
+import { syncIgTags } from './metaInstagram.js';
 import { daysLeftText } from './texts.js';
 
 
@@ -55,7 +55,7 @@ export const runContentMaintenance = async ({ now = new Date() } = {}) => {
   return out;
 };
 
-/** The Meta sync: igTags (+ stats refresh) and fbMentions, each only while its switch is on. `force` ignores the switches' absence of tokens only. */
+/** The Meta sync: igTags and fbMentions, each only while its switch is on. `force` ignores the switches' absence of tokens only. */
 export const runMetaSync = async ({ force = false } = {}) => {
   const settings = await LoyaltySettings.getSingleton();
   const meta = cfg(settings).meta ?? {};
@@ -63,11 +63,10 @@ export const runMetaSync = async ({ force = false } = {}) => {
   if (!tokenSet() || !meta.enabled) return { skipped: true, ...out };
   if (meta.igTags || force) {
     const r = await syncIgTags();
-    const s = await refreshMetaStats();
+    // Meta refuses to open other accounts' posts by id, and that looks like a deleted post: no refresh here.
     out.found += r.found;
     out.new += r.new;
-    out.updated += r.updated + s.updated;
-    out.gone += s.gone;
+    out.updated += r.updated;
   }
   if (meta.fbMentions) {
     const r = await syncFbMentions();
