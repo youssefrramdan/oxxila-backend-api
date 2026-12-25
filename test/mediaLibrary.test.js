@@ -8,7 +8,7 @@ import { after, beforeEach, test } from 'node:test';
 import mongoose from 'mongoose';
 import MediaFile from '../src/models/MediaFile.js';
 import MediaUpload from '../src/models/MediaUpload.js';
-import { addPiece, inspectVideo, isWatchLink, receivedOf, uploadState, watchLink } from '../src/services/mediaLibrary.js';
+import { addPiece, inspectVideo, isWatchLink, openUpload, receivedOf, uploadState, watchLink } from '../src/services/mediaLibrary.js';
 
 const root = fs.mkdtempSync(path.join(os.tmpdir(), 'oxxila-media-'));
 process.env.PARTNER_MEDIA_DIR = root;
@@ -118,4 +118,20 @@ test('a play link opens one file for a limited time', () => {
   assert.ok(!isWatchLink('other', until, key, now));
   assert.ok(!isWatchLink('abc', Number(until) + 1, key, now));
   assert.ok(!isWatchLink('abc', until, key, now + 8 * 3600 * 1000));
+});
+
+test('a picture is kept as the type its bytes say, and anything else is refused', async () => {
+  const jpeg = Buffer.concat([Buffer.from([0xff, 0xd8, 0xff, 0xe0]), Buffer.alloc(60, 3)]);
+  const upload = Object.assign(start(jpeg.length), { name: 'cover.png', mime: 'image/png' });
+  const { file } = await addPiece(upload, 0, body(jpeg));
+  assert.equal(file.mime, 'image/jpeg');
+  assert.match(file.path, /\.jpg$/);
+  const svg = Buffer.from('<svg onload="x()">'.padEnd(40));
+  await assert.rejects(addPiece(Object.assign(start(40), { mime: 'image/png' }), 0, body(svg)), { code: 'BAD_FILE_TYPE' });
+});
+
+test('pictures have their own size limit and never go to partner content', async () => {
+  const picture = { name: 'a.png', mime: 'image/png', uploadedBy: owner };
+  await assert.rejects(openUpload({ ...picture, folder: owner, size: 16 * 1024 * 1024 }), { code: 'FILE_TOO_BIG' });
+  await assert.rejects(openUpload({ ...picture, content: owner, size: 10 }), { code: 'BAD_FILE_TYPE' });
 });

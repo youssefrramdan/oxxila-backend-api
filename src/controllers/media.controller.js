@@ -5,8 +5,8 @@ import MediaFile from '../models/MediaFile.js';
 import MediaFolder from '../models/MediaFolder.js';
 import MediaUpload from '../models/MediaUpload.js';
 import Product from '../models/Product.js';
-import { fileView, listLibrary } from '../services/mediaCatalog.js';
-import { MAX_FILE_MB, PIECE_BYTES, addPiece, dropUpload, isWatchLink, openUpload, receivedOf, savePoster, uploadState, watchLink } from '../services/mediaLibrary.js';
+import { coversWith, fileView, listLibrary } from '../services/mediaCatalog.js';
+import { MAX_FILE_MB, PICTURE_TYPES, PIECE_BYTES, addPiece, dropUpload, isWatchLink, openUpload, receivedOf, savePoster, uploadState, watchLink } from '../services/mediaLibrary.js';
 import { contentForFile } from '../services/partners/content/content.js';
 import { removeMedia, streamMedia } from '../services/partners/content/storage.js';
 import { forgetLibrary } from '../services/partners/knowledge/library.js';
@@ -96,13 +96,13 @@ export const deleteFolder = asyncHandler(async (req, res) => {
 
 /**
  * Every library file, or one source of it.
- * @route GET /api/v1/media/files?source=store|partners&folder=&keyword=&product=&used=yes|no&pick=1&page=
+ * @route GET /api/v1/media/files?source=store|partners&folder=&keyword=&product=&used=yes|no&type=picture|video&pick=1&page=
  */
 export const listFiles = asyncHandler(async (req, res) => {
-  const { source, folder, keyword, product, used, pick } = req.query;
+  const { source, folder, keyword, product, used, type, pick } = req.query;
   const sources = (source ? [source] : Object.keys(PERMISSION)).filter((key) => may(req, key, 'read'));
   if (!sources.length) throw new ApiError('You do not have permission to open these files', 403);
-  const data = await listLibrary({ sources, folder, keyword, product, used, pick: pick === '1' }, { page: Number(req.query.page) || 1, limit: PAGE });
+  const data = await listLibrary({ sources, folder, keyword, product, used, type, pick: pick === '1' }, { page: Number(req.query.page) || 1, limit: PAGE });
   sendResponse(res, { message: 'Media files', data });
 });
 
@@ -116,11 +116,13 @@ export const updateFile = asyncHandler(async (req, res) => {
   sendResponse(res, { message: 'File updated', data: await fileView(file) });
 });
 
-/** @route DELETE /api/v1/media/files/:id, only when no product shows it */
+/** @route DELETE /api/v1/media/files/:id, only when no product shows it and no campaign has it as its cover */
 export const deleteFile = asyncHandler(async (req, res) => {
   const file = await findFile(req.params.id);
   const used = await Product.find({ 'videos.file': file._id }).select('name').lean();
   if (used.length) throw new ApiError(`This video is on: ${used.map((product) => product.name).join(', ')}. Take it off first.`, 409, { code: 'FILE_IN_USE' });
+  const covers = await coversWith([file._id]);
+  if (covers.length) throw new ApiError(`This picture is the cover of: ${covers.map((cover) => cover.titleAr).join(', ')}. Change it there first.`, 409, { code: 'FILE_IN_USE' });
   await removeMedia([file._id]);
   await KnowledgeMedia.deleteMany({ file: file._id });
   forgetLibrary();
@@ -144,6 +146,7 @@ const SHARE_LOG = { tab: 'knowledge', resourceType: 'knowledge video' };
 /** @route PUT /api/v1/media/files/:id/share { product?, titleAr, titleEn? } */
 export const shareFile = asyncHandler(async (req, res) => {
   const file = await findFile(req.params.id);
+  if (!file.mime.startsWith('video/')) throw new ApiError('Only videos can be shared', 415, { code: 'BAD_FILE_TYPE' });
   const { product = null, titleAr, titleEn = '' } = req.body;
   if (product && !(await Product.exists({ _id: product }))) throw new ApiError('Choose a product from the list', 400, { code: 'NO_PRODUCT' });
   const last = await KnowledgeMedia.findOne({ archivedAt: null }).sort({ order: -1 }).select('order').lean();
@@ -231,3 +234,11 @@ export const watch = (what) =>
     if (!file || (what === 'poster' && !file.poster)) throw new ApiError('File not found', 404);
     await streamMedia(req, res, what === 'poster' ? { path: file.poster, mime: 'image/jpeg' } : file, { download: req.query.download === '1' });
   });
+
+/** @route GET /api/v1/media/pictures/:id : a store picture at an address that never changes, for covers partners see too. */
+export const openPicture = asyncHandler(async (req, res) => {
+  const file = await MediaFile.findOne({ _id: req.params.id, kind: 'store', mime: { $in: PICTURE_TYPES } }).lean();
+  if (!file) throw new ApiError('File not found', 404);
+  res.setHeader('X-Content-Type-Options', 'nosniff');
+  await streamMedia(req, res, file, { cacheControl: 'public, max-age=604800' });
+});

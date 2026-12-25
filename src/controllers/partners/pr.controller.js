@@ -131,6 +131,7 @@ export const listBatches = asyncHandler(async (req, res) => {
   const products = await loadProducts(rows.flatMap((b) => b.products.map((l) => l.product)));
   const items = rows.map((b) => ({
     ...listItem(b, counts.get(String(b._id))),
+    coverImage: b.coverImage ?? null,
     products: b.products.map((l) => { const p = productRef(products.get(String(l.product))); return p ? { _id: p._id, nameAr: p.nameAr, nameEn: p.nameEn, image: p.image, units: l.units } : null; }).filter(Boolean),
   }));
   sendResponse(res, { message: 'Batches', data: { open: items.find((b) => b.status === 'open') ?? null, rows: items } });

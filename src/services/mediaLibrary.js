@@ -1,4 +1,4 @@
-// src/services/mediaLibrary.js: the store's media library. Videos arrive in pieces, in order, and
+// src/services/mediaLibrary.js: the store's media library. Videos and pictures arrive in pieces, in order, and
 // each piece is added to a part file: after a cut the browser asks how much arrived and goes on from there.
 //   <media folder>/uploads/<id>.part  →  <media folder>/YYYY/MM/<id>.<ext>
 import crypto from 'node:crypto';
@@ -13,6 +13,9 @@ import { absolute, freeBytes, mediaRoot, newMediaPath } from './partners/content
 
 const MB = 1024 * 1024;
 export const VIDEO_TYPES = ['video/mp4', 'video/quicktime', 'video/webm'];
+/** The store's own pictures (campaign covers). No SVG: it can carry scripts, and these open without a login. */
+export const PICTURE_TYPES = ['image/jpeg', 'image/png', 'image/webp'];
+export const MAX_PICTURE_MB = 15;
 export const MAX_FILE_MB = 1024;
 export const PIECE_BYTES = 2 * MB;
 export const MAX_PIECE_BYTES = 16 * MB;
@@ -34,7 +37,10 @@ export const receivedOf = async (id) => {
 
 /** Start an upload, or carry on with the one this person left unfinished for the same file. */
 export const openUpload = async ({ folder = null, content = null, name, size, mime, lastModified = 0, width = null, height = null, durationSec = null, uploadedBy, source = 'admin_upload' }) => {
-  if (size > MAX_FILE_MB * MB) throw new ApiError(`A video can be up to ${MAX_FILE_MB} MB`, 413, { code: 'FILE_TOO_BIG' });
+  const picture = PICTURE_TYPES.includes(mime);
+  if (picture && content) throw new ApiError('Send a video for this content', 415, { code: 'BAD_FILE_TYPE' });
+  const most = picture ? MAX_PICTURE_MB : MAX_FILE_MB;
+  if (size > most * MB) throw new ApiError(`A ${picture ? 'picture' : 'video'} can be up to ${most} MB`, 413, { code: 'FILE_TOO_BIG' });
   const left = await MediaUpload.findOneAndUpdate({ uploadedBy, name, size, mime, lastModified, ...(source === 'partner_upload' ? { source, content } : {}) }, { $set: { folder, content, lastPieceAt: new Date() } }, { returnDocument: 'after' });
   if (left) return left;
   const free = await freeBytes();
@@ -63,13 +69,30 @@ export const inspectVideo = async (file) => {
   }
 };
 
+/** The type of picture the first bytes say, or null. */
+export const inspectPicture = async (file) => {
+  const handle = await fs.promises.open(file, 'r');
+  try {
+    const head = await readPart(handle, 0, 12);
+    const text = head.toString('latin1');
+    if (text.startsWith('\xff\xd8\xff')) return 'image/jpeg';
+    if (text.startsWith('\x89PNG\r\n\x1a\n')) return 'image/png';
+    return text.startsWith('RIFF') && text.slice(8, 12) === 'WEBP' ? 'image/webp' : null;
+  } finally {
+    await handle.close();
+  }
+};
+
 /** Every byte is here: check it, move it into the library and record it. Safe to run again after a crash. */
 const finish = async (upload) => {
   const part = partPath(upload._id);
-  const { isVideo, hevc } = await inspectVideo(part);
-  if (!isVideo) {
+  const picture = PICTURE_TYPES.includes(upload.mime);
+  // A .png that is really a JPEG is kept as what it is.
+  const mime = picture ? await inspectPicture(part) : upload.mime;
+  const { isVideo, hevc } = picture ? { isVideo: false, hevc: false } : await inspectVideo(part);
+  if (picture ? !mime : !isVideo) {
     await dropUpload(upload._id);
-    throw new ApiError('This file is not a video', 415, { code: 'BAD_FILE_TYPE' });
+    throw new ApiError(`This file is not a ${picture ? 'picture' : 'video'}`, 415, { code: 'BAD_FILE_TYPE' });
   }
   // A partner's video also belongs to their content (loaded here only: most uploads never need it).
   const partners = upload.content ? await import('./partners/content/content.js') : null;
@@ -79,13 +102,13 @@ const finish = async (upload) => {
     await dropUpload(upload._id);
     throw new ApiError('This content cannot take a file now', 409, { code: 'BAD_STATE' });
   }
-  const rel = newMediaPath(upload._id, upload.mime, upload.createdAt);
+  const rel = newMediaPath(upload._id, mime, upload.createdAt);
   const target = path.join(mediaRoot(), rel);
   await fs.promises.mkdir(path.dirname(target), { recursive: true });
   // The record first: if the move then fails, the part file is still there and the next call repeats it.
   const file = await MediaFile.findOneAndUpdate(
     { _id: upload._id },
-    { $setOnInsert: { ...(owner ? partners.fileFields(owner) : { kind: 'store', folder: upload.folder }), originalName: upload.name, mime: upload.mime, size: upload.size, path: rel, width: upload.width, height: upload.height, durationSec: upload.durationSec, uploadedBy: upload.uploadedBy, source: upload.source ?? 'admin_upload', hevc } },
+    { $setOnInsert: { ...(owner ? partners.fileFields(owner) : { kind: 'store', folder: upload.folder }), originalName: upload.name, mime, size: upload.size, path: rel, width: upload.width, height: upload.height, durationSec: upload.durationSec, uploadedBy: upload.uploadedBy, source: upload.source ?? 'admin_upload', hevc } },
     { upsert: true, returnDocument: 'after' }
   );
   await fs.promises.rename(part, target);

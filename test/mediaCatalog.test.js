@@ -17,7 +17,7 @@ import PrRequest from '../src/models/PrRequest.js';
 import Product from '../src/models/Product.js';
 import User from '../src/models/User.js';
 import { listFiles, shareFile, startUpload } from '../src/controllers/media.controller.js';
-import { fileFilter, fileViews } from '../src/services/mediaCatalog.js';
+import { coversWith, fileFilter, fileViews } from '../src/services/mediaCatalog.js';
 import { addPiece } from '../src/services/mediaLibrary.js';
 import { attachFile, deleteContent, useFile } from '../src/services/partners/content/content.js';
 import { withVideos } from '../src/services/partners/knowledge/library.js';
@@ -186,4 +186,20 @@ test('partner work on a product page cannot be deleted', async () => {
   MediaFile.find = () => query([{ _id: file }]);
   Product.find = () => query([{ _id: oid(), name: 'Serum' }]);
   await assert.rejects(deleteContent(contentWith()), (error) => error.code === 'FILE_IN_USE' && /Serum/.test(error.message));
+});
+
+test('a library picture knows the campaigns it is the cover of', async () => {
+  const picture = { _id: oid(), kind: 'store', mime: 'image/webp', originalName: 'cover.webp' };
+  const campaign = { _id: oid(), titleAr: 'حملة', titleEn: 'Campaign', coverImage: `https://api.example.com/api/v1/media/pictures/${picture._id}` };
+  let asked;
+  PartnerCampaign.find = (filter) => ((asked = filter), query([campaign]));
+  const [view] = await fileViews([picture]);
+  assert.deepEqual(view.covers.map((cover) => cover.titleAr), ['حملة']);
+  assert.ok(new RegExp(asked.coverImage.$regex).test(campaign.coverImage));
+  assert.equal((await coversWith())[0].file, String(picture._id));
+});
+
+test('the list can show only pictures', async () => {
+  const filter = await fileFilter({ sources: ['store'], type: 'picture' });
+  assert.ok(filter.$and.some((part) => part.mime?.test('image/png') && !part.mime.test('video/mp4')));
 });

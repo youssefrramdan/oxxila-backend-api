@@ -9,15 +9,17 @@ import ChallengeAward from '../../models/ChallengeAward.js';
 import ChallengeRound from '../../models/ChallengeRound.js';
 import PartnerChallenge from '../../models/PartnerChallenge.js';
 import User from '../../models/User.js';
+import { describeIdle, hideEarned, idleOfRound, leadersFor, roundsOfPartner } from '../../services/partners/challengePeople.js';
 import { ensureRounds, partnerItem, partnerPool, eligiblePartners, rankRound, rankingWithAwards, roundRewards, winNotice, wonHistory } from '../../services/partners/challenges.js';
 import { challengeSpend, isSpent } from '../../services/partners/budget.js';
+import { partnerRefs } from '../../services/partners/campaigns/index.js';
 import { contestForPartner } from '../../services/partners/contest.js';
 import { notifyTeam } from '../../services/partners/content/content.js';
 import { isDemoPartner, realPartners } from '../../services/partners/demo.js';
 import { addSheet } from '../../services/partners/excel.js';
 import { canDecidePayouts, canSeePartnerMoney } from '../../services/partners/permissions.js';
 import { challengesFor, evaluatePartner, getPartnerSettings, isPartner, periodWindow, roundMoney } from '../../services/partners/program.js';
-import { monthOf } from '../../services/partners/levels.js';
+import { monthOf, withTierNames } from '../../services/partners/levels.js';
 import { stepOf } from '../../services/partners/prizes.js';
 import { oid, pick } from '../../services/partners/shared.js';
 import { effectiveTabs } from '../../services/partners/view.js';
@@ -29,12 +31,6 @@ const FIELDS = ['nameAr', 'nameEn', 'descAr', 'descEn', 'rules', 'period', 'metr
 /** What decides how much a challenge can cost: changing it needs the approval again. */
 const COSTLY = ['period', 'metric', 'levels', 'audience', 'partners', 'startsAt', 'endsAt'];
 const PERIOD_ORDER = { day: 0, week: 1, month: 2, range: 3 };
-
-/** The level's names instead of its key, for the ranking tables. */
-const withTierNames = (rows, settings) => {
-  const names = new Map((settings.partnerTiers ?? []).map((t) => [t.key, { key: t.key, nameAr: t.nameAr, nameEn: t.nameEn }]));
-  return rows.map((r) => ({ ...r, tier: names.get(r.tier || 'basic') ?? r.tier ?? null }));
-};
 
 const statusOf = (c, now) => {
   if (c.approval?.state === 'waiting') return 'waiting';
@@ -71,42 +67,38 @@ const roundView = (win, now) => ({ key: win.key, start: win.start, end: win.end,
 /** What one partner gets when they reach every step. */
 const perPartner = (c, type) => c.levels.filter((l) => l.rewardType === type).reduce((n, l) => n + l.value, 0);
 
-// ── Admin: the list ──
+// ── Admin: the list, and one challenge ──
 
-/** @route GET /api/v1/partners/challenge-hub */
-export const hubList = asyncHandler(async (req, res) => {
-  const money = canSeePartnerMoney(req);
-  const now = new Date();
-  const month = monthOf(now);
-  const real = await realPartners();
-  const [list, pool, settings, totals, spent] = await Promise.all([
-    PartnerChallenge.find({ archivedAt: null }).populate('partners', 'name referralCode').sort({ isActive: -1, sortOrder: 1, createdAt: -1 }).lean(),
-    partnerPool(),
-    getPartnerSettings(),
+const NO_STATS = { eligible: 0, joined: 0, reached: 0, close: 0, notStarted: 0 };
+
+/** Challenges as the team sees them, each with its round of now: { items, rowsOf: Map(id → ranked rows) }. */
+const hubItems = async (list, { money, now, pool, settings }) => {
+  const ids = list.map((c) => c._id);
+  const wins = new Map(list.map((c) => [String(c._id), periodWindow(c, now)]));
+  const [rewards, spend, totals] = await Promise.all([
+    roundRewards(ids, [...wins.values()].filter(Boolean).map((w) => w.key), { money }),
+    challengeSpend(ids),
     ChallengeAward.aggregate([
-      { $match: { ...real, status: { $in: ['pending', 'confirmed'] } } },
+      { $match: { ...(await realPartners()), challenge: { $in: ids }, status: { $in: ['pending', 'confirmed'] } } },
       { $group: { _id: '$challenge', awards: { $sum: 1 }, paid: { $sum: { $cond: [{ $and: [{ $eq: ['$status', 'confirmed'] }, { $eq: ['$rewardType', 'cash'] }] }, '$value', 0] } } } },
     ]),
-    money ? ChallengeAward.aggregate([{ $match: { ...real, status: 'confirmed', confirmedAt: { $gte: month.start, $lt: month.end } } }, { $group: { _id: '$rewardType', value: { $sum: '$value' } } }]) : [],
   ]);
-  const wins = new Map(list.map((c) => [String(c._id), periodWindow(c, now)]));
-  const rewards = await roundRewards(list.map((c) => c._id), [...wins.values()].filter(Boolean).map((w) => w.key), { money });
-  const live = list.filter((c) => statusOf(c, now) === 'running');
-  const winners = live.length ? await ChallengeAward.distinct('partner', { ...real, status: { $ne: 'cancelled' }, $or: live.map((c) => ({ challenge: c._id, periodKey: wins.get(String(c._id)).key })) }) : [];
-  const paid = (type) => roundMoney(spent.find((s) => s._id === type)?.value ?? 0);
-  const spend = await challengeSpend(list.map((c) => c._id));
   const items = [];
+  const rowsOf = new Map();
   for (const c of list) {
     const used = spend.get(String(c._id));
     const win = wins.get(String(c._id));
     const users = await eligiblePartners(c, pool);
-    const { stats } = win ? await rankRound(c, win, { settings, users, upcoming: win.start > now }) : { stats: { eligible: users.length, joined: 0, reached: 0, close: 0, notStarted: users.length } };
+    const { rows, stats } = win && !c.archivedAt ? await rankRound(c, win, { settings, users, upcoming: win.start > now }) : { rows: [], stats: { ...NO_STATS, eligible: users.length, notStarted: users.length } };
+    rowsOf.set(String(c._id), rows);
     const t = totals.find((x) => String(x._id) === String(c._id));
     items.push({
       ...definition(c),
-      status: statusOf(c, now),
+      removed: Boolean(c.archivedAt),
+      status: c.archivedAt ? 'ended' : statusOf(c, now),
       round: win ? roundView(win, now) : null,
       stats,
+      top3: rows.filter((r) => r.rank && r.rank <= 3).map(({ partner, name, avatar, rank, value }) => ({ partner, name, avatar, rank, value })),
       rewards: win ? rewards.get(c._id, win.key) : null,
       totals: { awards: t?.awards ?? 0, ...(money ? { paid: roundMoney(t?.paid ?? 0) } : {}) },
       hiddenFor: c.audience === 'all' ? pool.length - users.length : 0,
@@ -114,7 +106,91 @@ export const hubList = asyncHandler(async (req, res) => {
       spent: isSpent(c, used),
     });
   }
-  sendResponse(res, { message: 'Challenges', data: { money, activePartners: pool.length, winners: winners.length, ...(money ? { month: { cash: paid('cash'), points: paid('points') } } : {}), challenges: items } });
+  return { items, rowsOf };
+};
+
+/** Removed challenges that left results behind, the latest first. */
+const removedChallenges = async () => {
+  const list = await PartnerChallenge.find({ archivedAt: { $ne: null } }).select('nameAr nameEn period metric levels archivedAt').sort({ archivedAt: -1 }).lean();
+  if (!list.length) return [];
+  const rounds = await ChallengeRound.aggregate([
+    { $match: { challenge: { $in: list.map((c) => c._id) }, joined: { $gt: 0 } } },
+    { $group: { _id: '$challenge', rounds: { $sum: 1 }, last: { $max: '$periodEnd' } } },
+  ]);
+  const of = new Map(rounds.map((r) => [String(r._id), r]));
+  return list
+    .filter((c) => of.has(String(c._id)))
+    .map((c) => ({ _id: c._id, nameAr: c.nameAr, nameEn: c.nameEn, period: c.period, metric: c.metric, levels: c.levels.map((l) => ({ target: l.target, rewardType: l.rewardType, value: l.value })), rounds: of.get(String(c._id)).rounds, last: of.get(String(c._id)).last }));
+};
+
+/** @route GET /api/v1/partners/challenge-hub */
+export const hubList = asyncHandler(async (req, res) => {
+  const money = canSeePartnerMoney(req);
+  const now = new Date();
+  const month = monthOf(now);
+  const real = await realPartners();
+  const [list, pool, settings, spent, removed] = await Promise.all([
+    PartnerChallenge.find({ archivedAt: null }).populate('partners', 'name referralCode').sort({ isActive: -1, sortOrder: 1, createdAt: -1 }).lean(),
+    partnerPool(),
+    getPartnerSettings(),
+    money ? ChallengeAward.aggregate([{ $match: { ...real, status: 'confirmed', confirmedAt: { $gte: month.start, $lt: month.end } } }, { $group: { _id: '$rewardType', value: { $sum: '$value' } } }]) : [],
+    removedChallenges(),
+  ]);
+  const { items } = await hubItems(list, { money, now, pool, settings });
+  const live = items.filter((c) => c.status === 'running');
+  const winners = live.length ? await ChallengeAward.distinct('partner', { ...real, status: { $ne: 'cancelled' }, $or: live.map((c) => ({ challenge: c._id, periodKey: c.round.key })) }) : [];
+  const paid = (type) => roundMoney(spent.find((s) => s._id === type)?.value ?? 0);
+  sendResponse(res, { message: 'Challenges', data: { money, activePartners: pool.length, winners: winners.length, ...(money ? { month: { cash: paid('cash'), points: paid('points') } } : {}), challenges: items, removed } });
+});
+
+/** What each partner got in one round. */
+const roundAwards = (challenge, periodKey) => ChallengeAward.find({ challenge, periodKey }).select('partner level rewardType value status').sort({ level: 1 }).lean();
+
+/** @route GET /api/v1/partners/challenge-hub/:id — one challenge: its round of now, who hasn't started, and its best partners. A removed one keeps its history. */
+export const hubDetail = asyncHandler(async (req, res) => {
+  const money = canSeePartnerMoney(req);
+  const now = new Date();
+  const doc = await PartnerChallenge.findById(req.params.id).populate('partners', 'name referralCode');
+  if (!doc) throw new ApiError('Challenge not found', 404);
+  if (doc.isActive && !doc.archivedAt) await ensureRounds(doc, { source: 'lazy' });
+  const challenge = doc.toObject();
+  const [pool, settings, leaders, rounds] = await Promise.all([partnerPool(), getPartnerSettings(), leadersFor(doc._id), ChallengeRound.countDocuments({ challenge: doc._id })]);
+  const { items, rowsOf } = await hubItems([challenge], { money, now, pool, settings });
+  const [item] = items;
+  const rows = rowsOf.get(String(doc._id));
+  const started = rows.filter((r) => r.value > 0);
+  const [awards, idle] = await Promise.all([item.round ? roundAwards(doc._id, item.round.key) : [], describeIdle(rows.filter((r) => !(r.value > 0)), leaders)]);
+  const avatars = new Map(pool.map((u) => [String(u._id), u]));
+  sendResponse(res, {
+    message: 'Challenge',
+    data: {
+      money,
+      activePartners: pool.length,
+      challenge: item,
+      rows: withTierNames(rankingWithAwards(started, awards, { money }), settings),
+      idle: withTierNames(idle, settings),
+      leaders: withTierNames(leaders.map((l) => ({ ...(money ? l : hideEarned(l)), avatar: avatars.get(String(l.partner))?.avatar || '', tier: avatars.get(String(l.partner))?.partner?.tier ?? null })), settings),
+      rounds,
+    },
+  });
+});
+
+/** @route GET /api/v1/partners/challenge-hub/:id/partners/:partner — one partner in one challenge, for the side panel. */
+export const hubPartner = asyncHandler(async (req, res) => {
+  const money = canSeePartnerMoney(req);
+  const [challenge, user, refs] = await Promise.all([
+    PartnerChallenge.findById(req.params.id).select('_id metric').lean(),
+    User.findById(req.params.partner).select('avatar partner.since').lean(),
+    partnerRefs([req.params.partner]),
+  ]);
+  const ref = refs.get(req.params.partner);
+  if (!challenge || !user || !ref) throw new ApiError('Not found', 404);
+  const [leaders, rounds] = await Promise.all([leadersFor(challenge._id), roundsOfPartner(challenge._id, user._id, { money })]);
+  const mine = leaders.find((l) => String(l.partner) === String(user._id)) ?? null;
+  sendResponse(res, {
+    message: 'Partner in the challenge',
+    data: { money, partner: { ...ref, avatar: user.avatar || '', since: user.partner?.since ?? null }, record: mine && !money ? hideEarned(mine) : mine, rounds },
+  });
 });
 
 // ── Admin: create / edit / pause / remove ──
@@ -251,48 +327,6 @@ export const hubRemove = asyncHandler(async (req, res) => {
   sendResponse(res, { message: used ? 'Challenge archived' : 'Challenge deleted', data: { archived: Boolean(used) } });
 });
 
-// ── Admin: the live ranking ──
-
-/** @route GET /api/v1/partners/challenge-hub/ranking?period=day|week|month|range&challenge=<id> */
-export const hubRanking = asyncHandler(async (req, res) => {
-  const money = canSeePartnerMoney(req);
-  const now = new Date();
-  let selected = null;
-  if (req.query.challenge) {
-    selected = await PartnerChallenge.findOne({ _id: req.query.challenge, archivedAt: null }).populate('partners', 'name referralCode').lean();
-    if (!selected) throw new ApiError('Challenge not found', 404);
-  }
-  const period = req.query.period || selected?.period || 'day';
-  const choices = await PartnerChallenge.find({ period, archivedAt: null }).select('nameAr nameEn period isActive').sort({ isActive: -1, sortOrder: 1, createdAt: 1 }).lean();
-  if (!selected || selected.period !== period) {
-    const first = choices.find((c) => c.isActive) ?? choices[0];
-    selected = first ? await PartnerChallenge.findById(first._id).populate('partners', 'name referralCode').lean() : null;
-  }
-  const picker = choices.map((c) => ({ _id: c._id, nameAr: c.nameAr, nameEn: c.nameEn, period: c.period, isActive: c.isActive }));
-  if (!selected) return sendResponse(res, { message: 'Ranking', data: { money, period, challenges: picker, selected: null } });
-
-  const win = periodWindow(selected, now);
-  const upcoming = Boolean(win && win.start > now);
-  const settings = await getPartnerSettings();
-  const { rows: ranked, stats } = win ? await rankRound(selected, win, { settings, upcoming }) : { rows: [], stats: { eligible: 0, joined: 0, reached: 0, close: 0, notStarted: 0 } };
-  const rows = withTierNames(ranked, settings);
-  const rewards = win ? (await roundRewards([selected._id], [win.key], { money })).get(selected._id, win.key) : null;
-  sendResponse(res, {
-    message: 'Ranking',
-    data: {
-      money,
-      period,
-      challenges: picker,
-      selected: { ...definition(selected), status: statusOf(selected, now) },
-      round: win ? roundView(win, now) : null,
-      stats,
-      top3: rows.filter((r) => r.rank && r.rank <= 3),
-      rows,
-      rewards,
-    },
-  });
-});
-
 // ── Admin: past rounds ──
 
 const roundSummary = (r, rewards) => ({
@@ -303,6 +337,7 @@ const roundSummary = (r, rewards) => ({
   end: r.periodEnd,
   stats: { eligible: r.eligible, joined: r.joined, reached: r.reached, close: r.close, notStarted: r.notStarted },
   first: r.first ?? null,
+  top3: (r.ranking ?? []).slice(0, 3).map((p) => ({ partner: p.partner, name: p.name, rank: p.rank, value: p.value, status: p.status })),
   rewards: rewards.get(r.challenge, r.periodKey),
 });
 
@@ -320,18 +355,18 @@ const roundChallenges = async () => {
   return list.map(({ _id, nameAr, nameEn, period }) => ({ _id, nameAr, nameEn, period, removed: !live.has(String(_id)) }));
 };
 
-/** @route GET /api/v1/partners/challenge-hub/rounds?challenge=&empty=&page=1&limit=20 — rounds someone joined, or with `empty=true` the ones nobody did. */
+/** @route GET /api/v1/partners/challenge-hub/rounds?challenge=&period=&empty=&page=1&limit=20 — rounds someone joined, or with `empty=true` the ones nobody did. */
 export const hubRounds = asyncHandler(async (req, res) => {
   const money = canSeePartnerMoney(req);
   const page = Math.max(1, Number(req.query.page) || 1);
   const limit = Math.min(100, Math.max(1, Number(req.query.limit) || 20));
   const toEnsure = await PartnerChallenge.find({ archivedAt: null, isActive: true, ...(req.query.challenge ? { _id: req.query.challenge } : {}) });
   for (const c of toEnsure) await ensureRounds(c, { source: 'lazy' });
-  const scope = req.query.challenge ? { challenge: oid(req.query.challenge) } : {};
+  const scope = { ...(req.query.challenge ? { challenge: oid(req.query.challenge) } : {}), ...(req.query.period ? { period: req.query.period } : {}) };
   const filter = { ...scope, joined: req.query.empty === 'true' ? 0 : { $gt: 0 } };
 
   const [rows, total, empty, challenges] = await Promise.all([
-    ChallengeRound.find(filter).select('-ranking').sort({ periodEnd: -1, _id: 1 }).skip((page - 1) * limit).limit(limit).lean(),
+    ChallengeRound.find(filter).select({ ranking: { $slice: 3 }, idle: 0 }).sort({ periodEnd: -1, _id: 1 }).skip((page - 1) * limit).limit(limit).lean(),
     ChallengeRound.countDocuments(filter),
     ChallengeRound.countDocuments({ ...scope, joined: 0 }),
     roundChallenges(),
@@ -361,19 +396,28 @@ const neighbour = (round, after) =>
 export const hubRoundDetail = asyncHandler(async (req, res) => {
   const money = canSeePartnerMoney(req);
   const round = await loadRound(req.params.id);
-  const [rewards, awards, previous, next] = await Promise.all([
+  const [rewards, awards, previous, next, challenge, leaders, settings] = await Promise.all([
     roundRewards([round.challenge], [round.periodKey], { money }),
-    ChallengeAward.find({ challenge: round.challenge, periodKey: round.periodKey }).select('partner level rewardType value status').sort({ level: 1 }).lean(),
+    roundAwards(round.challenge, round.periodKey),
     neighbour(round, false),
     neighbour(round, true),
+    PartnerChallenge.findById(round.challenge).select('audience partners').lean(),
+    leadersFor(round.challenge),
+    getPartnerSettings(),
   ]);
+  const idle = await idleOfRound(round, challenge);
+  const users = new Map((await User.find({ _id: { $in: round.ranking.map((r) => r.partner) } }).select('avatar partner.tier').lean()).map((u) => [String(u._id), u]));
+  const people = round.ranking.map((r) => ({ ...r, avatar: users.get(String(r.partner))?.avatar || '', tier: users.get(String(r.partner))?.partner?.tier ?? null }));
   sendResponse(res, {
     message: 'Round',
     data: {
       money,
       ...roundSummary(round, rewards),
       levels: round.levels,
-      ranking: rankingWithAwards(round.ranking, awards, { money }),
+      ranking: withTierNames(rankingWithAwards(people, awards, { money }), settings),
+      idle: withTierNames(await describeIdle(idle.rows, leaders), settings),
+      /** false = worked out from today's partners: the round was saved before names were kept. */
+      idleExact: idle.exact,
       previous: previous?._id ?? null,
       next: next?._id ?? null,
     },

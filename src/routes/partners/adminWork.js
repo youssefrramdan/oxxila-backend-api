@@ -14,6 +14,8 @@ import {
   inviteToCampaign,
   listCampaigns,
   listEntries,
+  listPeople,
+  getCampaignPartner,
   openCampaign,
   reopenCampaign,
   returnCampaign,
@@ -25,7 +27,8 @@ import {
   hubCreate,
   hubList,
   hubPause,
-  hubRanking,
+  hubDetail,
+  hubPartner,
   hubRemove,
   hubRoundDetail,
   hubRoundExport,
@@ -93,10 +96,11 @@ router.put('/content/:id/rating', cUpdate, mongoId('id'), body('stars').optional
 // Challenges hub (phase 3)
 router.get('/challenge-hub', read, hubList);
 router.post('/challenge-hub', requirePermission('partners', 'create'), hubChallengeValidator(false), hubCreate);
-router.get('/challenge-hub/ranking', read, query('period').optional().isIn(CHALLENGE_PERIODS), query('challenge').optional().isMongoId(), validate, hubRanking);
-router.get('/challenge-hub/rounds', read, query('challenge').optional().isMongoId(), query('empty').optional().isBoolean(), validate, hubRounds);
+router.get('/challenge-hub/rounds', read, query('challenge').optional().isMongoId(), query('period').optional().isIn(CHALLENGE_PERIODS), query('empty').optional().isBoolean(), validate, hubRounds);
 router.get('/challenge-hub/rounds/:id', read, idParam, hubRoundDetail);
 router.get('/challenge-hub/rounds/:id/export', read, idParam, hubRoundExport);
+router.get('/challenge-hub/:id', read, idParam, hubDetail);
+router.get('/challenge-hub/:id/partners/:partner', read, mongoId('id'), mongoId('partner'), validate, hubPartner);
 router.put('/challenge-hub/:id', update, idParam, hubChallengeValidator(true), hubUpdate);
 router.post('/challenge-hub/:id/pause', update, mongoId('id'), body('paused').isBoolean().toBoolean(), optionalText('note', 300), validate, hubPause);
 router.put('/challenge-hub/:id/budget', pay, budgetValidator, setChallengeBudget);
@@ -114,6 +118,8 @@ for (const [name, handler] of [['open', openCampaign], ['close', closeCampaign],
 router.post('/campaigns/:id/return', update, mongoId('id'), optionalText('note', 300), validate, returnCampaign);
 router.put('/campaigns/:id/budget', pay, budgetValidator, setCampaignBudget);
 router.get('/campaigns/:id/entries', read, mongoId('id'), query('sort').optional().isIn(['sales', 'tier', 'date', 'active']), query('page').optional().toInt().isInt({ min: 1 }), query('limit').optional().toInt().isInt({ min: 1, max: 200 }), validate, listEntries);
+router.get('/campaigns/:id/people', read, idParam, listPeople);
+router.get('/campaigns/:id/partners/:partner', read, mongoId('id'), mongoId('partner'), validate, getCampaignPartner);
 router.put(
   '/campaigns/:id/entries/:entryId',
   update,

@@ -9,3 +9,4 @@ export * from './opening.js';
 export * from './results.js';
 export * from './maintenance.js';
 export * from './home.js';
+export * from './people.js';

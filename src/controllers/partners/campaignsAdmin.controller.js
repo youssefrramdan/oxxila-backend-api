@@ -11,9 +11,9 @@ import User from '../../models/User.js';
 import { assertCampaignBudget, choosing, placesHeld } from '../../services/partners/budget.js';
 import { notifyTeam } from '../../services/partners/content/content.js';
 import { standing } from '../../services/partners/ledger.js';
-import { assertBundleStock, assertReadyToOpen, campaignCard, campaignCounts, loadProducts, mayApply, notifyOpened, orderBriefs, partnerRefs, payEntry, placesTaken, productRef, releaseOrder, sendCampaignResults, stockNumbers, tell, campaignParams } from '../../services/partners/campaigns/index.js';
+import { assertBundleStock, assertReadyToOpen, campaignCard, campaignCounts, campaignPartner, campaignPeople, loadProducts, mayApply, notifyOpened, orderBriefs, partnerRefs, payEntry, placesTaken, productRef, releaseOrder, sendCampaignResults, stockNumbers, tell, campaignParams } from '../../services/partners/campaigns/index.js';
 import { forceDone, loadTask } from '../../services/partners/content/delivery.js';
-import { tierIndex, sortedTiers } from '../../services/partners/levels.js';
+import { tierIndex, sortedTiers, withTierNames } from '../../services/partners/levels.js';
 import { canDecidePayouts, canSeePartnerMoney } from '../../services/partners/permissions.js';
 import { getPartnerSettings, isPartner, roundMoney } from '../../services/partners/program.js';
 import { pick } from '../../services/partners/shared.js';
@@ -76,13 +76,23 @@ const taskProgress = async (campaigns) => {
   return new Map(rows.map(({ _id, ...r }) => [String(_id), r]));
 };
 
-const listItem = (c, { counts, products, left, money, tasks }) => ({
+/** Map(campaignId → EGP its partners got, after what was taken back). */
+const paidFor = async (campaigns) => {
+  const rows = await CommissionTransaction.aggregate([
+    { $match: { campaign: { $in: campaigns.map((c) => c._id) }, kind: { $in: ['campaign', 'reversal'] }, status: { $ne: 'reversed' } } },
+    { $group: { _id: '$campaign', amount: { $sum: '$amount' } } },
+  ]);
+  return new Map(rows.map((r) => [String(r._id), roundMoney(r.amount)]));
+};
+
+const listItem = (c, { counts, products, left, money, tasks, paid }) => ({
   _id: c._id,
   kind: c.kind,
   titleAr: c.titleAr,
   titleEn: c.titleEn,
   descAr: c.descAr,
   descEn: c.descEn,
+  coverImage: c.coverImage ?? null,
   status: c.status,
   places: c.places ?? null,
   counts: counts ?? { applied: 0, accepted: 0, declined: 0, undecided: 0, invited: 0 },
@@ -90,8 +100,9 @@ const listItem = (c, { counts, products, left, money, tasks }) => ({
   need: need(c),
   held: heldFor(c, left),
   tasks: tasks?.get(String(c._id)) ?? NO_TASKS,
+  doneAt: c.doneAt ?? null,
   approval: c.approval ? { state: c.approval.state, askedAt: c.approval.askedAt, note: c.approval.note } : null,
-  ...(money ? { budget: { cash: (c.kind === 'boost' ? c.boost.budget : c.budget?.cash) ?? null, units: c.budget?.units ?? null } } : {}),
+  ...(money ? { paid: c.kind === 'boost' ? c.boost.used ?? 0 : paid?.get(String(c._id)) ?? 0, budget: { cash: (c.kind === 'boost' ? c.boost.budget : c.budget?.cash) ?? null, units: c.budget?.units ?? null } } : {}),
   applyUntil: c.applyUntil ?? null,
   resultAt: c.resultAt ?? null,
   startsAt: c.startsAt ?? null,
@@ -105,7 +116,6 @@ const fullView = (c, ctx) => ({
   goalEn: c.goalEn,
   dos: c.dos ?? [],
   donts: c.donts ?? [],
-  coverImage: c.coverImage ?? null,
   exampleUrl: c.exampleUrl ?? null,
   content: c.content ?? null,
   sales: c.sales ?? null,
@@ -115,7 +125,6 @@ const fullView = (c, ctx) => ({
   shipAt: c.shipAt ?? null,
   openedAt: c.openedAt ?? null,
   resultSentAt: c.resultSentAt ?? null,
-  doneAt: c.doneAt ?? null,
   createdAt: c.createdAt,
 });
 
@@ -124,12 +133,12 @@ const context = async (campaigns, money) => {
   const products = await loadProducts(ids);
   const left = ids.length ? await stockNumbers({ products: [...products.keys()] }) : new Map();
   const counts = await campaignCounts(campaigns.map((c) => c._id));
-  return { products, left, counts, money, tasks: await taskProgress(campaigns) };
+  return { products, left, counts, money, tasks: await taskProgress(campaigns), paid: money ? await paidFor(campaigns) : null };
 };
 
 const view = async (c, money, full = false) => {
   const ctx = await context([c], money);
-  const base = { counts: ctx.counts.get(String(c._id)), products: ctx.products, left: ctx.left, money, tasks: ctx.tasks };
+  const base = { counts: ctx.counts.get(String(c._id)), products: ctx.products, left: ctx.left, money, tasks: ctx.tasks, paid: ctx.paid };
   return full ? fullView(c, base) : listItem(c, base);
 };
 
@@ -195,7 +204,7 @@ export const listCampaigns = asyncHandler(async (req, res) => {
   const filter = { ...(kind ? { kind } : {}), ...(status === 'active' ? { status: { $in: ['draft', 'review', 'open', 'closed', 'running'] } } : status === 'done' ? { status: { $in: ['done', 'cancelled'] } } : {}) };
   const rows = await PartnerCampaign.find(filter).sort({ createdAt: -1 }).lean();
   const ctx = await context(rows, money);
-  sendResponse(res, { message: 'Campaigns', data: { rows: rows.map((c) => listItem(c, { counts: ctx.counts.get(String(c._id)), products: ctx.products, left: ctx.left, money, tasks: ctx.tasks })) } });
+  sendResponse(res, { message: 'Campaigns', data: { rows: rows.map((c) => listItem(c, { counts: ctx.counts.get(String(c._id)), products: ctx.products, left: ctx.left, money, tasks: ctx.tasks, paid: ctx.paid })) } });
 });
 
 /** @route GET /api/v1/partners/campaigns/:id */
@@ -472,6 +481,24 @@ export const listEntries = asyncHandler(async (req, res) => {
     };
   });
   sendResponse(res, { message: 'Entries', data: { rows, counts: counts.get(String(c._id)) }, pagination: { page, limit, total: all.length, pages: Math.ceil(all.length / limit) } });
+});
+
+/** @route GET /api/v1/partners/campaigns/:id/people — who finished, who is working, and who hasn't started. */
+export const listPeople = asyncHandler(async (req, res) => {
+  const c = await find(req.params.id);
+  const settings = await getPartnerSettings();
+  const { rows, idle } = await campaignPeople(c.toObject(), { money: canSeePartnerMoney(req), settings });
+  sendResponse(res, { message: 'People', data: { rows: withTierNames(rows, settings), idle: withTierNames(idle, settings) } });
+});
+
+/** @route GET /api/v1/partners/campaigns/:id/partners/:partner — one partner in one campaign, for the side panel. */
+export const getCampaignPartner = asyncHandler(async (req, res) => {
+  const c = await find(req.params.id);
+  const [refs, user] = await Promise.all([partnerRefs([req.params.partner]), User.findById(req.params.partner).select('avatar partner.since').lean()]);
+  const ref = refs.get(req.params.partner);
+  if (!ref || !user) throw new ApiError('Partner not found', 404);
+  const money = canSeePartnerMoney(req);
+  sendResponse(res, { message: 'Partner in the campaign', data: { money, partner: { ...ref, avatar: user.avatar || '', since: user.partner?.since ?? null }, ...(await campaignPartner(c, req.params.partner, { money })) } });
 });
 
 /** 409 PLACES_FULL when every place is held. Call it inside `choosing`. */

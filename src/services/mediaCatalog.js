@@ -47,21 +47,31 @@ const madeFor = async (product) => {
 /**
  * The Mongo filter of a list. `sources` are those this person may open: 'store', 'partners'.
  * `pick`: only videos a product can take (no pictures, nothing the team rejected).
+ * `used`: on a product, or the cover of a campaign.
  */
-export const fileFilter = async ({ sources, folder, keyword, product, used, pick }) => {
+export const fileFilter = async ({ sources, folder, keyword, product, used, type, pick }) => {
   const all = [{ kind: { $in: sources.map((source) => KIND_OF[source]) } }];
   if (folder) all.push({ folder });
   if (keyword?.trim()) all.push(await matching(keyword));
   if (product) all.push(await madeFor(product));
   if (used) {
-    const onProducts = await Product.distinct('videos.file');
-    all.push({ _id: { [used === 'yes' ? '$in' : '$nin']: onProducts } });
+    const [onProducts, covers] = await Promise.all([Product.distinct('videos.file'), coversWith()]);
+    all.push({ _id: { [used === 'yes' ? '$in' : '$nin']: [...onProducts, ...covers.map((cover) => cover.file)] } });
   }
+  if (type) all.push({ mime: type === 'picture' ? /^image\// : /^video\// });
   if (pick) {
     const rejected = await PartnerContent.find({ status: 'rejected' }).select('_id').lean();
     all.push({ mime: /^video\// }, { content: { $nin: ids(rejected) } });
   }
   return { $and: all };
+};
+
+/** Campaigns and batches whose cover is a library picture: all of them, or those using `files`. */
+export const coversWith = async (files) => {
+  const coverImage = { $regex: `/media/pictures/${files ? `(${files.join('|')})` : '[a-f0-9]{24}'}$` };
+  const [campaigns, batches] = await Promise.all([PartnerCampaign, PrBatch].map((model) => model.find({ coverImage }).select('titleAr titleEn coverImage').lean()));
+  const view = (kind) => ({ _id, titleAr, titleEn, coverImage: address }) => ({ _id, kind, titleAr, titleEn: titleEn ?? '', file: address.slice(-24) });
+  return [...campaigns.map(view('campaign')), ...batches.map(view('batch'))];
 };
 
 const productName = ({ _id, name, nameEn, nameAr }) => ({ _id, nameEn: nameEn || name, nameAr: nameAr || '' });
@@ -71,11 +81,13 @@ export const fileViews = async (files) => {
   const fileIds = ids(files);
   const contentIds = files.map((file) => file.content).filter(Boolean);
   const partnerIds = files.map((file) => file.partner).filter(Boolean);
-  const [products, shares, contents, partners] = await Promise.all([
+  const pictures = ids(files.filter((file) => file.kind === 'store' && file.mime?.startsWith('image/')));
+  const [products, shares, contents, partners, covers] = await Promise.all([
     Product.find({ 'videos.file': { $in: fileIds } }).select('name nameEn nameAr videos.file').lean(),
     KnowledgeMedia.find({ file: { $in: fileIds }, archivedAt: null }).select('file product titleAr titleEn').populate('product', 'name nameEn nameAr').lean(),
     contentIds.length ? PartnerContent.find({ _id: { $in: contentIds } }).select('task status format').lean() : [],
     partnerIds.length ? User.find({ _id: { $in: partnerIds } }).select('name').lean() : [],
+    pictures.length ? coversWith(pictures) : [],
   ]);
   const labels = await taskLabels(contents);
   const by = (rows) => new Map(rows.map((row) => [String(row._id), row]));
@@ -105,6 +117,7 @@ export const fileViews = async (files) => {
       products: products
         .filter((product) => product.videos.some((video) => String(video.file) === String(file._id)))
         .map(productName),
+      covers: covers.filter((cover) => cover.file === String(file._id)).map(({ file: _file, ...cover }) => cover),
       shared: share ? { _id: share._id, product: share.product ? productName(share.product) : null, titleAr: share.titleAr, titleEn: share.titleEn } : null,
     };
   });

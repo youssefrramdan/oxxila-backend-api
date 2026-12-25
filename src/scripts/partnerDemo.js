@@ -14,6 +14,7 @@
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import mongoose from 'mongoose';
+import { readyCover } from '../constants/campaignCovers.js';
 import { CAMPAIGNS, CHALLENGES, CUSTOMERS, MESSAGES } from '../constants/partnerDemoContent.js';
 import CampaignEntry from '../models/CampaignEntry.js';
 import ChallengeAward from '../models/ChallengeAward.js';
@@ -206,7 +207,7 @@ const upsertSeed = async (Model, seedKey, fields, createdAt) => {
 
 const campaignFields = ({ sampleOnly: _s, reward, boost, ...rest }, products) => ({
   ...rest,
-  coverImage: null,
+  coverImage: readyCover(rest),
   minTier: null,
   reward: { cash: reward.cash, bundle: reward.bundle.map((k) => ({ product: products[k]._id, qty: 1 })) },
   ...(boost ? { boost: { ...boost, products: boost.products.map((k) => products[k]._id), used: 0 } } : {}),

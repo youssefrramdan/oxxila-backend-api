@@ -42,6 +42,8 @@ const challengeRoundSchema = new mongoose.Schema(
     /** Awards at the moment of the snapshot; the live numbers are recounted on read. */
     awards: { type: Number, default: 0 },
     ranking: { type: [rowSchema], default: [] },
+    /** Those who could join and did not. Missing on rounds saved before this was kept. */
+    idle: { type: [{ type: mongoose.Schema.Types.ObjectId, ref: 'User' }], default: undefined },
     source: { type: String, enum: ['job', 'lazy'], default: 'job' },
   },
   { timestamps: true }

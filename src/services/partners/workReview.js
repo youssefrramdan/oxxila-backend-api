@@ -24,11 +24,14 @@ import { orderRef, same } from './shared.js';
 
 const passed = (date, now) => Boolean(date) && +new Date(date) < +now;
 
-/** What the team should look at (pure): keys the page has words for. */
+/** Is there a limit on everything it gives? No limit is a choice, not a problem: the page says it quietly. */
+export const campaignLimited = (c) =>
+  c.kind === 'boost' ? c.boost?.budget != null : (!(c.reward?.cash > 0) || c.budget?.cash != null) && (!c.reward?.bundle?.length || c.budget?.units != null);
+export const challengeLimited = (c) => ['cash', 'points'].every((type) => !(c.levels ?? []).some((l) => l.rewardType === type) || c.budget?.[type] != null);
+
+/** What needs a decision (pure): keys the page has words and a button for. */
 export const campaignWarnings = (c, now = new Date()) => {
   const out = [];
-  const limited = c.kind === 'boost' ? c.boost?.budget != null : (!(c.reward?.cash > 0) || c.budget?.cash != null) && (!c.reward?.bundle?.length || c.budget?.units != null);
-  if (!limited) out.push('noBudget');
   if (overBudget(c)) out.push('overBudget');
   if (c.status === 'open' && passed(c.applyUntil, now)) out.push('applyPassed');
   if (['open', 'closed'].includes(c.status) && passed(c.resultAt, now)) out.push('resultPassed');
@@ -38,10 +41,9 @@ export const campaignWarnings = (c, now = new Date()) => {
 
 export const challengeWarnings = (c, used, now = new Date()) => {
   const out = [];
-  if (['cash', 'points'].some((type) => (c.levels ?? []).some((l) => l.rewardType === type) && c.budget?.[type] == null)) out.push('noBudget');
   if (isSpent(c, used)) out.push('spent');
-  if (!c.endsAt) out.push('noEnd');
-  else if (passed(c.endsAt, now)) out.push('endPassed');
+  // Daily, weekly and monthly challenges repeat until someone stops them: having no end is how they work.
+  if (c.period === 'range' && passed(c.endsAt, now)) out.push('endPassed');
   return out;
 };
 
@@ -96,6 +98,7 @@ export const reviewWork = async ({ cost = false, now = new Date() } = {}) => {
         paid: amountOf(paid, c._id),
         held: held.reduce((n, l) => n + l.qty, 0),
         ...(cost ? { heldCost: worth(held) } : {}),
+        limited: campaignLimited(c),
         warnings: campaignWarnings(c, now),
       };
     }),
@@ -117,6 +120,7 @@ export const reviewWork = async ({ cost = false, now = new Date() } = {}) => {
         used,
         paid: amountOf(paidAwards, c._id),
         held: 0,
+        limited: challengeLimited(c),
         warnings: challengeWarnings(c, used, now),
       };
     }),

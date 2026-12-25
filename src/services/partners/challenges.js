@@ -59,7 +59,7 @@ export const measureMany = async (ids, metric, start, end, settings) => {
 };
 
 /** Every active partner (none on sample data), with what is needed to tell who can take part in which challenge. */
-export const partnerPool = async () => User.find({ 'partner.isPartner': true, _id: { $nin: await demoPartnerIds() } }).select('name referralCode partner.tier partner.hiddenChallenges').lean();
+export const partnerPool = async () => User.find({ 'partner.isPartner': true, _id: { $nin: await demoPartnerIds() } }).select('name referralCode avatar partner.tier partner.since partner.hiddenChallenges').lean();
 
 /** Partners who can take part in a challenge today (active, not hidden from them). `pool` saves a query. */
 export const eligiblePartners = async (challenge, pool) => {
@@ -94,6 +94,7 @@ export const rankRound = async (challenge, win, { settings, users, upcoming = fa
       partner: u._id,
       name: u.name,
       code: u.referralCode ?? null,
+      avatar: u.avatar || '',
       tier: u.partner?.tier ?? null,
       value: s.live,
       delivered: s.delivered,
@@ -195,6 +196,7 @@ export const snapshotRound = async (challenge, win, { source = 'job', settings }
       partner: r.partner, name: r.name, code: r.code, rank: r.rank, value: r.value, delivered: r.delivered,
       levelsReached: r.levelsReached, goal: r.goal, status: r.status, lastAt: r.lastAt,
     })),
+    idle: rows.filter((r) => !(r.value > 0)).map((r) => r.partner),
     source,
   };
   const res = await ChallengeRound.updateOne({ challenge: challenge._id, periodKey: win.key }, { $setOnInsert: doc }, { upsert: true });

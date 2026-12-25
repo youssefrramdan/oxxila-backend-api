@@ -6,7 +6,7 @@ import * as media from '../controllers/media.controller.js';
 import { allowTo, protectedRoutes } from '../middlewares/auth.middleware.js';
 import { requirePermission } from '../middlewares/permission.middleware.js';
 import validate from '../middlewares/validate.middleware.js';
-import { MAX_POSTER_BYTES, VIDEO_TYPES } from '../services/mediaLibrary.js';
+import { MAX_POSTER_BYTES, PICTURE_TYPES, VIDEO_TYPES } from '../services/mediaLibrary.js';
 
 const router = Router();
 const id = param('id').isMongoId().withMessage('Invalid id');
@@ -17,6 +17,7 @@ const either = (action) => (req, res, next) => can(action)(req, res, (error) => 
 
 router.get('/watch/:id', id, validate, media.watch('video'));
 router.get('/watch/:id/poster', id, validate, media.watch('poster'));
+router.get('/pictures/:id', id, validate, media.openPicture);
 
 router.use(protectedRoutes, allowTo('admin'));
 
@@ -30,6 +31,7 @@ router.get(
   either('read'),
   query('source').optional().isIn(['store', 'partners']),
   ...['folder', 'product'].map((key) => query(key).optional().isMongoId()),
+  query('type').optional().isIn(['picture', 'video']),
   query('used').optional().isIn(['yes', 'no']),
   query('keyword').optional().isString().isLength({ max: 100 }),
   query('page').optional().isInt({ min: 1 }),
@@ -60,7 +62,7 @@ router.post(
   body('folder').if(body('content').not().exists()).isMongoId().withMessage('Choose a folder'),
   body('name').isString().trim().isLength({ min: 1, max: 200 }).withMessage('Invalid file name'),
   body('size').isInt({ min: 1 }).toInt().withMessage('Invalid file size'),
-  body('mime').isIn(VIDEO_TYPES).withMessage('Videos are MP4, MOV or WebM'),
+  body('mime').isIn([...VIDEO_TYPES, ...PICTURE_TYPES]).withMessage('Videos are MP4, MOV or WebM, and pictures are JPG, PNG or WebP'),
   body('lastModified').optional().isInt({ min: 0 }).toInt(),
   ...['width', 'height', 'duration'].map((key) => body(key).optional({ values: 'null' }).isFloat({ min: 0 }).toFloat()),
   validate,

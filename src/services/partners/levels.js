@@ -330,3 +330,9 @@ export const levelStatus = async (user, settings, { now = new Date() } = {}) => 
     plan,
   };
 };
+
+/** The level's names instead of its key, for the tables of the team. */
+export const withTierNames = (rows, settings) => {
+  const names = new Map((settings.partnerTiers ?? []).map((t) => [t.key, { key: t.key, nameAr: t.nameAr, nameEn: t.nameEn }]));
+  return rows.map((r) => ({ ...r, tier: names.get(r.tier || 'basic') ?? null }));
+};
