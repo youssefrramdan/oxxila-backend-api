@@ -1,6 +1,8 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
+import District from '../src/models/District.js';
 import FAQ from '../src/models/FAQ.js';
+import Governorate from '../src/models/Governorate.js';
 import Product from '../src/models/Product.js';
 import Review from '../src/models/Review.js';
 import SiteSettings from '../src/models/SiteSettings.js';
@@ -55,6 +57,21 @@ test('the offer follows the live price and stock, in EGP', () => {
   assert.match(over.offers.availability, /OutOfStock$/);
 });
 
+test('the offer says what delivery costs, how long it takes and how returns work', () => {
+  const offer = (over) => node(buildProductPage({ product: product(), settings: { delivery: { minDays: 2, maxDays: 4 } }, lang: 'en', ...over }), 'Product').offers;
+  const { shippingDetails: ship, hasMerchantReturnPolicy: back } = offer({ maxShipping: 190 });
+  assert.deepEqual(ship.shippingRate, { '@type': 'MonetaryAmount', maxValue: 190, currency: 'EGP' });
+  assert.deepEqual([ship.deliveryTime.handlingTime.minValue, ship.deliveryTime.handlingTime.maxValue, ship.deliveryTime.transitTime.maxValue], [1, 2, 4]);
+  assert.deepEqual([back.applicableCountry, back.merchantReturnDays, back.merchantReturnLink], ['EG', 14, 'https://www.example.com/en/refund-policy']);
+  assert.ok(!('returnFees' in back), 'the policy does not say who pays, so neither do we');
+  assert.ok(!('shippingRate' in offer({}).shippingDetails), 'no price is made up');
+});
+
+test('the company data links the TikTok account', () => {
+  const org = node(buildProductPage({ product: product(), settings: { social: { tiktok: 'https://www.tiktok.com/@shop' } }, lang: 'ar' }), 'Organization');
+  assert.ok(org.sameAs.includes('https://www.tiktok.com/@shop'));
+});
+
 const review = (over = {}) => ({
   _id: 'r1', rating: 5, title: 'ممتاز', comment: 'فرق معايا </script>', createdAt: new Date('2026-12-20T10:00:00Z'),
   user: { _id: 'u1', name: 'منى أحمد', email: 'mona@example.com', phone: '01000000000' }, ...over,
@@ -94,6 +111,8 @@ test('the page asks only for reviews shoppers can see, fresh on every request', 
   t.mock.method(Product, 'findOne', () => chain(product()));
   t.mock.method(Offer, 'find', async () => []);
   t.mock.method(FAQ, 'find', () => chain([]));
+  t.mock.method(Governorate, 'find', () => chain([{ _id: 'g1', shippingPrice: 69 }, { _id: 'g2', shippingPrice: 170 }]));
+  t.mock.method(District, 'findOne', () => chain({ shippingPrice: 190 }));
   t.mock.method(Review, 'find', (filter) => (filters.push(filter), chain(shown)));
   t.mock.method(Review, 'aggregate', async ([{ $match }]) => {
     filters.push($match);
@@ -104,6 +123,7 @@ test('the page asks only for reviews shoppers can see, fresh on every request', 
   const rated = await productNode();
   assert.equal(rated.aggregateRating.ratingValue, 4.5);
   assert.equal(rated.review.length, 2);
+  assert.equal(rated.offers.shippingDetails.shippingRate.maxValue, 190);
   assert.ok(filters.length === 2 && filters.every((filter) => filter.isVisible === true));
 
   shown = []; // hidden or deleted by the team

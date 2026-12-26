@@ -258,7 +258,7 @@ export const myCampaigns = asyncHandler(async (req, res) => {
 
 const loadCampaign = async (id) => {
   const c = await PartnerCampaign.findById(id).lean();
-  if (!c || ['draft', 'review'].includes(c.status)) throw notFound();
+  if (!c || ['draft', 'review', 'scheduled'].includes(c.status)) throw notFound();
   return c;
 };
 

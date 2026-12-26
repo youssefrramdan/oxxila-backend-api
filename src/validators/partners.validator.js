@@ -249,7 +249,7 @@ export const campaignValidator = (optional) => {
     body('minTier').optional({ values: 'null' }).isString().trim().isLength({ max: 30 }),
     body('partners').optional().isArray({ max: 500 }),
     body('partners.*').optional().isMongoId(),
-    ...['applyUntil', 'resultAt', 'shipAt', 'startsAt', 'endsAt'].map(optIso),
+    ...['openAt', 'applyUntil', 'resultAt', 'shipAt', 'startsAt', 'endsAt'].map(optIso),
     validate,
   ];
 };

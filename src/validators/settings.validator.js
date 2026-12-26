@@ -56,12 +56,13 @@ export const updateContactSettingsValidator = [
 
 export const updateSocialSettingsValidator = [
   body('enabled').optional().isBoolean({ loose: false }).withMessage('enabled must be true or false'),
-  body('hiddenNetworks').optional().isArray({ max: 5 }).withMessage('hiddenNetworks must be a list'),
+  body('hiddenNetworks').optional().isArray({ max: 6 }).withMessage('hiddenNetworks must be a list'),
   optionalTrimmedUrl('facebook'),
   optionalTrimmedUrl('twitter'),
   optionalTrimmedUrl('instagram'),
   optionalTrimmedUrl('linkedin'),
   optionalTrimmedUrl('youtube'),
+  optionalTrimmedUrl('tiktok'),
   validate,
 ];
 

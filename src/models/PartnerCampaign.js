@@ -6,7 +6,7 @@ import mongoose from 'mongoose';
 import { approvalField, lockField } from './workFields.js';
 
 export const CAMPAIGN_KINDS = ['content', 'sales', 'boost'];
-export const CAMPAIGN_STATUSES = ['draft', 'review', 'open', 'closed', 'running', 'done', 'cancelled'];
+export const CAMPAIGN_STATUSES = ['draft', 'review', 'scheduled', 'open', 'closed', 'running', 'done', 'cancelled'];
 
 const { Schema } = mongoose;
 const dual = new Schema({ ar: { type: String, trim: true, maxlength: 200, default: '' }, en: { type: String, trim: true, maxlength: 200, default: '' } }, { _id: false });
@@ -79,6 +79,8 @@ const campaignSchema = new Schema(
     audience: { type: String, enum: ['all', 'minTier', 'some'], default: 'all' },
     minTier: { type: String, trim: true, maxlength: 30, default: null },
     partners: { type: [{ type: Schema.Types.ObjectId, ref: 'User' }], default: [] },
+    /** Approved now, open to partners by itself then (content and sales; a boost starts at `startsAt`). null = as soon as it is approved. */
+    openAt: { type: Date, default: null },
     applyUntil: { type: Date, default: null },
     resultAt: { type: Date, default: null },
     shipAt: { type: Date, default: null },

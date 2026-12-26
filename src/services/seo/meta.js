@@ -1,6 +1,7 @@
 // src/services/seo/meta.js: turns a page or a product into its search texts and JSON-LD. Pure: no
 // database, so the server HTML, the API and the tests all read the same result.
 import { resolveProductPrice, isProductOfferLive } from '../../utils/productOffer.js';
+import { RETURN_WINDOW_DAYS } from '../../utils/returnWindow.js';
 import { alternates, pageUrl, productPath, siteUrl } from './site.js';
 import { SEO_PAGES } from './pages.js';
 
@@ -41,7 +42,7 @@ export const shareImage = (url) =>
 export const organizationLd = (settings) => {
   const social = settings?.social ?? {};
   const hidden = social.hiddenNetworks ?? [];
-  const sameAs = ['facebook', 'instagram', 'youtube', 'twitter', 'linkedin']
+  const sameAs = ['facebook', 'instagram', 'tiktok', 'youtube', 'twitter', 'linkedin']
     // A bare "https://linkedin.com" is the placeholder of a network nobody filled in.
     .filter((key) => !hidden.includes(key) && /^https?:\/\/[^/]+\/.+/.test(social[key] ?? ''))
     .map((key) => social[key]);
@@ -145,7 +146,21 @@ export const productTexts = (product, lang) => {
   };
 };
 
-export const productLd = (product, lang, settings, { rating, reviews } = {}) => {
+/** The returns rule every order follows. Who pays to send it back is not promised, so it is not claimed. */
+const returnPolicyLd = (lang) => ({
+  '@type': 'MerchantReturnPolicy',
+  applicableCountry: 'EG',
+  returnPolicyCountry: 'EG',
+  returnPolicyCategory: 'https://schema.org/MerchantReturnFiniteReturnWindow',
+  merchantReturnDays: RETURN_WINDOW_DAYS,
+  returnMethod: 'https://schema.org/ReturnByMail',
+  merchantReturnLink: pageUrl('/refund-policy', lang),
+});
+
+const daysLd = (minValue, maxValue) => ({ '@type': 'QuantitativeValue', minValue, maxValue, unitCode: 'DAY' });
+
+/** `maxShipping`: the dearest delivery in Egypt now; the price itself depends on the address. */
+export const productLd = (product, lang, settings, { rating, reviews, maxShipping } = {}) => {
   const texts = productTexts(product, lang);
   const url = pageUrl(productPath(product.slug), lang);
   const delivery = settings?.delivery ?? {};
@@ -173,16 +188,15 @@ export const productLd = (product, lang, settings, { rating, reviews } = {}) => 
       shippingDetails: {
         '@type': 'OfferShippingDetails',
         shippingDestination: { '@type': 'DefinedRegion', addressCountry: 'EG' },
+        ...(maxShipping != null ? { shippingRate: { '@type': 'MonetaryAmount', maxValue: maxShipping, currency: 'EGP' } } : {}),
         deliveryTime: {
           '@type': 'ShippingDeliveryTime',
-          transitTime: {
-            '@type': 'QuantitativeValue',
-            minValue: delivery.minDays ?? 2,
-            maxValue: delivery.maxDays ?? 5,
-            unitCode: 'DAY',
-          },
+          // As the shipping policy says: ready in 1 to 2 days, then with the courier.
+          handlingTime: daysLd(1, 2),
+          transitTime: daysLd(delivery.minDays ?? 2, delivery.maxDays ?? 5),
         },
       },
+      hasMerchantReturnPolicy: returnPolicyLd(lang),
     },
   };
 };
@@ -191,7 +205,7 @@ const graph = (...nodes) => ({ '@context': 'https://schema.org', '@graph': nodes
 
 const homeCrumb = (lang) => ({ name: lang === 'en' ? 'Home' : 'الرئيسية', url: pageUrl('/', lang) });
 
-export const buildProductPage = ({ product, faqs, rating, reviews, settings, lang }) => {
+export const buildProductPage = ({ product, faqs, rating, reviews, maxShipping, settings, lang }) => {
   const texts = productTexts(product, lang);
   const path = productPath(product.slug);
   const faq = visibleFaqs(faqs, lang);
@@ -209,7 +223,7 @@ export const buildProductPage = ({ product, faqs, rating, reviews, settings, lan
     reviews: visibleReviews(reviews),
     jsonLd: graph(
       organizationLd(settings),
-      productLd(product, lang, settings, { rating, reviews }),
+      productLd(product, lang, settings, { rating, reviews, maxShipping }),
       breadcrumbLd([
         homeCrumb(lang),
         { name: lang === 'en' ? 'Shop' : 'المتجر', url: pageUrl('/shop', lang) },

@@ -56,7 +56,7 @@ const approvalView = (a) => (a ? { state: a.state, askedBy: person(a.askedBy), a
 export const reviewWork = async ({ cost = false, now = new Date() } = {}) => {
   const people = [{ path: 'approval.askedBy', select: 'name' }, { path: 'approval.by', select: 'name' }];
   const [campaigns, challenges, numbers, real] = await Promise.all([
-    PartnerCampaign.find({ status: { $in: ['review', 'open', 'closed', 'running'] }, demo: { $ne: true } }).populate(people).sort({ createdAt: -1 }).lean(),
+    PartnerCampaign.find({ status: { $in: ['review', 'scheduled', 'open', 'closed', 'running'] }, demo: { $ne: true } }).populate(people).sort({ createdAt: -1 }).lean(),
     PartnerChallenge.find({ archivedAt: null, demo: { $ne: true }, $or: [{ isActive: true }, { 'approval.state': 'waiting' }] }).populate(people).sort({ createdAt: -1 }).lean(),
     stockNumbers(),
     realPartners(),

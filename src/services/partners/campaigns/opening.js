@@ -1,14 +1,19 @@
 // src/services/partners/campaigns/opening.js — opening a campaign or batch and telling partners.
 import logger from '../../../config/logger.js';
+import PartnerCampaign from '../../../models/PartnerCampaign.js';
 import User from '../../../models/User.js';
 import ApiError from '../../../utils/apiError.js';
-import { assertPrStock } from '../../../utils/prOrders.js';
+import { assertPrStock, holdPrStock } from '../../../utils/prOrders.js';
+import { assertCampaignBudget, choosing } from '../budget.js';
 import { getPartnerSettings } from '../program.js';
 import { pickLang } from '../shared.js';
 import { effectiveTabs } from '../view.js';
 import { inAudience, loadProducts, productName, tell } from './basics.js';
 
 // ── Opening ──
+
+/** Why a scheduled campaign stayed closed, for the team's email. */
+const WHY = { PR_STOCK_SHORT: 'المخزن مابقاش يكفي المنتجات', OVER_BUDGET: 'الميزانية مابقتش تكفي كل الأماكن', INCOMPLETE: 'فيه بيانات ناقصة' };
 
 /** What must be filled before a campaign goes live. Throws 400 INCOMPLETE with the missing fields. */
 export const assertReadyToOpen = (c) => {
@@ -23,6 +28,7 @@ export const assertReadyToOpen = (c) => {
   } else {
     if (!c.places) missing.push('places');
     if (c.kind === 'content' && !c.applyUntil) missing.push('applyUntil');
+    if (c.openAt && c.applyUntil && +new Date(c.openAt) >= +new Date(c.applyUntil)) missing.push('openAt');
   }
   if (c.startsAt && c.endsAt && +new Date(c.endsAt) <= +new Date(c.startsAt)) missing.push('endsAt');
   if (missing.length) throw new ApiError('Fill the missing fields first', 400, { code: 'INCOMPLETE', details: missing });
@@ -34,6 +40,59 @@ export const assertBundleStock = (c) =>
     (c.reward?.bundle ?? []).map((b) => ({ product: b.product, qty: b.qty * (c.places || 0) })),
     { exclude: { kind: 'campaign', ref: c._id } }
   );
+
+/** Everything a campaign needs before it is approved: its fields, a budget that covers it, and stock. */
+export const assertCanOpen = async (c) => {
+  assertReadyToOpen(c);
+  assertCampaignBudget(c);
+  if (c.kind !== 'boost') await assertBundleStock(c);
+};
+
+/** Approved for later: it waits for `openAt`. */
+export const opensLater = (c, now = new Date()) => c.kind !== 'boost' && Boolean(c.openAt) && +new Date(c.openAt) > +now;
+
+/** Opens an approved campaign (a boost starts running): checks it, holds the PR stock, then tells the partners. */
+export const goLive = async (c, approval) => {
+  await assertCanOpen(c);
+  const { status: before, approval: old } = c;
+  c.approval = approval;
+  c.status = c.kind === 'boost' ? 'running' : 'open';
+  c.openedAt = new Date();
+  await c.save();
+  await holdPrStock((c.reward?.bundle ?? []).map((b) => b.product), async () => {
+    c.status = before;
+    c.approval = old;
+    c.openedAt = null;
+    await c.save();
+  });
+  void notifyOpened(c.toObject());
+};
+
+/**
+ * Opens the campaigns whose time has come. One that cannot open any more (its products sold out, say)
+ * goes back to a draft and the team is told why; any other failure is tried again on the next run.
+ */
+export const openScheduledCampaigns = async (now = new Date()) => {
+  const due = await PartnerCampaign.find({ status: 'scheduled', openAt: { $lte: now } }).select('_id').lean();
+  for (const { _id } of due) {
+    try {
+      await choosing(_id, async () => {
+        const c = await PartnerCampaign.findOne({ _id, status: 'scheduled' });
+        if (!c || opensLater(c, now)) return;
+        try {
+          await goLive(c, c.approval);
+        } catch (error) {
+          if (!(error instanceof ApiError)) throw error;
+          await PartnerCampaign.updateOne({ _id, status: 'scheduled' }, { $set: { status: 'draft', approval: null } });
+          const { notifyTeam } = await import('../content/content.js');
+          await notifyTeam(`حملة ماتفتحتش في ميعادها: ${c.titleAr}`, [`حملة «${c.titleAr}» كان ميعادها دلوقتي وماقدرتش تتفتح: ${WHY[error.code] ?? error.message}.`, 'رجعت مسودة. ظبّطها وافتحها تاني.'], { path: `/partners/campaigns/${_id}`, permission: 'partnerPayouts' });
+        }
+      });
+    } catch (error) {
+      logger.error(`Scheduled campaign ${_id} did not open: ${error.message}`);
+    }
+  }
+};
 
 /** The campaign just opened: tell the partners it is for. Never throws. */
 export const notifyOpened = async (campaign) => {

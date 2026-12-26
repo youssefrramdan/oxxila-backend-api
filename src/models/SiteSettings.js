@@ -117,6 +117,7 @@ const siteSettingsSchema = new mongoose.Schema(
       instagram: { type: String, default: '', trim: true },
       linkedin: { type: String, default: '', trim: true },
       youtube: { type: String, default: '', trim: true },
+      tiktok: { type: String, default: '', trim: true },
     },
     /** Footer Instagram grid shown on the storefront. */
     instagramEnabled: { type: Boolean, default: true },

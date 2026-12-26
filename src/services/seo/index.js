@@ -1,6 +1,8 @@
 // src/services/seo/index.js: loads what a storefront address shows and answers with its page, a
 // permanent redirect, or "not found".
+import District from '../../models/District.js';
 import FAQ from '../../models/FAQ.js';
+import Governorate from '../../models/Governorate.js';
 import Product from '../../models/Product.js';
 import Review from '../../models/Review.js';
 import SiteSettings from '../../models/SiteSettings.js';
@@ -39,6 +41,14 @@ const listProducts = async () => {
   return products;
 };
 
+/** The dearest delivery to anywhere we ship; undefined when there is none. */
+const maxShippingPrice = async () => {
+  const governorates = await Governorate.find({ isActive: true }).select('shippingPrice').lean();
+  if (!governorates.length) return undefined;
+  const district = await District.findOne({ governorate: { $in: governorates.map((g) => g._id) }, isCovered: true }).sort({ shippingPrice: -1 }).select('shippingPrice').lean();
+  return Math.max(...governorates.map((g) => g.shippingPrice), district?.shippingPrice ?? 0);
+};
+
 const notFound = (lang) => ({
   status: 404,
   page: {
@@ -74,7 +84,7 @@ export const resolvePage = async (pathname, search = '') => {
     }
     await refreshProductOffers(found.product);
     const product = found.product._id;
-    const [faqs, rating, reviews] = await Promise.all([
+    const [faqs, rating, reviews, maxShipping] = await Promise.all([
       FAQ.find({ product, isActive: true }).sort({ createdAt: -1 }).lean(),
       Review.visibleRating(product),
       Review.find({ product, isVisible: true })
@@ -83,8 +93,9 @@ export const resolvePage = async (pathname, search = '') => {
         .limit(REVIEWS_ON_PAGE)
         .populate('user', 'name')
         .lean(),
+      maxShippingPrice(),
     ]);
-    const page = buildProductPage({ product: found.product, faqs, rating, reviews, settings, lang });
+    const page = buildProductPage({ product: found.product, faqs, rating, reviews, maxShipping, settings, lang });
     return { status: 200, productId: product, page, options };
   }
 

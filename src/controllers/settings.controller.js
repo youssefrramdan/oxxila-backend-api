@@ -11,7 +11,7 @@ import { recordAdminActivity } from '../utils/adminActivity.js';
 import { buildWhatsAppUrl } from '../utils/whatsappUrl.js';
 import { parsePhoneDigits, validateWhatsAppPhone } from '../utils/phoneNumber.js';
 
-const SOCIAL_KEYS = ['facebook', 'twitter', 'instagram', 'linkedin', 'youtube'];
+const SOCIAL_KEYS = ['facebook', 'twitter', 'instagram', 'linkedin', 'youtube', 'tiktok'];
 const CONTACT_FIELDS = ['phone', 'email', 'location', 'whatsapp'];
 
 /** Keeps only known, unique keys from a list sent by the dashboard. */
@@ -56,6 +56,7 @@ const toSocial = (doc) => ({
   instagram: doc.social?.instagram ?? '',
   linkedin: doc.social?.linkedin ?? '',
   youtube: doc.social?.youtube ?? '',
+  tiktok: doc.social?.tiktok ?? '',
 });
 
 const toDelivery = (doc) => ({

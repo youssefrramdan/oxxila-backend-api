@@ -1,5 +1,6 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
+import { assertReadyToOpen, opensLater } from '../src/services/partners/campaigns/index.js';
 import { campaignMax, fits, isSpent, overBudget } from '../src/services/partners/budget.js';
 import { salesOf } from '../src/services/partners/content/products.js';
 import { owesVideo, partnerMaySendFile } from '../src/services/partners/content/content.js';
@@ -109,4 +110,15 @@ test('a delivery whose promised video never came is not complete', () => {
   // Deliveries from before the video was asked for, and free content.
   assert.equal(owesVideo(c({ expectedAt: null })), false);
   assert.equal(owesVideo(c({}, { task: { kind: 'none', item: null } })), false);
+});
+
+test('a campaign waits for its opening time, which comes before applications close', () => {
+  const now = new Date('2026-12-26T10:00:00Z');
+  const c = campaign({ content: { types: ['reel'] }, applyUntil: '2027-01-10', openAt: '2027-01-01' });
+  assert.equal(opensLater(c, now), true);
+  assert.equal(opensLater(c, new Date('2027-01-01')), false);
+  assert.equal(opensLater(campaign(), now), false);
+  assert.equal(opensLater({ kind: 'boost', openAt: '2027-01-01' }, now), false);
+  assert.doesNotThrow(() => assertReadyToOpen(c));
+  assert.throws(() => assertReadyToOpen({ ...c, openAt: '2027-01-10' }), (e) => e.code === 'INCOMPLETE' && e.details.includes('openAt'));
 });
