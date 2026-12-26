@@ -87,6 +87,7 @@ router.put(
   body('enabled').optional().isBoolean({ strict: true }),
   body('prize').optional().toFloat().isFloat({ min: 1, max: 100000 }).withMessage('Write the prize in EGP'),
   body('teamWeight').optional().toInt().isInt({ min: 0, max: 100 }).withMessage('A share is 0 to 100'),
+  body(['startDay', 'endDay']).optional({ values: 'null' }).isDate({ format: 'YYYY-MM-DD', strictMode: true }).withMessage('Write the day as YYYY-MM-DD'),
   validate,
   saveContestSettings
 );

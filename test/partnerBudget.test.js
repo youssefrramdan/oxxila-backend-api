@@ -2,8 +2,8 @@ import assert from 'node:assert/strict';
 import test from 'node:test';
 import { campaignMax, fits, isSpent, overBudget } from '../src/services/partners/budget.js';
 import { salesOf } from '../src/services/partners/content/products.js';
-import { partnerMaySendFile } from '../src/services/partners/content/content.js';
-import { contestMonth, lastMonth, rankEntries } from '../src/services/partners/contest.js';
+import { owesVideo, partnerMaySendFile } from '../src/services/partners/content/content.js';
+import { contestMonth, contestState, contestWindow, lastMonth, rankEntries } from '../src/services/partners/contest.js';
 import { campaignLimited, campaignWarnings, challengeLimited, challengeWarnings } from '../src/services/partners/workReview.js';
 
 const campaign = (more = {}) => ({ kind: 'content', status: 'open', places: 5, reward: { cash: 200, bundle: [{ product: 'p', qty: 2 }] }, ...more });
@@ -34,15 +34,17 @@ test('a prize is given only while the budget has room, to the piaster', () => {
 
 test('the review points at what needs a decision: late dates, spent budgets and an open boost', () => {
   const now = new Date('2026-12-25');
-  assert.deepEqual(campaignWarnings(campaign(), now), []);
+  assert.deepEqual(campaignWarnings(campaign(), now), ['noBudget']);
+  assert.deepEqual(campaignWarnings(campaign({ budget: { cash: 1000, units: 10 } }), now), []);
+  assert.deepEqual(campaignWarnings({ kind: 'boost', status: 'running', boost: { budget: null }, endsAt: '2027-01-01' }, now), ['noBudget']);
   assert.deepEqual([campaignLimited(campaign()), campaignLimited(campaign({ budget: { cash: 1000, units: 10 } })), campaignLimited(campaign({ budget: { cash: 1000 } }))], [false, true, false]);
   assert.deepEqual(campaignWarnings(campaign({ budget: { cash: 1000, units: 10 }, applyUntil: '2026-12-01', resultAt: '2026-12-02' }), now), ['applyPassed', 'resultPassed']);
   assert.deepEqual(campaignWarnings({ kind: 'boost', status: 'running', boost: { budget: 5 } }, now), ['noEnd']);
   const daily = { period: 'day', levels: [{ rewardType: 'points', value: 50 }] };
-  assert.deepEqual(challengeWarnings(daily, { cash: 0, points: 900 }, now), []);
+  assert.deepEqual(challengeWarnings(daily, { cash: 0, points: 900 }, now), ['noBudget']);
   assert.equal(challengeLimited(daily), false);
   assert.deepEqual(challengeWarnings({ ...daily, budget: { points: 920 } }, { cash: 0, points: 900 }, now), ['spent']);
-  assert.deepEqual(challengeWarnings({ ...daily, period: 'range', endsAt: '2026-12-20' }, { cash: 0, points: 0 }, now), ['endPassed']);
+  assert.deepEqual(challengeWarnings({ ...daily, budget: { points: 900 }, period: 'range', endsAt: '2026-12-20' }, { cash: 0, points: 0 }, now), ['endPassed']);
   assert.deepEqual(challengeWarnings({ levels: [{ rewardType: 'boost', value: 5 }], endsAt: '2027-01-01' }, { cash: 0, points: 0 }, now), []);
 });
 
@@ -83,4 +85,28 @@ test('sales of a product carry their share of the discount and the returns', () 
   const order = { subtotal: 400, discountAmount: 40, returnedAmount: 0, items: [{ product: 'a', price: 100, quantity: 1 }, { product: 'b', price: 150, quantity: 2 }] };
   assert.deepEqual(salesOf([order], ['b']), { orders: 1, units: 2, sales: 270 });
   assert.deepEqual(salesOf([order], ['z']), { orders: 0, units: 0, sales: 0 });
+});
+
+test('the contest starts and ends by itself, on Cairo days', () => {
+  const rules = { enabled: true, startDay: '2026-12-10', endDay: '2026-12-20' };
+  const at = (iso, more = {}) => contestState({ ...rules, ...more }, new Date(iso));
+  assert.deepEqual([at('2026-12-09T21:59:59Z'), at('2026-12-09T22:00:00Z'), at('2026-12-20T21:59:59Z'), at('2026-12-20T22:00:00Z')], ['scheduled', 'running', 'running', 'ended']);
+  assert.equal(at('2026-12-15T00:00:00Z', { enabled: false }), 'off');
+  assert.equal(contestState({ enabled: true, startDay: null, endDay: null }), 'running');
+  const win = contestWindow(contestMonth('2026-12'), rules);
+  assert.deepEqual([win.start.toISOString(), win.end.toISOString()], ['2026-12-09T22:00:00.000Z', '2026-12-20T22:00:00.000Z']);
+  // A month it did not run in takes nobody.
+  const jan = contestWindow(contestMonth('2027-01'), rules);
+  assert.equal(+jan.start, +jan.end);
+  assert.deepEqual(contestWindow(contestMonth('2026-12'), {}), contestMonth('2026-12'));
+});
+
+test('a delivery whose promised video never came is not complete', () => {
+  const c = (file, more = {}) => ({ format: 'reel', task: { item: 'x' }, file: { state: 'none', expectedAt: new Date(), ...file }, ...more });
+  assert.equal(owesVideo(c()), true);
+  assert.equal(owesVideo(c({ state: 'saved' })), false);
+  assert.equal(owesVideo(c({ noFile: { reason: 'deleted' } })), false);
+  // Deliveries from before the video was asked for, and free content.
+  assert.equal(owesVideo(c({ expectedAt: null })), false);
+  assert.equal(owesVideo(c({}, { task: { kind: 'none', item: null } })), false);
 });

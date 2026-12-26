@@ -551,8 +551,13 @@ const copyStoryFile = async (c, settings) => {
 
 const fileWith = (c, patch) => ({ state: c.file?.state ?? 'none', mediaFile: c.file?.mediaFile ?? null, taskAt: c.file?.taskAt ?? null, notNeededBy: c.file?.notNeededBy ?? null, mark: c.file?.mark ?? null, askedAt: c.file?.askedAt ?? null, claimedBy: c.file?.claimedBy ?? null, claimedAt: c.file?.claimedAt ?? null, expectedAt: c.file?.expectedAt ?? null, noFile: c.file?.noFile ?? null, ...patch });
 
+/** The partner said the video of the task follows, and it never came. Such a delivery is not complete (pure). */
+export const owesVideo = (c) => Boolean(c.task?.item) && c.format === 'reel' && Boolean(c.file?.expectedAt) && c.file.state !== 'saved' && !c.file.noFile;
+
 export const approveContent = async (c, { by, saveFile = true, settings = null }) => {
   mustBe(c, ['in_review', 'changes']);
+  // `saveFile: false` is the team saying out loud that this one needs no video.
+  if (saveFile !== false && owesVideo(c)) throw err('The original video has not arrived', 409, 'VIDEO_NOT_SENT');
   const before = c.status;
   c.status = 'approved';
   c.review = { by, at: new Date(), note: '' };

@@ -18,7 +18,7 @@ import { LIVE_SALE, NET_BASE, addRow, commissionAfterReturns, standing } from '.
 import { notifyPartner } from '../../services/partners/notify.js';
 import { methodView } from '../../services/partners/payouts.js';
 import { canSeeCosts, canSeePartnerMoney } from '../../services/partners/permissions.js';
-import { campaignsRoi, partnersConversion, partnersProfit, partnersQuality } from '../../services/partners/profit.js';
+import { byStanding, campaignsRoi, isRealised, partnersConversion, partnersProfit, partnersQuality } from '../../services/partners/profit.js';
 import { baseRateFor, cairoMidnight, getPartnerSettings, isPartner, partnerBalance, roundMoney } from '../../services/partners/program.js';
 import { stepOf } from '../../services/partners/prizes.js';
 import { oid, orderRef, pick } from '../../services/partners/shared.js';
@@ -33,7 +33,7 @@ import { resolveReportDateRange, formatReportPeriodIso } from '../../utils/repor
 
 // Commission is available once the order's returns window ends (services/partners/ledger.js); the withdrawal
 // email comes from PARTNER_WITHDRAWAL_EMAIL in .env, not from these settings.
-const SETTINGS_FIELDS = ['partnerCommissionRate', 'partnerMinWithdrawal', 'partnerSelfCommission', 'partnerPayoutDays'];
+const SETTINGS_FIELDS = ['partnerCommissionRate', 'partnerMinWithdrawal', 'partnerSelfCommission', 'partnerPayoutDays', 'partnerPointCost'];
 
 
 const publicSettings = (s) => ({
@@ -43,6 +43,7 @@ const publicSettings = (s) => ({
   referralDiscountType: s.referralDiscountType,
   referralDiscountValue: s.referralDiscountValue,
   partnerPayoutDays: s.partnerPayoutDays ?? 3,
+  partnerPointCost: s.partnerPointCost ?? null,
   applicationsOpen: Boolean(s.partnersHub?.applicationsOpen),
   reviewDays: s.partnersHub?.reviewDays ?? 3,
   reapplyDays: s.partnersHub?.reapplyDays ?? 30,
@@ -341,7 +342,7 @@ const buildReport = async (query, { cost = false } = {}) => {
       const orders = mine.filter((r) => r.kind === 'order' && isLive(r));
       const sales = roundMoney(orders.reduce((s, r) => s + netBase(r), 0));
       // Money: every row that stands, corrections included.
-      const money = (kinds) => roundMoney(mine.filter((r) => r.status !== 'reversed' && kinds.includes(kindOf(r))).reduce((s, r) => s + r.amount, 0));
+      const money = (kinds, only = () => true) => roundMoney(mine.filter((r) => r.status !== 'reversed' && kinds.includes(kindOf(r)) && only(r)).reduce((s, r) => s + r.amount, 0));
       const commission = money(['order']);
       const challenges = money(['challenge']);
       const campaigns = money(['campaign']);
@@ -365,6 +366,7 @@ const buildReport = async (query, { cost = false } = {}) => {
         challenges,
         campaigns,
         adjustments,
+        realised: { commission: money(['order'], isRealised), rewards: money(['challenge', 'campaign', 'bonus', 'deduction'], isRealised) },
         total: roundMoney(commission + challenges + campaigns + adjustments),
         paid,
         quality: quality.get(String(p._id)) ?? null,
@@ -394,9 +396,10 @@ const buildReport = async (query, { cost = false } = {}) => {
           ? partnersProfit({
               ids,
               rows: rows.filter((r) => r.kind === 'order' && isLive(r)),
-              money: new Map(ranking.map((r) => [String(r._id), { commission: r.commission, rewards: roundMoney(r.total - r.commission) }])),
+              money: new Map(ranking.map((r) => [String(r._id), { commission: r.commission, rewards: roundMoney(r.total - r.commission), realised: r.realised }])),
               start,
               end,
+              settings,
             })
           : null,
         onlyPartner ? [] : campaignsRoi({ start, end, samples, settings, cost }),
@@ -450,9 +453,11 @@ const buildReport = async (query, { cost = false } = {}) => {
     withdrawalSummary,
     store,
     totals: { ...totals, partners: ranking.length, share: shareOf(totals.sales) },
-    ranking: profit ? ranking.map((r) => ({ ...r, profit: profit.partners.get(String(r._id)) })) : ranking,
+    /** Every order row of the period by where it stands: what is still expected, what is final, and what fell. */
+    standing: byStanding(rows.filter((r) => r.kind === 'order')),
+    ranking: ranking.map(({ realised, ...r }) => (profit ? { ...r, profit: profit.partners.get(String(r._id)) } : r)),
     /** Only for those who may see product costs. */
-    ...(profit ? { profit: { ...profit.total, missing: profit.missing } } : {}),
+    ...(profit ? { profit: { ...profit.total, missing: profit.missing, realised: profit.realised, expected: profit.expected, pointValue: profit.pointValue } } : {}),
     campaigns,
     orders: rows
       .filter((r) => r.kind === 'order')

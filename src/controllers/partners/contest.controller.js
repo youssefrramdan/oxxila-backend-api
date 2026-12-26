@@ -2,7 +2,7 @@
 import asyncHandler from 'express-async-handler';
 import PartnerContent from '../../models/PartnerContent.js';
 import PartnerContest from '../../models/PartnerContest.js';
-import { approveWinner, contestEntries, contestMonth, contestRules, rankEntries } from '../../services/partners/contest.js';
+import { approveWinner, contestEntries, contestMonth, contestRules, contestState, contestWindow, rankEntries } from '../../services/partners/contest.js';
 import { cardContext, contentCard } from '../../services/partners/content/serialize.js';
 import { canDecidePayouts, canSeePartnerMoney } from '../../services/partners/permissions.js';
 import { getPartnerSettings } from '../../services/partners/program.js';
@@ -12,8 +12,8 @@ import sendResponse from '../../utils/apiResponse.js';
 
 /** @route GET /api/v1/partners/contest?month=YYYY-MM */
 export const getContest = asyncHandler(async (req, res) => {
-  const win = contestMonth(req.query.month);
   const rules = contestRules(await getPartnerSettings());
+  const win = contestWindow(contestMonth(req.query.month), rules);
   const [entries, winners] = await Promise.all([contestEntries(win), PartnerContest.find().sort({ _id: -1 }).limit(24).populate('partner', 'name').lean()]);
   // The prize is money: only for who may see partners' money.
   const prizeOf = canSeePartnerMoney(req) ? (x) => x.prize : () => undefined;
@@ -24,7 +24,10 @@ export const getContest = asyncHandler(async (req, res) => {
     message: 'Contest',
     data: {
       month: win.key,
+      startsAt: win.start,
       endsAt: win.end,
+      /** off | scheduled | running | ended, from its days. */
+      state: contestState(rules),
       over: win.end <= new Date(),
       settings: { ...rules, prize: prizeOf(rules) },
       canApprove: canDecidePayouts(req),
@@ -64,10 +67,14 @@ export const pickWinner = asyncHandler(async (req, res) => {
   sendResponse(res, { statusCode: 201, message: 'Winner approved', data: { month: contest._id, prize: contest.prize } });
 });
 
-/** @route PUT /api/v1/partners/contest/settings { enabled?, prize?, teamWeight? } */
+/** @route PUT /api/v1/partners/contest/settings { enabled?, prize?, teamWeight?, startDay?, endDay? } */
 export const saveContestSettings = asyncHandler(async (req, res) => {
   const settings = await getPartnerSettings();
   const before = contestRules(settings);
+  const days = { startDay: before.startDay, endDay: before.endDay, ...Object.fromEntries(['startDay', 'endDay'].filter((k) => req.body[k] !== undefined).map((k) => [k, req.body[k] || null])) };
+  if (days.startDay && days.endDay && days.endDay < days.startDay) throw new ApiError('The last day is before the first', 400, { code: 'BAD_DAYS' });
+  settings.set('partnersHub.contest.startDay', days.startDay);
+  settings.set('partnersHub.contest.endDay', days.endDay);
   for (const key of ['enabled', 'prize', 'teamWeight']) if (req.body[key] !== undefined) settings.set(`partnersHub.contest.${key}`, req.body[key]);
   settings.updatedBy = req.user._id;
   await settings.save();

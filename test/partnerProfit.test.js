@@ -2,7 +2,7 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import { buildPartnersWorkbook } from '../src/services/partners/excel.js';
-import { addUp, boostExtra, keptLines, profitOf, qualityOf, settle, shippingOf, withPaidShare } from '../src/services/partners/profit.js';
+import { addUp, boostExtra, byStanding, keptLines, pointValueOf, pointsCost, profitOf, qualityOf, settle, shippingOf, withPaidShare } from '../src/services/partners/profit.js';
 
 const item = (n, product, price, quantity, bundle) => ({ _id: `i${n}`, product, price, quantity, bundle });
 const order = { subtotal: 1000, discountAmount: 100, items: [item(1, 'a', 200, 3), item(2, 'b', 400, 1)] };
@@ -43,7 +43,7 @@ test('a missing cost makes the result incomplete, not zero and not a bigger prof
   const sold = addUp([sale(keptLines(order, { costs: new Map([['a', 80]]) }))]);
   const p = profitOf({ sold, gifts: none(), money: { commission: 180, rewards: 0 } });
   assert.deepEqual([p.complete, p.net, p.roi, [...sold.missing.products]], [false, null, null, ['b']]);
-  assert.deepEqual(p.partial, { goods: true, shipping: false, free: false });
+  assert.deepEqual(p.partial, { goods: true, shipping: false, free: false, points: false });
   assert.equal(profitOf({ sold: none(), gifts: addUp([{ sales: 0, commission: 0, shipping: null, lines: [] }]), money: { commission: 0, rewards: 0 } }).net, null);
 });
 
@@ -75,20 +75,44 @@ test('content quality: stars of the rated posts, interactions of those with view
 });
 
 test('Excel: the profit sheet says «غير مكتمل», and is left out for those who may not see costs', async () => {
-  const profit = { sales: 900, goods: 240, shipping: 0, commission: 180, rewards: 0, free: 0, complete: false, partial: { goods: true, shipping: false, free: false }, net: null, paid: 180, roi: null };
+  const profit = { sales: 900, goods: 240, shipping: 0, commission: 180, rewards: 0, points: 40, free: 0, complete: false, partial: { goods: true, shipping: false, free: false, points: false }, net: null, paid: 220, roi: null };
+  const done = { ...profit, goods: 100, complete: true, partial: {}, net: 80 };
   const report = {
     period: { start: '2026-12-01', end: '2026-12-31' }, store: { sales: 900 }, totals: { partners: 1 }, orders: [], challenges: [], withdrawals: [],
     ranking: [{ name: 'منى', sales: 900, profit, visits: { visitors: 10, conversion: 20 }, quality: null }],
     campaigns: [{ titleAr: 'حملة', kind: 'boost', partners: 1, posts: 0, orders: 2, sales: 500, cash: 50, free: 0, complete: true, net: 100, roi: 200 }],
-    profit: { ...profit, missing: { products: [{ nameAr: 'سيروم' }], shipping: 0 } },
+    profit: { ...profit, missing: { products: [{ nameAr: 'سيروم' }], shipping: 0 }, realised: done, expected: profit },
+    standing: byStanding([{ kind: 'order', status: 'available', base: 900, returnedBase: 100, amount: 180 }]),
   };
   const wb = await buildPartnersWorkbook(report);
   const ws = wb.getWorksheet('صافي الربح');
-  assert.deepEqual([ws.getCell('A4').value, ws.getCell('C4').value, ws.getCell('H4').value], ['منى', 'غير مكتمل', 'غير مكتمل']);
+  assert.deepEqual([ws.getCell('A4').value, ws.getCell('C4').value, ws.getCell('F4').value, ws.getCell('I4').value], ['منى', 'غير مكتمل', 40, 'غير مكتمل']);
+  const split = wb.getWorksheet('المحقق والمتوقع');
+  assert.deepEqual([split.getCell('A11').value, split.getCell('B11').value, split.getCell('C11').value], ['صافي الربح', 80, 'غير مكتمل']);
+  assert.deepEqual([wb.getWorksheet('حالات الطلبات').getCell('B6').value, wb.getWorksheet('حالات الطلبات').getCell('C6').value], [1, 800]);
   assert.match(ws.getCell('A2').value, /سيروم/);
   assert.equal(wb.getWorksheet('الحملات').getCell('J4').value, 200);
   const { profit: _p, ...plain } = report;
   const without = await buildPartnersWorkbook({ ...plain, campaigns: [{ titleAr: 'حملة', kind: 'boost', sales: 5 }] });
   assert.equal(without.getWorksheet('صافي الربح'), undefined);
   assert.equal(without.getWorksheet('الحملات').getCell('H3').value, null);
+});
+
+test('points cost what the owner says, else the most the rewards list gives for one', () => {
+  const rewards = [{ type: 'fixed', value: 50, pointsCost: 500 }, { type: 'fixed', value: 30, pointsCost: 200 }, { type: 'percentage', value: 90, pointsCost: 1 }, { type: 'freeProduct', product: 'a', pointsCost: 1000 }];
+  assert.deepEqual(pointValueOf(0.05, rewards), { value: 0.05, source: 'owner' });
+  assert.deepEqual(pointValueOf(null, rewards, costs), { value: 0.15, source: 'rewards' });
+  assert.deepEqual(pointValueOf(null, []), { value: null, source: null });
+  assert.deepEqual([pointsCost(400, 0.15), pointsCost(400, null), pointsCost(0, null)], [{ count: 400, cost: 60 }, { count: 400, cost: null }, { count: 0, cost: 0 }]);
+  const sold = addUp([sale(keptLines(order, { costs }))]);
+  const money = { commission: 180, rewards: 0 };
+  assert.equal(profitOf({ sold, gifts: none(), money }).net - profitOf({ sold, gifts: none(), money: { ...money, points: pointsCost(400, 0.15) } }).net, 60);
+  const unknown = profitOf({ sold, gifts: none(), money: { ...money, points: pointsCost(400, null) } });
+  assert.deepEqual([unknown.net, unknown.partial.points], [null, true]);
+});
+
+test('orders are counted by where they stand; a cancelled one earns nothing', () => {
+  const row = (status, base, amount, more = {}) => ({ kind: 'order', status, base, amount, returnedBase: 0, ...more });
+  const rows = [row('pending', 100, 20), row('holding', 200, 40), row('available', 300, 45, { returnedBase: 75 }), row('reversed', 400, 80), row('available', 500, 100, { voidedAt: new Date() })];
+  assert.deepEqual(byStanding(rows).map((s) => [s.state, s.orders, s.sales, s.commission]), [['pending', 1, 100, 20], ['holding', 1, 200, 40], ['available', 1, 225, 45], ['reversed', 2, 900, 0]]);
 });

@@ -1,7 +1,8 @@
 // src/services/partners/contest.js
 //
 // The best video of the month. Every approved reel of a real, active partner is in the contest of the month it was
-// approved in. The team rates it from 1 to 5, the numbers of the post do the rest, and whoever approves money picks the
+// approved in. It can have a first and a last day: outside them it is closed by itself, and only what was approved inside
+// them takes part. The team rates it from 1 to 5, the numbers of the post do the rest, and whoever approves money picks the
 // winner once the month is over. The prize goes to the wallet once: the month is the key of both the record and the row.
 import logger from '../../config/logger.js';
 import PartnerContent from '../../models/PartnerContent.js';
@@ -20,7 +21,29 @@ export const contestRules = (settings) => ({
   prize: settings?.partnersHub?.contest?.prize ?? 1000,
   /** How much of the score is the team's rating, in percent; the rest is the numbers of the post. */
   teamWeight: settings?.partnersHub?.contest?.teamWeight ?? 60,
+  startDay: settings?.partnersHub?.contest?.startDay ?? null,
+  endDay: settings?.partnersHub?.contest?.endDay ?? null,
 });
+
+const dayStart = (day, plus = 0) => {
+  const [y, m, d] = day.split('-').map(Number);
+  const at = new Date(Date.UTC(y, m - 1, d + plus));
+  return cairoMidnight(at.getUTCFullYear(), at.getUTCMonth() + 1, at.getUTCDate());
+};
+
+/** Where the contest is now (pure): off | scheduled | running | ended. Nobody has to switch it. */
+export const contestState = (rules, now = new Date()) => {
+  if (!rules.enabled) return 'off';
+  if (rules.startDay && now < dayStart(rules.startDay)) return 'scheduled';
+  return rules.endDay && now >= dayStart(rules.endDay, 1) ? 'ended' : 'running';
+};
+
+/** The part of a month the contest ran in (pure): { key, start, end }. `start` = `end` when it did not run at all. */
+export const contestWindow = (win, rules) => {
+  const start = rules.startDay ? new Date(Math.max(+win.start, +dayStart(rules.startDay))) : win.start;
+  const end = rules.endDay ? new Date(Math.min(+win.end, +dayStart(rules.endDay, 1))) : win.end;
+  return { ...win, start, end: end < start ? start : end };
+};
 
 /** { key, start, end } of a month such as '2026-12', in Cairo time; the running month without a key. */
 export const contestMonth = (key = null, now = new Date()) => {
@@ -75,12 +98,13 @@ export const payContest = async (contest) => {
 
 /**
  * Approve the winner of a finished month. `record` saves who did it: when it fails, nothing is approved.
- * 409: MONTH_OPEN, ALREADY_WON, NOT_AN_ENTRY, NOT_RATED.
+ * 409: CONTEST_OFF, MONTH_OPEN, ALREADY_WON, NOT_AN_ENTRY, NOT_RATED.
  */
 export const approveWinner = async ({ month, contentId, by, settings, record, now = new Date() }) => {
-  const win = contestMonth(month);
-  if (win.end > now) throw new ApiError('Wait until the month is over', 409, { code: 'MONTH_OPEN' });
   const rules = contestRules(settings);
+  if (!rules.enabled) throw new ApiError('The contest is off', 409, { code: 'CONTEST_OFF' });
+  const win = contestWindow(contestMonth(month), rules);
+  if (win.end > now) throw new ApiError('Wait until the month is over', 409, { code: 'MONTH_OPEN' });
   const ranked = rankEntries(await contestEntries(win), rules.teamWeight);
   const entry = ranked.find((e) => String(e._id) === String(contentId));
   if (!entry) throw new ApiError('This video is not in the contest of this month', 409, { code: 'NOT_AN_ENTRY' });
@@ -113,8 +137,8 @@ const firstName = (name) => String(name || '').trim().split(/\s+/)[0] ?? '';
 /** What a partner sees on the challenges page, or null while the contest is off. */
 export const contestForPartner = async (user, settings, now = new Date()) => {
   const rules = contestRules(settings);
-  if (!rules.enabled) return null;
-  const win = contestMonth(null, now);
+  if (contestState(rules, now) !== 'running') return null;
+  const win = contestWindow(contestMonth(null, now), rules);
   const [mine, last] = await Promise.all([contestEntries(win, { partner: user._id }), PartnerContest.findOne({ paidAt: { $ne: null } }).sort({ _id: -1 }).populate('partner', 'name').lean()]);
   return {
     month: win.key,

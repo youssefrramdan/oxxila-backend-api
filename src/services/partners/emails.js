@@ -5,6 +5,7 @@
 import logger from '../../config/logger.js';
 import sendEmail from '../../utils/email.js';
 import { clientBaseUrl } from '../../utils/loyalty.js';
+import { contactEmail, isPlaceholderEmail } from './access.js';
 
 const safe = (s) =>
   String(s ?? '')
@@ -46,9 +47,12 @@ const send = async (to, title, lines, cta) => {
 const partnerUrl = () => `${clientBaseUrl()}/partners/app`;
 const firstName = (name) => safe(String(name || '').trim().split(/\s+/)[0] || '');
 
-export const notifyPayoutMethodAdded = ({ user, method }) =>
+/** Money goes to the account's own address. An account made by Facebook without one uses the address of its application. */
+const moneyAddress = (user) => (isPlaceholderEmail(user.email) ? contactEmail(user).catch(() => '') : user.email);
+
+export const notifyPayoutMethodAdded = async ({ user, method }) =>
   send(
-    user.email,
+    await moneyAddress(user),
     'اتضافت طريقة صرف جديدة لحسابك',
     [
       `اتضافت ${safe(METHOD[method.type] ?? method.type)} (${safe(maskAccount(method.account))}) كطريقة صرف في حسابك.`,
@@ -71,9 +75,9 @@ export const notifyWithdrawalRequested = ({ user, request }) => {
   );
 };
 
-export const notifyWithdrawalUpdated = ({ request }) => {
+export const notifyWithdrawalUpdated = async ({ request }) => {
   const user = request.partner;
-  if (!user?.email) return Promise.resolve(false);
+  if (!user?.email) return false;
   const lines = {
     approved: [`طلب سحب ${money(request.amount)} اتوافق عليه، والتحويل في الطريق.`],
     paid: [
@@ -82,7 +86,7 @@ export const notifyWithdrawalUpdated = ({ request }) => {
     ].filter(Boolean),
     rejected: [`طلب سحب ${money(request.amount)} اترفض، والمبلغ رجع لرصيدك.`, request.adminNote ? `السبب: ${safe(request.adminNote)}` : ''].filter(Boolean),
   }[request.status];
-  if (!lines) return Promise.resolve(false);
+  if (!lines) return false;
   const title = { approved: 'طلب السحب اتوافق عليه', paid: 'فلوسك اتحولت', rejected: 'طلب السحب اترفض' }[request.status];
-  return send(user.email, title, [`أهلًا ${firstName(user.name)}،`, ...lines], { label: 'لوحة الشريك', url: partnerUrl() });
+  return send(await moneyAddress(user), title, [`أهلًا ${firstName(user.name)}،`, ...lines], { label: 'لوحة الشريك', url: partnerUrl() });
 };

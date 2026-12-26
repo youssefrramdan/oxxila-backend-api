@@ -24,7 +24,7 @@ import { orderRef, same } from './shared.js';
 
 const passed = (date, now) => Boolean(date) && +new Date(date) < +now;
 
-/** Is there a limit on everything it gives? No limit is a choice, not a problem: the page says it quietly. */
+/** Is there a limit on everything it gives? Without one the team is warned (`noBudget`) until somebody sets it. */
 export const campaignLimited = (c) =>
   c.kind === 'boost' ? c.boost?.budget != null : (!(c.reward?.cash > 0) || c.budget?.cash != null) && (!c.reward?.bundle?.length || c.budget?.units != null);
 export const challengeLimited = (c) => ['cash', 'points'].every((type) => !(c.levels ?? []).some((l) => l.rewardType === type) || c.budget?.[type] != null);
@@ -33,6 +33,7 @@ export const challengeLimited = (c) => ['cash', 'points'].every((type) => !(c.le
 export const campaignWarnings = (c, now = new Date()) => {
   const out = [];
   if (overBudget(c)) out.push('overBudget');
+  if (!campaignLimited(c)) out.push('noBudget');
   if (c.status === 'open' && passed(c.applyUntil, now)) out.push('applyPassed');
   if (['open', 'closed'].includes(c.status) && passed(c.resultAt, now)) out.push('resultPassed');
   if (c.kind === 'boost' && c.status === 'running' && !c.endsAt) out.push('noEnd');
@@ -42,6 +43,7 @@ export const campaignWarnings = (c, now = new Date()) => {
 export const challengeWarnings = (c, used, now = new Date()) => {
   const out = [];
   if (isSpent(c, used)) out.push('spent');
+  if (!challengeLimited(c)) out.push('noBudget');
   // Daily, weekly and monthly challenges repeat until someone stops them: having no end is how they work.
   if (c.period === 'range' && passed(c.endsAt, now)) out.push('endPassed');
   return out;

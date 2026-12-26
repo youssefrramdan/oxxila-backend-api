@@ -99,7 +99,7 @@ const known = (value, complete) => (complete ? value : MISSING);
 /** What each partner left the store. A cost that is not known reads «غير مكتمل», never zero. */
 const addProfitSheet = (wb, report, { who, period }) => {
   const rows = report.ranking.filter((r) => r.profit && (r.profit.sales || r.profit.paid || !r.profit.complete)).sort((a, b) => (b.profit.net ?? -Infinity) - (a.profit.net ?? -Infinity));
-  const line = (name, p) => ({ ...p, name, goods: known(p.goods, !p.partial.goods), shipping: known(p.shipping, !p.partial.shipping), free: known(p.free, !p.partial.free), net: known(p.net, p.complete), roi: p.roi });
+  const line = (name, p) => ({ ...p, name, goods: known(p.goods, !p.partial.goods), shipping: known(p.shipping, !p.partial.shipping), free: known(p.free, !p.partial.free), points: known(p.points, !p.partial.points), net: known(p.net, p.complete), roi: p.roi });
   const { missing } = report.profit;
   const note = [missing.products.length && `ناقص تكلفة: ${missing.products.map((p) => p.nameAr || p.nameEn).join('، ')}`, missing.shipping && `${missing.shipping} طلب من غير سعر توصيل`].filter(Boolean).join(' · ');
   addSheet(
@@ -113,12 +113,48 @@ const addProfitSheet = (wb, report, { who, period }) => {
       { key: 'goods', header: 'تكلفة البضاعة', width: 16, fmt: EGP },
       { key: 'commission', header: 'العمولات', width: 14, fmt: EGP },
       { key: 'rewards', header: 'المكافآت', width: 14, fmt: EGP },
+      { key: 'points', header: 'تكلفة النقاط', width: 14, fmt: EGP },
       { key: 'free', header: 'منتجات مجانية', width: 14, fmt: EGP },
       { key: 'shipping', header: 'شحن على المتجر', width: 14, fmt: EGP },
       { key: 'net', header: 'صافي الربح', width: 16, fmt: EGP },
       { key: 'roi', header: 'العائد ROI', width: 12, fmt: PCT },
     ],
     [...rows.map((r) => line(r.name, r.profit)), ...(rows.length > 1 ? [line('الإجمالي', report.profit)] : [])]
+  );
+};
+
+const STANDING = { pending: 'لسه ماتسلمتش', holding: 'اتسلمت وفي فترة المرتجعات', available: 'خلصت (محققة)', reversed: 'اتلغت أو رجعت' };
+
+/** What is final next to what is still expected, then the orders behind each. */
+const addExpectedSheet = (wb, report, { who, period }) => {
+  const { realised, expected } = report.profit;
+  const lines = [['صافي المبيعات', 'sales'], ['تكلفة البضاعة', 'goods'], ['العمولات', 'commission'], ['المكافآت', 'rewards'], ['تكلفة النقاط', 'points'], ['منتجات مجانية', 'free'], ['شحن على المتجر', 'shipping'], ['صافي الربح', 'net']];
+  const value = (p, key) => known(p[key], key === 'net' ? p.complete : !p.partial[key]);
+  addSheet(
+    wb,
+    'المحقق والمتوقع',
+    'الربح المحقق والربح المتوقع',
+    `${who} · ${period} · المحقق: طلبات اتسلمت وفترة مرتجعاتها خلصت. المتوقع: باقي الطلبات اللي ماتلغتش`,
+    [
+      { key: 'label', header: 'البند', width: 28 },
+      { key: 'realised', header: 'محقق', width: 18, fmt: EGP },
+      { key: 'expected', header: 'متوقع', width: 18, fmt: EGP },
+      { key: 'total', header: 'الإجمالي', width: 18, fmt: EGP },
+    ],
+    lines.map(([label, key]) => ({ label, realised: value(realised, key), expected: value(expected, key), total: value(report.profit, key) }))
+  );
+  addSheet(
+    wb,
+    'حالات الطلبات',
+    'طلبات الشركاء حسب حالتها',
+    `${who} · ${period}`,
+    [
+      { key: 'label', header: 'الحالة', width: 30 },
+      { key: 'orders', header: 'طلبات', width: 12 },
+      { key: 'sales', header: 'صافي المبيعات', width: 18, fmt: EGP },
+      { key: 'commission', header: 'العمولة', width: 16, fmt: EGP },
+    ],
+    report.standing.map((s) => ({ ...s, label: STANDING[s.state] }))
   );
 };
 
@@ -226,7 +262,10 @@ export const buildPartnersWorkbook = async (report, { single = null } = {}) => {
     );
   }
 
-  if (report.profit) addProfitSheet(wb, report, { who, period });
+  if (report.profit) {
+    addProfitSheet(wb, report, { who, period });
+    addExpectedSheet(wb, report, { who, period });
+  }
   if (report.campaigns.length) addCampaignsSheet(wb, report, { period });
 
   addSheet(

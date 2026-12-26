@@ -62,6 +62,8 @@ const loyaltySettingsSchema = new mongoose.Schema(
       total: { type: Number, min: 0, max: 100, default: 50 },
       margin: { type: Number, min: 0, max: 100, default: 20 },
     },
+    /** What one point costs the store, in EGP, for the partners' profit report; null = worked out from the rewards list. */
+    partnerPointCost: { type: Number, min: 0, max: 100, default: null },
     /** Whose sale it is (services/partners/attribution.js): days a link counts for, and who wins against a code. */
     partnerAttribution: {
       windowDays: { type: Number, min: 0, max: 90, default: 30 },
@@ -125,6 +127,9 @@ const loyaltySettingsSchema = new mongoose.Schema(
         enabled: { type: Boolean, default: false },
         prize: { type: Number, min: 1, max: 100000, default: 1000 },
         teamWeight: { type: Number, min: 0, max: 100, default: 60 },
+        /** First and last day it runs (YYYY-MM-DD, Cairo): it starts and ends by itself. null = no limit on that side. */
+        startDay: { type: String, match: /^\d{4}-\d{2}-\d{2}$/, default: null },
+        endDay: { type: String, match: /^\d{4}-\d{2}-\d{2}$/, default: null },
       },
       /** What partners are told on their own (services/partners/automation.js). `since`: when it was last switched on. */
       automation: {

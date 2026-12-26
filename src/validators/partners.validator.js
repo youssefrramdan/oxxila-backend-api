@@ -43,6 +43,7 @@ export const settingsValidator = [
   body('applicationsOpen').optional().isBoolean().toBoolean(),
   body('partnerPayoutDays').optional().toInt().isInt({ min: 1, max: 30 }),
   body('reviewDays').optional().toInt().isInt({ min: 1, max: 30 }),
+  body('partnerPointCost').optional({ values: 'null' }).toFloat().isFloat({ min: 0, max: 100 }).withMessage('A point costs 0 to 100 EGP'),
   body('caps').optional().isObject(),
   body(['caps.commission', 'caps.discount', 'caps.total', 'caps.margin']).optional({ values: 'null' }).toFloat().isFloat({ min: 0, max: 100 }),
   body('risk').optional().isObject(),
