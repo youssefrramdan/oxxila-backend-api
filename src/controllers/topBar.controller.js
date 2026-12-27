@@ -197,21 +197,23 @@ const resolveSlides = async (slides, now = new Date()) => {
 
 /** @route GET /api/v1/top-bar — public: live slides + settings */
 export const getPublicTopBar = asyncHandler(async (req, res) => {
+  res.set('Cache-Control', 'public, max-age=30');
+  sendResponse(res, { message: 'Top bar', data: await loadPublicTopBar() });
+});
+
+/** What the storefront draws; also written into the served pages (routes/seo.routes.js). */
+export const loadPublicTopBar = async () => {
   const settings = await getTopBarSettingsDoc();
   const slides = settings.enabled
     ? (await resolveSlides(await TopBarSlide.find({ isActive: true }).sort({ order: 1, createdAt: 1 }).lean())).filter(
         (s) => s.status === 'live'
       )
     : [];
-  res.set('Cache-Control', 'public, max-age=30');
-  sendResponse(res, {
-    message: 'Top bar',
-    data: {
-      settings: settingsView(settings),
-      slides: slides.map(({ status, ref, order, isActive, startsAt, link, linkLabel, ...rest }) => rest),
-    },
-  });
-});
+  return {
+    settings: settingsView(settings),
+    slides: slides.map(({ status, ref, order, isActive, startsAt, link, linkLabel, ...rest }) => rest),
+  };
+};
 
 /** @route GET /api/v1/top-bar/manage — admin: every slide with its status */
 export const getAdminTopBar = asyncHandler(async (req, res) => {

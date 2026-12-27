@@ -4,6 +4,7 @@ import { Router } from 'express';
 import logger from '../config/logger.js';
 import { loadProductDetail } from '../services/productDetail.js';
 import { buildMetaFeed, buildRobots, buildSitemap, resolvePage } from '../services/seo/index.js';
+import { loadPublicTopBar } from '../controllers/topBar.controller.js';
 import { readTemplate, renderHtml } from '../services/seo/html.js';
 
 const router = Router();
@@ -36,6 +37,14 @@ router.get('/meta', guarded(async (req, res) => {
   return res.set('Cache-Control', 'no-cache').json({ success: true, message: 'OK', data: location ? { moved: location } : data });
 }));
 
+// The bar is on every page; its slides change rarely, so half a minute of them is kept.
+const TOP_BAR_MS = 30_000;
+let topBarCache = { at: 0, data: null };
+const pageTopBar = async () => {
+  if (Date.now() - topBarCache.at > TOP_BAR_MS) topBarCache = { at: Date.now(), data: await loadPublicTopBar() };
+  return topBarCache.data;
+};
+
 router.get(/^\/page(\/.*)?$/, guarded(async (req, res) => {
   const pathname = req.path.slice('/page'.length) || '/';
   const at = req.originalUrl.indexOf('?');
@@ -43,13 +52,15 @@ router.get(/^\/page(\/.*)?$/, guarded(async (req, res) => {
   res.set('Cache-Control', 'no-cache');
   if (result.location) return res.redirect(301, result.location);
   // Without it the page still works: the app then asks the API itself.
-  const product = result.productId
-    ? await loadProductDetail({ _id: result.productId, isActive: true }).catch((err) => {
-        logger.warn(`Page data of ${pathname} failed: ${err.message}`);
-        return null;
-      })
-    : null;
-  const html = renderHtml(await readTemplate(), result.page, { ...result.options, product });
+  const skip = (err) => {
+    logger.warn(`Page data of ${pathname} failed: ${err.message}`);
+    return null;
+  };
+  const [product, topBar] = await Promise.all([
+    result.productId ? loadProductDetail({ _id: result.productId, isActive: true }).catch(skip) : null,
+    pageTopBar().catch(skip),
+  ]);
+  const html = renderHtml(await readTemplate(), result.page, { ...result.options, product, topBar });
   return res.status(result.status).type('html').send(html);
 }));
 

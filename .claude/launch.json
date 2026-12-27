@@ -36,6 +36,24 @@
         "set BASE_URL=http://localhost:1898/api/v1&& npm --prefix Oxxila run dev -- --port 5174 --strictPort"
       ],
       "port": 5174
+    },
+    {
+      "name": "oxxila-frontend-5175",
+      "runtimeExecutable": "cmd",
+      "runtimeArgs": [
+        "/c",
+        "set BASE_URL=http://localhost:1898/api/v1&& npm --prefix Oxxila run dev -- --port 5175 --strictPort"
+      ],
+      "port": 5175
+    },
+    {
+      "name": "oxxila-backend-1898",
+      "runtimeExecutable": "cmd",
+      "runtimeArgs": [
+        "/c",
+        "set PORT=1898&& node --env-file=.env.safelocal src/server.js"
+      ],
+      "port": 1898
     }
   ]
 }

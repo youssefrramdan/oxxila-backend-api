@@ -1,5 +1,6 @@
 // src/models/SiteSettings.js
 import mongoose from 'mongoose';
+import { BANNER_TEXTS, DEFAULT_AVERAGE_ORDER, bannerFields } from '../services/partners/banners.js';
 import { HOW_IT_WORKS_SEED, UTILITY_BAR_PROMOS_SEED } from '../data/websiteContentDefaults.js';
 
 /** Default counts for a fresh store; admins can add more up to the max. */
@@ -84,6 +85,15 @@ const seoPageSchema = new mongoose.Schema(
   },
   { _id: false },
 );
+
+/** Texts of one partners banner, Arabic and English; empty = the store's built-in text. */
+const bannerTexts = (section) =>
+  Object.fromEntries(
+    bannerFields(section).map((field) => [
+      field,
+      { type: String, default: '', trim: true, maxlength: BANNER_TEXTS[section][field.slice(0, -2)] },
+    ]),
+  );
 
 const siteSettingsSchema = new mongoose.Schema(
   {
@@ -193,6 +203,22 @@ const siteSettingsSchema = new mongoose.Schema(
       ga4Id: { type: String, default: '', trim: true },
       gtmId: { type: String, default: '', trim: true },
       googleVerification: { type: String, default: '', trim: true },
+    },
+    /** Banners of the partners programme (services/partners/banners.js): the home page band and the top of /partners. */
+    partnerBanners: {
+      home: {
+        enabled: { type: Boolean, default: true },
+        showCode: { type: Boolean, default: true },
+        image: { type: String, default: '', trim: true },
+        ...bannerTexts('home'),
+      },
+      page: {
+        showCode: { type: Boolean, default: true },
+        image: { type: String, default: '', trim: true },
+        /** Order value the earnings calculator multiplies by, in EGP. */
+        averageOrder: { type: Number, default: DEFAULT_AVERAGE_ORDER, min: 1, max: 100000 },
+        ...bannerTexts('page'),
+      },
     },
     /** Top utility bar — rotating promo slides (title + subtitle). */
     utilityBar: {

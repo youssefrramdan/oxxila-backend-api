@@ -539,6 +539,14 @@ export const maskName = (name) => {
   return `${head}***${last ? ` ${[...last][0]}.` : ''}`;
 };
 
+/** The discount a new partner's code starts with, for the public pages: the first level's when levels are on, else the shared one. */
+export const programDiscount = (settings) => {
+  const tier = settings.partnersHub?.tiersEnabled ? tierFor(null, settings) : null;
+  return tier
+    ? { type: 'percentage', value: tier.customerDiscount }
+    : { type: settings.referralDiscountType, value: settings.referralDiscountValue };
+};
+
 /**
  * Keep a partner's referral coupon discount in line with their terms: their own override first,
  * then the level's customer discount (when levels are on), then the shared invite discount.

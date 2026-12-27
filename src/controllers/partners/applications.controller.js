@@ -8,6 +8,7 @@ import Order from '../../models/Order.js';
 import { TERMS_VERSION } from '../../constants/partnerTerms.js';
 import PartnerApplication from '../../models/PartnerApplication.js';
 import PartnerNotification from '../../models/PartnerNotification.js';
+import SiteSettings from '../../models/SiteSettings.js';
 import User from '../../models/User.js';
 import { topicsFor } from '../../constants/howTopics.js';
 import { toursUpdate } from '../../constants/partnerTours.js';
@@ -18,8 +19,9 @@ import { emailProblem } from '../../utils/emailAddress.js';
 import { mailboxOwner } from '../../services/partners/addresses.js';
 import { notifyPartner } from '../../services/partners/notify.js';
 import { shownRate } from '../../services/partners/caps.js';
+import { bannersView } from '../../services/partners/banners.js';
 import { missingAccounts } from '../../services/partners/accounts.js';
-import { LIVE_ORDER, baseRateFor, getPartnerSettings, isPartner } from '../../services/partners/program.js';
+import { LIVE_ORDER, baseRateFor, getPartnerSettings, isPartner, programDiscount } from '../../services/partners/program.js';
 import { DAY, escapeRegex, pick } from '../../services/partners/shared.js';
 import { savePartnerTerms } from '../../services/partners/terms.js';
 import { effectiveTabs } from '../../services/partners/view.js';
@@ -28,6 +30,7 @@ import ApiError from '../../utils/apiError.js';
 import sendResponse from '../../utils/apiResponse.js';
 import { ensureReferralCoupon, referralCodeBase } from '../../utils/loyalty.js';
 import { normalizePhone } from '../../utils/phoneNumber.js';
+import { RETURN_WINDOW_DAYS } from '../../utils/returnWindow.js';
 
 const APPLICATION_FIELDS = ['name', 'email', 'emailKey', 'whatsapp', 'governorate', 'instagram', 'facebook', 'bestContent', 'interests', 'area', 'tiktok', 'followers', 'contentType', 'ideas', 'locale'];
 /** What the applicant can see and change while the team has not answered yet. */
@@ -52,7 +55,7 @@ const latestApplication = ({ userId, emailKey }) =>
 
 /** @route GET /api/v1/partners/program — what the programme page and the home band need. */
 export const getProgram = asyncHandler(async (req, res) => {
-  const s = await getPartnerSettings();
+  const [s, site] = await Promise.all([getPartnerSettings(), SiteSettings.findOne({ singletonKey: 'main' }).select('partnerBanners').lean()]);
   const tiers = s.partnersHub?.tiersEnabled
     ? s.partnerTiers.map((t) => ({ key: t.key, nameAr: t.nameAr, nameEn: t.nameEn, minMonthlySales: t.minMonthlySales, commissionRate: shownRate(s, t.commissionRate) }))
     : [{ key: 'basic', nameAr: 'أساسي', nameEn: 'Basic', minMonthlySales: 0, commissionRate: shownRate(s, s.partnerCommissionRate) }];
@@ -61,10 +64,13 @@ export const getProgram = asyncHandler(async (req, res) => {
     data: {
       applicationsOpen: canApply(s, req.user?._id),
       tiers,
-      discount: { type: s.referralDiscountType, value: s.referralDiscountValue },
+      discount: programDiscount(s),
       minWithdrawal: s.partnerMinWithdrawal,
+      payoutDays: s.partnerPayoutDays ?? 3,
+      returnDays: RETURN_WINDOW_DAYS,
       reviewDays: s.partnersHub?.reviewDays ?? 3,
       reapplyDays: s.partnersHub?.reapplyDays ?? 30,
+      banners: bannersView(site?.partnerBanners),
     },
   });
 });

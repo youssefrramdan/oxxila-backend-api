@@ -81,9 +81,23 @@ const bodyHtml = (page) => {
   return `<div data-seo-body style="position:absolute;width:1px;height:1px;overflow:hidden;clip:rect(0 0 0 0)">${parts.join('')}</div>`;
 };
 
+// The product's main photo is asked for with the page, not after the app has started. Same widths and
+// sizes as the gallery (GALLERY_WIDTHS / GALLERY_SIZES in the storefront's utils/productImage.ts).
+const GALLERY_WIDTHS = [480, 720, 960, 1200];
+export const photoPreload = (image) => {
+  const src = typeof image === 'string' ? image.trim() : '';
+  const match = /^(https:\/\/res\.cloudinary\.com\/.*?\/image\/upload\/)(.+)$/.exec(src);
+  if (!match || /\.(svg|gif)(\?|$)/i.test(src) || /^[a-z]{1,3}_[^/]+\//i.test(match[2])) return '';
+  const at = (width) => `${match[1]}f_auto,q_auto,w_${width}/${match[2]}`;
+  const set = GALLERY_WIDTHS.map((width) => `${at(width)} ${width}w`).join(', ');
+  return `<link rel="preload" as="image" href="${escapeHtml(at(1200))}" imagesrcset="${escapeHtml(set)}" imagesizes="(min-width: 1024px) 45vw, 90vw" fetchpriority="high" />\n    `;
+};
+
+const dataScript = (id, data) => (data ? `<script type="application/json" id="${id}">${jsonForScript(data)}</script>\n    ` : '');
+
 // Replacements are functions: product text may contain "$&", which a string replacement would expand.
-// `product`: the page's data for the app itself, so showing it never waits for (or fails with) another request.
-export const renderHtml = (template, page, { product, ...options } = {}) =>
+// `product` and `topBar`: the page's data for the app itself, so showing it never waits for (or fails with) another request.
+export const renderHtml = (template, page, { product, topBar, ...options } = {}) =>
   template
     .replace(/<html\b[^>]*>/, (tag) =>
       tag
@@ -95,9 +109,9 @@ export const renderHtml = (template, page, { product, ...options } = {}) =>
       /<meta name="description"[^>]*>/,
       () => `<meta name="description" content="${escapeHtml(page.description)}" />`
     )
-    .replace('</head>', () => `    ${headTags(page, options)}\n  </head>`)
+    .replace('</head>', () => `    ${photoPreload(product?.images?.[0])}${headTags(page, options)}\n  </head>`)
     .replace(
       '<div id="root">',
       () =>
-        `${product ? `<script type="application/json" id="page-product">${jsonForScript(product)}</script>\n    ` : ''}<div id="root">\n      ${bodyHtml(page)}`
+        `${dataScript('page-product', product)}${dataScript('page-top-bar', topBar)}<div id="root">\n      ${bodyHtml(page)}`
     );
