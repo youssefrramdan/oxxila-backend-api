@@ -19,6 +19,8 @@ import {
   updateHowItWorksSettings,
   getUtilityBarSettings,
   updateUtilityBarSettings,
+  getPartnerBanners,
+  updatePartnerBanners,
   getSeoSettings,
   updateSeoSettings,
   sendContactMessage,
@@ -51,6 +53,11 @@ const certificateUpload = createUploader('oxxila/settings/certificate', {
 });
 
 const howItWorksUpload = createUploader('oxxila/settings/how-it-works', {
+  allowedFormats: ['jpeg', 'jpg', 'png', 'webp'],
+  maxFileSizeMB: 10,
+});
+
+const partnerBannersUpload = createUploader('oxxila/settings/partner-banners', {
   allowedFormats: ['jpeg', 'jpg', 'png', 'webp'],
   maxFileSizeMB: 10,
 });
@@ -157,6 +164,20 @@ router.put(
   requirePermission('websiteContent', 'update'),
   updateUtilityBarSettingsValidator,
   updateUtilityBarSettings,
+);
+
+// Partners programme banners
+router.get('/partner-banners', getPartnerBanners);
+router.put(
+  '/partner-banners',
+  protectedRoutes,
+  allowTo('admin'),
+  requirePermission('websiteContent', 'update'),
+  partnerBannersUpload.fields([
+    { name: 'homeImage', maxCount: 1 },
+    { name: 'pageImage', maxCount: 1 },
+  ]),
+  updatePartnerBanners,
 );
 
 export default router;

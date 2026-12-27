@@ -3,6 +3,7 @@ import asyncHandler from 'express-async-handler';
 import SiteSettings from '../models/SiteSettings.js';
 import { mergedPages } from '../services/seo/meta.js';
 import { SEO_PAGES, SEO_TEXT_FIELDS } from '../services/seo/pages.js';
+import { applyBanners, bannersView } from '../services/partners/banners.js';
 import ApiError from '../utils/apiError.js';
 import sendResponse from '../utils/apiResponse.js';
 import sendEmail from '../utils/email.js';
@@ -804,6 +805,41 @@ export const updateUtilityBarSettings = asyncHandler(async (req, res, next) => {
     message: 'Utility bar settings updated successfully',
     data: toUtilityBar(settings),
   });
+});
+
+/**
+ * @desc    Banners of the partners programme (home page band, top of /partners)
+ * @route   GET /api/v1/settings/partner-banners
+ * @access  Public
+ */
+export const getPartnerBanners = asyncHandler(async (_req, res) => {
+  const settings = await SiteSettings.getSingleton();
+  sendResponse(res, { message: 'Partner banners retrieved successfully', data: bannersView(settings.partnerBanners) });
+});
+
+/**
+ * @desc    Update them: multipart with `banners` (JSON) and optional homeImage / pageImage files
+ * @route   PUT /api/v1/settings/partner-banners
+ * @access  Private/Admin
+ */
+export const updatePartnerBanners = asyncHandler(async (req, res) => {
+  const settings = await SiteSettings.getSingleton();
+  settings.partnerBanners = applyBanners(settings.partnerBanners, parseMaybeJson(req.body.banners), {
+    home: req.files?.homeImage?.[0]?.path,
+    page: req.files?.pageImage?.[0]?.path,
+  });
+  await settings.save();
+
+  recordAdminActivity(req, {
+    tab: 'settings',
+    action: 'update',
+    resourceType: 'siteSettings',
+    resourceId: 'partnerBanners',
+    resourceLabel: 'Partner banners',
+    summary: 'Updated the partners programme banners',
+  });
+
+  sendResponse(res, { message: 'Partner banners updated successfully', data: bannersView(settings.partnerBanners) });
 });
 
 /**

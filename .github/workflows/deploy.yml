@@ -30,6 +30,9 @@ jobs:
             node --check "$f" || exit 1
           done
 
+      - name: Test
+        run: npm test
+
   deploy:
     needs: check
     runs-on: ubuntu-latest

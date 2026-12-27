@@ -3,6 +3,7 @@ import { Router } from "express";
 import {
   createOrder,
   createGuestOrder,
+  findGuestOrder,
   getGuestOrder,
   loadGuestOrder,
   createOrderB2B,
@@ -58,6 +59,13 @@ router.get(
   "/guest/payment-session/:id",
   paymentSessionIdParamValidator,
   getGuestPaymentSessionStatus,
+);
+// Few tries per phone: the number is short, so it must not be guessable.
+router.post(
+  "/guest/find",
+  rateLimit({ max: 30, windowMs: HOUR }),
+  rateLimit({ max: 10, windowMs: HOUR, key: (req) => normalizePhone(req.body?.phone) || req.ip }),
+  findGuestOrder,
 );
 router.get("/guest/:id", orderIdParamValidator, loadGuestOrder, getGuestOrder);
 router.patch("/guest/:id/cancel", cancelOrderValidator, loadGuestOrder, cancelOrder);

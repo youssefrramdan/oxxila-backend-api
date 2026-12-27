@@ -1378,6 +1378,30 @@ export const loadGuestOrder = asyncHandler(async (req, res, next) => {
   next();
 });
 
+/** Newest guest order whose shown number (the end of its id) and phone both match, or null. */
+export const findGuestOrderByNumber = async (number, phone) => {
+  const code = String(number ?? '').trim().replace(/^#?\s*(?:OX)?[-\s]*/i, '').toLowerCase();
+  const normalized = normalizePhone(phone);
+  if (!/^[a-f\d]{5,24}$/.test(code) || !normalized) return null;
+  const orders = await Order.find({ 'shippingAddress.phone': normalized, user: null, guest: { $ne: null } })
+    .select('_id')
+    .sort({ createdAt: -1 })
+    .limit(200)
+    .lean();
+  return orders.find((order) => String(order._id).endsWith(code)) ?? null;
+};
+
+/**
+ * @desc    Opens the tracking page for an order placed without an account
+ * @route   POST /api/v1/orders/guest/find  { number, phone }
+ * @access  Public
+ */
+export const findGuestOrder = asyncHandler(async (req, res, next) => {
+  const order = await findGuestOrderByNumber(req.body?.number, req.body?.phone);
+  if (!order) return next(new ApiError('No order matches this number and phone', 404, { code: 'ORDER_NOT_FOUND' }));
+  sendResponse(res, { message: 'Order found', data: { orderId: order._id, key: guestKey('order', order._id) } });
+});
+
 /**
  * @desc    The guest's own order
  * @route   GET /api/v1/orders/guest/:id?key=
