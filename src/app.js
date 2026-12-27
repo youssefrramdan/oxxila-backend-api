@@ -55,6 +55,7 @@ import {
 import { startBostaCoverageSyncJob } from "./jobs/bostaCoverageSync.job.js";
 import { startPartnerMaintenanceJob } from "./jobs/partnerMaintenance.job.js";
 import { startPartnerContentJob } from "./jobs/partnerContent.job.js";
+import { startPartnerEmailsJob } from "./jobs/partnerEmails.job.js";
 import { startMediaUploadsJob } from "./jobs/mediaUploads.job.js";
 import { metaHandshake, metaWebhook } from "./controllers/metaWebhook.controller.js";
 import { isSafeLocal } from "./config/safeLocal.js";
@@ -66,6 +67,7 @@ if (!isSafeLocal()) {
   startPartnerMaintenanceJob();
   startPartnerContentJob();
   startMediaUploadsJob();
+  startPartnerEmailsJob();
 } else if (process.env.SAFE_LOCAL_META === "1") {
   startPartnerContentJob({ metaOnly: true });
 }

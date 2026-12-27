@@ -213,8 +213,8 @@ export const recordOrderCommission = async (order) => {
     }
     await evaluatePartner(ownerId);
     if (created) {
-      const { tellFirstSale } = await import('./automation.js');
-      void tellFirstSale(ownerId);
+      const { tellNewSales } = await import('./automation.js');
+      void tellNewSales(ownerId);
     }
   } catch (error) {
     logger.error(`Partner commission failed for order ${order?._id}: ${error.message}`);

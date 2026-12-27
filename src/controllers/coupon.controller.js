@@ -2,6 +2,8 @@
 import asyncHandler from 'express-async-handler';
 import Coupon from '../models/Coupon.js';
 import TopBarSlide from '../models/TopBarSlide.js';
+import User from '../models/User.js';
+import { tell } from '../services/partners/campaigns/basics.js';
 import ApiError from '../utils/apiError.js';
 import sendResponse from '../utils/apiResponse.js';
 import ApiFeatures from '../utils/apiFeatures.js';
@@ -90,6 +92,11 @@ export const updateCoupon = asyncHandler(async (req, res, next) => {
     new: true,
     runValidators: true,
   });
+
+  if (coupon.source === 'referral' && coupon.owner && coupon.code !== previous.code) {
+    await User.updateOne({ _id: coupon.owner }, { $set: { referralCode: coupon.code } });
+    if (await User.exists({ _id: coupon.owner, 'partner.isPartner': true })) void tell(coupon.owner, 'codeIssued', { params: { code: coupon.code }, mail: { code: coupon.code } });
+  }
 
   logAdminUpdate(req, {
     tab: 'settings',

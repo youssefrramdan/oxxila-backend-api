@@ -10,6 +10,8 @@ import ApiError from '../utils/apiError.js';
 import sendResponse from '../utils/apiResponse.js';
 import sendEmail from '../utils/email.js';
 import resetPasswordTemplate from '../utils/emailTemplates/resetPasswordTemplate.js';
+import { accountOfMailbox } from '../utils/mailboxAccount.js';
+import { cleanEmail } from '../utils/emailAddress.js';
 import { uniquePhones } from '../utils/phoneNumber.js';
 import {
   RESET_TOKEN_TTL_MIN,
@@ -34,7 +36,8 @@ import {
  * @access  Public
  */
 export const register = asyncHandler(async (req, res, next) => {
-  if (await User.findOne({ email: req.body.email })) {
+  // Gmail reads a.b@ and ab@ as one mailbox: two accounts on it get each other's mail.
+  if (await accountOfMailbox(req.body.email)) {
     return next(new ApiError('Email already in use', 409));
   }
   // Whitelist: never let a public signup set role, points, referral fields, etc.
@@ -63,7 +66,7 @@ const startSession = async (res, user, kind) => {
  * @access  Public
  */
 export const login = asyncHandler(async (req, res, next) => {
-  const user = await User.findOne({ email: req.body.email })
+  const user = await User.findOne({ email: { $in: [...new Set([req.body.email, cleanEmail(req.body.email)])] } })
     .select('+password')
     .populate({ path: 'adminRole', select: 'name slug description isSystem permissions' });
   if (!user || !(await user.comparePassword(req.body.password))) {

@@ -6,6 +6,7 @@ import { GROUP_ACTIVITY, GROUP_CONTENT } from '../models/PartnerGroup.js';
 import { CHALLENGE_METRICS, CHALLENGE_PERIODS, CHALLENGE_REWARDS } from '../models/PartnerChallenge.js';
 import { isButtonPath } from '../services/partners/messages.js';
 import { STATEMENT_TYPES } from '../services/partners/statement.js';
+import { realEmail } from './email.rules.js';
 import { normalizePhone } from '../utils/phoneNumber.js';
 
 export const mongoId = (name) => param(name).isMongoId().withMessage(`Invalid ${name}`);
@@ -85,7 +86,7 @@ export const optionalText = (name, max) => body(name).optional().isString().trim
 
 /** `emailKey`: the same address in the form store accounts are saved with (see auth.validator.js). */
 export const emailRules = [
-  body('email').trim().isEmail().withMessage('Valid email is required').toLowerCase(),
+  ...realEmail(),
   body('emailKey').customSanitizer((_, { req }) => req.body.email).normalizeEmail(),
 ];
 export const mobile = (name) =>
@@ -133,6 +134,7 @@ export const accountValidator = [
   optionalText('facebook', 300),
   optionalText('tiktok', 200),
   body('phone').optional().isString().trim().isLength({ min: 8, max: 20 }),
+  body('contactEmail').optional().isString().isLength({ max: 200 }),
   body('locale').optional().isIn(['ar', 'en']),
   body('emailPrefs').optional().isObject(),
   body('emailPrefs.campaigns').optional().isBoolean().toBoolean(),
@@ -180,7 +182,7 @@ const threeDays = (name) =>
     .custom((v) => Array.isArray(v) && v.length === 3 && v.every((n, i) => Number.isInteger(n) && n >= 1 && n <= 90 && (i === 0 || n > v[i - 1])))
     .withMessage('Write three numbers of days, each more than the one before it');
 export const automationValidator = [
-  ...['welcome.enabled', 'idle.enabled', 'events.firstSale', 'events.commissionReady', 'events.challengeClose'].map((name) => body(name).optional().isBoolean({ strict: true })),
+  ...['welcome.enabled', 'idle.enabled', 'events.firstSale', 'events.newSale', 'events.commissionReady', 'events.challengeClose'].map((name) => body(name).optional().isBoolean({ strict: true })),
   threeDays('welcome.days'),
   threeDays('idle.days'),
   validate,

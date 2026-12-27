@@ -66,6 +66,8 @@ const commissionTransactionSchema = new mongoose.Schema(
     availableAt: { type: Date, default: null },
     /** When the partner was told it is available (services/partners/automation.js). */
     toldAt: { type: Date, default: null },
+    /** When the partner was told about the sale itself. */
+    saleToldAt: { type: Date, default: null },
     note: { type: String, trim: true, maxlength: 200, default: '' },
     createdBy: { type: mongoose.Schema.Types.ObjectId, ref: 'User', default: null },
     reversedAt: { type: Date, default: null },

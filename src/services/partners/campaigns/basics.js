@@ -17,7 +17,7 @@ export const langOf = (user, query) => (query?.lang === 'en' || query?.lang === 
 /** Bell + email in the partner's language. `mail` is an object or (locale) => object; none = bell only. Never throws. */
 export const tell = async (partnerId, type, { params = {}, mail = null, ignorePrefs = false } = {}) => {
   try {
-    const user = await User.findById(partnerId).select('name email partner.locale partner.emailPrefs').lean();
+    const user = await User.findById(partnerId).select('name email partner.locale partner.emailPrefs partner.contactEmail').lean();
     if (!user) return false;
     const locale = user.partner?.locale === 'en' ? 'en' : 'ar';
     const to = await contactEmail(user);

@@ -1,4 +1,6 @@
 // src/services/partners/dashboard.js — what the partner dashboard pages show (also used by the team's partner page).
+import { contactEmail } from './access.js';
+import { problemsOf } from './addresses.js';
 import CommissionTransaction from '../../models/CommissionTransaction.js';
 import PartnerApplication from '../../models/PartnerApplication.js';
 import logger from '../../config/logger.js';
@@ -205,7 +207,8 @@ export const buildMoney = async (user, { filter = 'all', page = 1, limit = 20 } 
 };
 
 export const buildAccount = async (user) => {
-  const [coupon, fullUser, social] = await Promise.all([
+  const [contact, coupon, fullUser, social] = await Promise.all([
+    contactEmail(user),
     ensureReferralCoupon(user),
     User.findById(user._id).select('+password passwordChangedAt name email phone createdAt authProvider').lean(),
     socialOf(user),
@@ -213,6 +216,9 @@ export const buildAccount = async (user) => {
   return {
     name: fullUser.name,
     email: /@oauth\./i.test(fullUser.email) ? '' : fullUser.email,
+    /** Where program emails go, and what is wrong with that address when something is. */
+    contactEmail: contact,
+    contactProblem: (await problemsOf([user])).get(String(user._id))?.codes.find((c) => c !== 'DUPLICATE') ?? null,
     phone: fullUser.phone || '',
     since: user.partner?.since ?? null,
     code: coupon.code,

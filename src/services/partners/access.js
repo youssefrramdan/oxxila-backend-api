@@ -6,14 +6,14 @@ import Coupon from '../../models/Coupon.js';
 import PartnerApplication from '../../models/PartnerApplication.js';
 import User from '../../models/User.js';
 import ApiError from '../../utils/apiError.js';
+import { cleanEmail, isPlaceholderEmail } from '../../utils/emailAddress.js';
 import { clientBaseUrl, ensureReferralCoupon } from '../../utils/loyalty.js';
 import { notifyPartner } from './notify.js';
 import { baseRateFor, getPartnerSettings } from './program.js';
 
 export const onboardingUrl = () => `${clientBaseUrl()}/partners/onboarding`;
 
-/** Facebook accounts without an address get a made-up one that cannot receive mail. */
-export const isPlaceholderEmail = (email) => /@oauth\./i.test(String(email || ''));
+export { isPlaceholderEmail };
 
 /**
  * The store account of an email. Accounts made by the sign-up form are saved without Gmail dots,
@@ -34,19 +34,18 @@ export const setPartnerCode = async (user, value) => {
   return code;
 };
 
-/** The address the partner wrote in their application, else the account's own. */
+/** Where a partner reads mail: the address set for them, else the one in their application, else the account's own. '' = none. */
 export const contactEmail = async (user) => {
+  if (user.partner?.contactEmail) return user.partner.contactEmail;
   const application = await PartnerApplication.findOne({ user: user._id, status: 'approved' }).sort({ createdAt: -1 }).select('email').lean();
-  return application?.email || (isPlaceholderEmail(user.email) ? '' : user.email);
+  return cleanEmail(application?.email || (isPlaceholderEmail(user.email) ? '' : user.email));
 };
 
-/** Email a partner their code and the way in. Resolves to whether the email was sent. */
+/** Tell a partner their code and the way in: in the account always, and by email when there is an address. Resolves to whether an email is on its way. */
 export const sendPartnerAccess = async (userId, { first = false } = {}) => {
   const user = await User.findById(userId);
   if (!user) return false;
   const [settings, coupon, to] = await Promise.all([getPartnerSettings(), ensureReferralCoupon(user), contactEmail(user)]);
-  if (!to) return false;
-
   const sent = await notifyPartner(first ? 'accepted' : 'accessResent', {
     userId: user._id,
     to,

@@ -22,7 +22,7 @@ import { DAY, HOUR, oid } from './shared.js';
 import { effectiveTabs } from './view.js';
 
 export const WELCOME = ['welcomeEarn', 'welcomeShare', 'welcomeStart'];
-export const NOTICES = ['firstSale', 'commissionReady', 'challengeClose'];
+export const NOTICES = ['firstSale', 'newSale', 'commissionReady', 'challengeClose'];
 /** Cairo hours in which something may be sent (the first included, the last not). */
 export const SEND_HOURS = { from: 11, to: 21 };
 /** Welcome messages and nudges in one run; the rest wait for the next hour. */
@@ -120,7 +120,10 @@ export const tellFirstSale = async (partnerId, now = new Date()) => {
     // One under review is not a sale to celebrate yet.
     const first = await CommissionTransaction.findOne({ ...LIVE_SALE, partner: partnerId, review: { $nin: ['open', 'refused'] } }).sort({ createdAt: 1 }).select('amount createdAt').lean();
     if (!first || +now - +first.createdAt > FRESH) return;
-    if (!(await claim(partnerId, { 'partner.automation.firstSaleAt': null }, { 'partner.automation.firstSaleAt': now }))) return;
+    if (!(await User.exists({ _id: partnerId, 'partner.automation.firstSaleAt': null }))) return;
+    // The sale is taken before the partner, so a run at the same moment does not tell it again as a new sale.
+    const taken = await CommissionTransaction.updateOne({ _id: first._id, saleToldAt: null }, { $set: { saleToldAt: now } }, { timestamps: false });
+    if (!taken.modifiedCount || !(await claim(partnerId, { 'partner.automation.firstSaleAt': null }, { 'partner.automation.firstSaleAt': now }))) return;
     await tell(partnerId, 'firstSale', { params: { amount: first.amount }, mail: { amount: first.amount } });
   } catch (error) {
     logger.error(`First sale notice failed for partner ${partnerId}: ${error.message}`);
@@ -130,6 +133,27 @@ export const tellFirstSale = async (partnerId, now = new Date()) => {
 const firstSales = async (now) => {
   for (const id of await CommissionTransaction.distinct('partner', { ...LIVE_SALE, createdAt: { $gte: new Date(+now - FRESH) } }))
     if (await User.exists({ _id: id, 'partner.automation.firstSaleAt': null })) await tellFirstSale(id, now);
+};
+
+/** Sales the partner was not told about yet, with the commission of each. Called when an order is placed, and again every hour. Never throws. */
+export const tellNewSales = async (partnerId, now = new Date()) => {
+  await tellFirstSale(partnerId, now);
+  try {
+    const settings = await getPartnerSettings();
+    if (!settings.partnersHub.automation.events.newSale || (await isDemoPartner(partnerId))) return;
+    // One under review waits for the team, then the hourly run tells it.
+    const rows = await CommissionTransaction.find({ ...LIVE_SALE, partner: partnerId, review: { $nin: ['open', 'refused'] }, saleToldAt: null, createdAt: { $gte: new Date(+now - FRESH) } }).select('amount base').lean();
+    for (const row of rows) {
+      const { modifiedCount } = await CommissionTransaction.updateOne({ _id: row._id, saleToldAt: null }, { $set: { saleToldAt: now } }, { timestamps: false });
+      if (modifiedCount) await tell(partnerId, 'newSale', { params: { amount: row.amount, base: row.base ?? 0 }, mail: { amount: row.amount, base: row.base ?? 0 } });
+    }
+  } catch (error) {
+    logger.error(`New sale notice failed for partner ${partnerId}: ${error.message}`);
+  }
+};
+
+const newSales = async (now) => {
+  for (const id of await CommissionTransaction.distinct('partner', { ...LIVE_SALE, saleToldAt: null, createdAt: { $gte: new Date(+now - FRESH) } })) await tellNewSales(id, now);
 };
 
 /** Commission that became available, one notice a day at most whatever the number of orders. */
@@ -187,6 +211,7 @@ export const runPartnerAutomation = async (now = new Date()) => {
   const rules = settings.partnersHub.automation;
   const parts = [
     ['first sale', rules.events.firstSale && (() => firstSales(now))],
+    ['new sales', rules.events.newSale && (() => newSales(now))],
     ['commission ready', rules.events.commissionReady && (() => commissionReady(now))],
     ['challenge close', rules.events.challengeClose && (() => challengeClose(settings, now))],
     ['welcome and nudges', () => sendSeries(settings, rules, now)],

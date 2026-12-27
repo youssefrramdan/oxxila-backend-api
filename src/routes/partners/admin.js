@@ -22,6 +22,7 @@ import {
   setPartnerView,
   suspendPartner,
 } from '../../controllers/partners/admin.controller.js';
+import { listBadAddresses, listEmails, resendFailedEmails, setContactEmail } from '../../controllers/partners/emails.controller.js';
 import {
   addManyPartners,
   addPartner,
@@ -213,6 +214,11 @@ router.post('/groups/preview', read, groupRules, validate, previewGroup);
 router.post('/groups', create, groupName, groupRules, validate, createGroup);
 router.put('/groups/:id', update, mongoId('id'), groupName, groupRules, validate, updateGroup);
 router.delete('/groups/:id', remove, idParam, deleteGroup);
+
+router.get('/emails', read, query('status').optional().isIn(['delivered', 'failed', 'pending']), query('batch').optional().isUUID(), query('partner').optional().isMongoId(), validate, listEmails);
+router.get('/emails/addresses', read, listBadAddresses);
+router.post('/emails/resend-failed', create, body('batch').if(body('ids').not().exists()).isUUID().withMessage('Choose the message'), body('ids').optional().isArray({ min: 1, max: 200 }), body('ids.*').isMongoId(), validate, resendFailedEmails);
+router.put('/users/:id/contact-email', update, mongoId('id'), body('email').isString().isLength({ max: 200 }), body('allowShared').optional().isBoolean().toBoolean(), validate, setContactEmail);
 
 router.get('/messages', read, listMessages);
 router.post('/messages/preview', requirePermission('partners', 'create'), audienceRules, validate, previewMessage);

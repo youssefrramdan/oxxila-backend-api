@@ -91,6 +91,8 @@ const userSchema = new Schema(
           portalInvitedAt: { type: Date, default: null },
           /** What the dashboard shows: everything, or only code, challenges and money. */
           view: { type: String, enum: ['full', 'sales'], default: 'full' },
+          /** Where program emails go, when the account's own address does not work. Set by the partner or the team. */
+          contactEmail: { type: String, trim: true, lowercase: true, maxlength: 160, default: '' },
           /** Language of their emails. */
           locale: { type: String, enum: ['ar', 'en'], default: 'ar' },
           /** Levels: the level before the last change, when it changed, and when it is next reviewed. */

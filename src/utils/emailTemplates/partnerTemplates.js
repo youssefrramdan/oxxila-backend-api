@@ -246,6 +246,52 @@ export const firstSaleEmail = ({ locale = 'ar', name, amount }) => {
   });
 };
 
+/** Every sale after the first. */
+export const newSaleEmail = ({ locale = 'ar', name, amount, base }) => {
+  const en = locale === 'en';
+  const who = esc(firstName(name));
+  return simple({
+    locale,
+    subject: en ? `New sale: ${amountText(amount, true)} commission` : `بيعة جديدة: عمولتك ${amountText(amount)}`,
+    title: en ? `${who}, you made a sale` : `يا ${who}، جاتلك بيعة جديدة`,
+    lines: en
+      ? [`An order of <b>${amountText(base, true)}</b> came through you. Your commission is <b>${amountText(amount, true)}</b>, yours to withdraw after the order is delivered and its return period is over.`]
+      : [`وصل طلب بـ<b>${amountText(base)}</b> عن طريقك. عمولتك <b>${amountText(amount)}</b>، وتقدر تسحبها بعد ما الطلب يوصل وفترة المرتجعات تخلص.`],
+    action: en ? 'Open my money' : 'افتح فلوسي',
+    path: '/money',
+  });
+};
+
+/** The withdrawal request reached the team. */
+export const withdrawalRequestedEmail = ({ locale = 'ar', name, amount, payoutDays }) => {
+  const en = locale === 'en';
+  const who = esc(firstName(name));
+  return simple({
+    locale,
+    subject: en ? `We got your withdrawal request: ${amountText(amount, true)}` : `طلب السحب وصلنا: ${amountText(amount)}`,
+    title: en ? `${who}, your request is with us` : `يا ${who}، طلبك وصلنا`,
+    lines: en
+      ? [`You asked to withdraw <b>${amountText(amount, true)}</b>. We review it and send the money within ${payoutDays} days.`, 'If this was not you, reply to this email right away.']
+      : [`طلبت تسحب <b>${amountText(amount)}</b>. هنراجعه ونحوّل الفلوس خلال ${payoutDays} أيام.`, 'لو مش انت اللي طلبت، رد على الإيميل ده فورًا.'],
+    action: en ? 'Open my money' : 'افتح فلوسي',
+    path: '/money',
+  });
+};
+
+/** The partner's discount code was given or changed. */
+export const codeIssuedEmail = ({ locale = 'ar', name, code }) => {
+  const en = locale === 'en';
+  const who = esc(firstName(name));
+  return simple({
+    locale,
+    subject: en ? `Your code is ${code}` : `كودك ${code}`,
+    title: en ? `${who}, your code is ready` : `يا ${who}، كودك جاهز`,
+    lines: en ? [`Your discount code is <b dir="ltr">${esc(code)}</b> and it works from now.`] : [`كود الخصم بتاعك <b dir="ltr">${esc(code)}</b> وشغال من دلوقتي.`],
+    action: en ? 'Open my dashboard' : 'افتح لوحتك',
+    path: '',
+  });
+};
+
 /** Commission that can be withdrawn now. */
 export const commissionReadyEmail = ({ locale = 'ar', name, amount }) => {
   const en = locale === 'en';

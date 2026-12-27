@@ -147,6 +147,7 @@ const loyaltySettingsSchema = new mongoose.Schema(
         },
         events: {
           firstSale: { type: Boolean, default: true },
+          newSale: { type: Boolean, default: true },
           commissionReady: { type: Boolean, default: true },
           challengeClose: { type: Boolean, default: true },
         },

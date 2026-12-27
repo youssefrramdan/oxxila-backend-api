@@ -10,6 +10,7 @@ import CommissionTransaction from '../../models/CommissionTransaction.js';
 import Coupon from '../../models/Coupon.js';
 import { HUB_FEATURES, HUB_FEATURE_STATES } from '../../models/LoyaltySettings.js';
 import PartnerApplication from '../../models/PartnerApplication.js';
+import PartnerEmail from '../../models/PartnerEmail.js';
 import PartnerGroup from '../../models/PartnerGroup.js';
 import PartnerNotification from '../../models/PartnerNotification.js';
 import User from '../../models/User.js';
@@ -28,6 +29,7 @@ import { trackingOf } from '../../services/partners/tracking.js';
 import { WITH_CUSTOMER } from '../../services/partners/sources.js';
 import { deliveredSalesByPartner, endOfNextMonth, evaluateTier, levelStatus, monthOf, nearCounts, previousMonthOf, sortedTiers, tierForSales, tierIndex } from '../../services/partners/levels.js';
 import { membersOf } from '../../services/partners/groups.js';
+import { batchCounts, minutesLeft, shownStatus } from '../../services/partners/mailQueue.js';
 import { DEFAULT_BUTTON_LABEL, messageRow, normalizeButton, personalize } from '../../services/partners/messages.js';
 import { notifyPartner } from '../../services/partners/notify.js';
 import { methodView } from '../../services/partners/payouts.js';
@@ -883,10 +885,11 @@ export const previewMessage = asyncHandler(async (req, res) => {
   });
 });
 
-/** Writes one message to each of these partners (bell, and email when asked). Returns how many emails went. */
+/** Writes one message to each of these partners (bell, and email when asked). Returns how many emails are on their way and how many have no usable address. */
 const deliver = async ({ users, title, body, button, important, email, sentBy, batch }) => {
   const hasMarks = /\{\s*(?:الاسم|name|الكود|code)\s*\}/i.test(`${title} ${body}`);
   let emailed = 0;
+  let noAddress = 0;
   for (const user of users) {
     const text = personalize({ title, body }, user);
     const to = email ? await contactEmail(user) : '';
@@ -897,9 +900,10 @@ const deliver = async ({ users, title, body, button, important, email, sentBy, b
       extra: { sentBy, batch },
       mail: email ? { locale: user.partner?.locale || 'ar', name: user.name, ...text, button } : {},
     });
-    if (email && to && ok) emailed += 1;
+    if (email && ok) emailed += 1;
+    else if (email) noAddress += 1;
   }
-  return emailed;
+  return { emailed, noAddress };
 };
 
 const buttonOf = (body) => {
@@ -916,7 +920,7 @@ export const sendMessage = asyncHandler(async (req, res) => {
   if (!users.length) throw new ApiError('No partners match this audience', 400, { code: 'NO_AUDIENCE' });
   const batch = crypto.randomUUID();
   const { title, body } = req.body;
-  const emailed = await deliver({ users, title, body, button: buttonOf(req.body), important: req.body.important === true, email: req.body.email === true, sentBy: req.user._id, batch });
+  const { emailed, noAddress } = await deliver({ users, title, body, button: buttonOf(req.body), important: req.body.important === true, email: req.body.email === true, sentBy: req.user._id, batch });
   recordAdminActivity(req, {
     tab: 'partners',
     action: 'create',
@@ -925,7 +929,7 @@ export const sendMessage = asyncHandler(async (req, res) => {
     resourceLabel: title,
     summary: `Sent a message to ${users.length} partners${emailed ? ` (${emailed} by email too)` : ''}`,
   });
-  sendResponse(res, { statusCode: 201, message: 'Message sent', data: { batch, recipients: users.length, emailed } });
+  sendResponse(res, { statusCode: 201, message: 'Message sent', data: { batch, recipients: users.length, emailed, noAddress, minutes: emailed ? await minutesLeft() : 0 } });
 });
 
 /** @route GET /api/v1/partners/messages — what the team sent lately. */
@@ -950,6 +954,7 @@ export const listMessages = asyncHandler(async (req, res) => {
     { $sort: { sentAt: -1 } },
     { $limit: 30 },
   ]);
+  const emails = await batchCounts(rows.map((r) => r._id));
   const senders = await User.find({ _id: { $in: rows.map((r) => r.sentBy).filter(Boolean) } }).select('name').lean();
   sendResponse(res, {
     message: 'Messages',
@@ -963,6 +968,8 @@ export const listMessages = asyncHandler(async (req, res) => {
       sentBy: senders.find((s) => String(s._id) === String(r.sentBy))?.name ?? null,
       recipients: r.recipients,
       read: r.read,
+      /** null = it was not sent by email (or before emails were tracked). */
+      emails: emails.get(r._id) ?? null,
     })),
   });
 });
@@ -972,10 +979,12 @@ export const getMessage = asyncHandler(async (req, res) => {
   const rows = await PartnerNotification.find({ type: 'message', batch: req.params.batch }).sort({ createdAt: 1 }).lean();
   if (!rows.length) throw new ApiError('Not found', 404);
   const first = rows[0];
-  const [users, sender] = await Promise.all([
+  const [users, sender, emails] = await Promise.all([
     User.find({ _id: { $in: rows.map((r) => r.partner) } }).select('name referralCode').lean(),
     first.sentBy ? User.findById(first.sentBy).select('name').lean() : null,
+    PartnerEmail.find({ batch: req.params.batch }).select('partner to status code detail sentAt doneAt').lean(),
   ]);
+  const emailOf = new Map(emails.map(({ partner, status, ...e }) => [String(partner), { ...e, status: shownStatus(status) }]));
   const byId = new Map(users.map((u) => [String(u._id), u]));
   sendResponse(res, {
     message: 'Message',
@@ -987,7 +996,7 @@ export const getMessage = asyncHandler(async (req, res) => {
       important: Boolean(first.params?.important),
       sentAt: first.createdAt,
       sentBy: sender?.name ?? null,
-      recipients: rows.map((r) => ({ _id: r.partner, name: byId.get(String(r.partner))?.name ?? '', code: byId.get(String(r.partner))?.referralCode ?? '', readAt: r.readAt ?? null })),
+      recipients: rows.map((r) => ({ _id: r.partner, name: byId.get(String(r.partner))?.name ?? '', code: byId.get(String(r.partner))?.referralCode ?? '', readAt: r.readAt ?? null, email: emailOf.get(String(r.partner)) ?? null })),
     },
   });
 });
@@ -1000,7 +1009,7 @@ export const resendUnread = asyncHandler(async (req, res) => {
   const params = rows[0].params ?? {};
   const template = params.template ?? { title: params.title, body: params.body };
   const batch = crypto.randomUUID();
-  const emailed = await deliver({
+  const { emailed, noAddress } = await deliver({
     users,
     title: template.title,
     body: template.body,
@@ -1018,5 +1027,5 @@ export const resendUnread = asyncHandler(async (req, res) => {
     resourceLabel: template.title,
     summary: `Sent a message again to ${users.length} partners who had not read it${emailed ? ` (${emailed} by email too)` : ''}`,
   });
-  sendResponse(res, { statusCode: 201, message: 'Message sent', data: { batch, recipients: users.length, emailed } });
+  sendResponse(res, { statusCode: 201, message: 'Message sent', data: { batch, recipients: users.length, emailed, noAddress } });
 });

@@ -11,6 +11,8 @@ import { buildHome, buildLevels, buildMoney, buildAccount, withdrawalRow } from 
 import { isDemoPartner } from '../../services/partners/demo.js';
 import { messageRow } from '../../services/partners/messages.js';
 import { notifyWithdrawalRequested } from '../../services/partners/emails.js';
+import { tell } from '../../services/partners/campaigns/basics.js';
+import { saveContactEmail } from '../../services/partners/addresses.js';
 import { NEW_METHOD_WAIT_MS } from '../../services/partners/payouts.js';
 import { accountsToSave, afterInstagram } from '../../services/partners/accounts.js';
 import { OPEN_WITHDRAWAL, getPartnerSettings, isPartner, partnerBalance, roundMoney } from '../../services/partners/program.js';
@@ -109,8 +111,9 @@ export const withdraw = asyncHandler(async (req, res) => {
   }).catch((error) => {
     throw error?.code === 11000 ? new ApiError('You already have a withdrawal request in progress', 409, { code: 'OPEN_REQUEST' }) : error;
   });
-  void notifyWithdrawalRequested({ user: fresh, request });
   const payoutDays = settings.partnerPayoutDays ?? 3;
+  void notifyWithdrawalRequested({ user: fresh, request });
+  void tell(fresh._id, 'withdrawalRequested', { params: { amount, days: payoutDays }, mail: { amount, payoutDays } });
   sendResponse(res, {
     statusCode: 201,
     message: 'Withdrawal requested',
@@ -128,7 +131,7 @@ export const getAccount = asyncHandler(async (req, res) => {
 /** @route PUT /api/v1/partners/me/account { instagram?, facebook?, tiktok?, phone?, locale?, emailPrefs? } */
 export const updateAccount = asyncHandler(async (req, res) => {
   const set = {};
-  const { instagram, facebook, tiktok, phone, locale, emailPrefs } = req.body;
+  const { instagram, facebook, tiktok, phone, locale, emailPrefs, contactEmail } = req.body;
   Object.assign(set, await accountsToSave(req.user._id, { instagram, facebook, tiktok }));
   if (locale !== undefined) set['partner.locale'] = locale;
   for (const key of ['campaigns', 'challenges', 'tips']) if (emailPrefs?.[key] !== undefined) set[`partner.emailPrefs.${key}`] = Boolean(emailPrefs[key]);
@@ -137,7 +140,8 @@ export const updateAccount = asyncHandler(async (req, res) => {
     if (!/^01[0125]\d{8}$/.test(normalized)) throw new ApiError('Enter an Egyptian mobile number (11 digits)', 400);
     set.phone = normalized;
   }
-  if (!Object.keys(set).length) throw new ApiError('Nothing to save', 400);
+  if (contactEmail !== undefined) await saveContactEmail(req.user, contactEmail);
+  else if (!Object.keys(set).length) throw new ApiError('Nothing to save', 400);
   const user = await User.findById(req.user._id);
   const before = user.partner.instagram;
   user.set(set);

@@ -347,15 +347,14 @@ export const wonHistory = async (user, { page = 1, limit = 20 } = {}) => {
 /** Bell line (and a short email for non-daily challenges). Never throws. */
 export const announceWin = async (partnerId, challenge, win, level) => {
   try {
-    const [user, { notifyPartner }, { default: PartnerApplication }] = await Promise.all([
-      User.findById(partnerId).select('name email partner.locale partner.emailPrefs').lean(),
+    const [user, { notifyPartner }, { contactEmail }] = await Promise.all([
+      User.findById(partnerId).select('name email partner.locale partner.emailPrefs partner.contactEmail').lean(),
       import('./notify.js'),
-      import('../../models/PartnerApplication.js'),
+      import('./access.js'),
     ]);
     if (!user) return;
     const lv = challenge.levels[level];
-    const application = await PartnerApplication.findOne({ user: partnerId, status: 'approved' }).sort({ createdAt: -1 }).select('email').lean();
-    const to = application?.email || (/@oauth\./i.test(user.email) ? '' : user.email);
+    const to = await contactEmail(user);
     const locale = user.partner?.locale || 'ar';
     await notifyPartner('challengeWon', {
       userId: partnerId,

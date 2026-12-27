@@ -39,6 +39,7 @@ function getTransporter() {
  * @param  {string} options.html     - HTML body
  * @param  {string} [options.text]     - optional plain-text fallback
  * @param  {string} [options.replyTo]  - optional Reply-To address
+ * @param  {string} [options.messageId] - optional Message-ID, to find the email in the mail server's log
  */
 const sendEmail = async (options) => {
   if (isSafeLocal() && !mayEmailInSafeLocal(options.email)) {
@@ -58,6 +59,7 @@ const sendEmail = async (options) => {
       html: options.html,
       text: options.text,
       ...(options.replyTo ? { replyTo: options.replyTo } : {}),
+      ...(options.messageId ? { messageId: options.messageId } : {}),
     });
 
     logger.info(`Email sent: ${info.messageId}`);

@@ -1,5 +1,6 @@
 // src/validators/auth.validator.js
 import { body, param } from 'express-validator';
+import { realEmail } from './email.rules.js';
 import validate from '../middlewares/validate.middleware.js';
 
 const passwordRule = (field) =>
@@ -11,7 +12,8 @@ const passwordRule = (field) =>
 export const registerValidator = [
   body('name').trim().notEmpty().withMessage('Name is required')
     .isLength({ min: 2, max: 60 }).withMessage('Name must be 2-60 characters'),
-  body('email').trim().isEmail().withMessage('Valid email is required').normalizeEmail(),
+  ...realEmail(),
+  body('email').normalizeEmail(),
   passwordRule('password'),
   body('phone').notEmpty().withMessage('Please provide phone number'),
   body('ref').optional({ values: 'falsy' }).isString().isLength({ max: 20 }).withMessage('Invalid invite code'),

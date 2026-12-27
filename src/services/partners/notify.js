@@ -4,8 +4,8 @@
 // in the bell, by email, or both. (The strip at the top of a page is worked out from the live state
 // and is never stored.)
 import logger from '../../config/logger.js';
+import { queueEmail } from './mailQueue.js';
 import PartnerNotification from '../../models/PartnerNotification.js';
-import sendEmail from '../../utils/email.js';
 import {
   addressNeededEmail,
   applicationReceivedEmail,
@@ -19,6 +19,7 @@ import {
   contentFoundEmail,
   contestWonEmail,
   deliveryReminderEmail,
+  codeIssuedEmail,
   firstSaleEmail,
   giftSentEmail,
   idleEmail,
@@ -31,18 +32,22 @@ import {
   partnerReactivatedEmail,
   partnerSuspendedEmail,
   problemAnsweredEmail,
+  newSaleEmail,
   productShippedEmail,
   resultEmail,
   teamMessageEmail,
   welcomeEarnEmail,
   welcomeShareEmail,
   welcomeStartEmail,
+  withdrawalRequestedEmail,
 } from '../../utils/emailTemplates/partnerTemplates.js';
 
 const EVENTS = {
   applicationReceived: { email: applicationReceivedEmail },
   applicationRejected: { email: applicationRejectedEmail },
   accepted: { bell: true, email: partnerAcceptedEmail },
+  /** The code was changed. A new partner's code is in `accepted`. */
+  codeIssued: { bell: true, email: codeIssuedEmail },
   /** Same email again ("it didn't arrive"), without a second line in the bell. */
   accessResent: { email: partnerAcceptedEmail },
   /** `optional`: the partner can switch this email off from their account (key in partner.emailPrefs). */
@@ -53,6 +58,9 @@ const EVENTS = {
   levelDown: { bell: true },
   suspended: { bell: true, email: partnerSuspendedEmail },
   reactivated: { bell: true, email: partnerReactivatedEmail },
+  withdrawalRequested: { bell: true, email: withdrawalRequestedEmail },
+  // The emails of these three are in emails.js.
+  withdrawalApproved: { bell: true },
   withdrawalPaid: { bell: true },
   withdrawalRejected: { bell: true },
   adjustment: { bell: true },
@@ -91,6 +99,8 @@ const EVENTS = {
   welcomeStart: { bell: true, email: welcomeStartEmail, optional: 'tips' },
   idle: { bell: true, email: idleEmail, optional: 'tips' },
   firstSale: { bell: true, email: firstSaleEmail },
+  /** Every sale after the first, with its commission. */
+  newSale: { bell: true, email: newSaleEmail },
   commissionReady: { bell: true, email: commissionReadyEmail },
   challengeClose: { bell: true, email: challengeCloseEmail, emailOnRequest: true, optional: 'challenges' },
   /** A message from the team. The email only goes out when `mail` is passed. */
@@ -98,7 +108,7 @@ const EVENTS = {
 };
 
 /**
- * Never throws. Resolves to whether the email went out (true when the event has no email).
+ * Never throws. Resolves to whether the email is on its way (true when the event has no email). Whether it arrived is in PartnerEmail.
  * @param {keyof typeof EVENTS} type
  * @param {object} o
  * @param {string} [o.userId]  needed for bell events
@@ -106,9 +116,10 @@ const EVENTS = {
  * @param {object} [o.params]  small, non-secret values the bell line needs
  * @param {object} [o.mail]    values for the email template
  * @param {object} [o.prefs]   the partner's emailPrefs, to honour switched-off optional emails
+ * @param {boolean} [o.bellOnly] leave the email out this time
  * @param {object} [o.extra]   more bell fields: sentBy, batch
  */
-export const notifyPartner = async (type, { userId, to, params = {}, mail = {}, prefs, extra = {} } = {}) => {
+export const notifyPartner = async (type, { userId, to, params = {}, mail = {}, prefs, bellOnly = false, extra = {} } = {}) => {
   const event = EVENTS[type];
   if (!event) throw new Error(`Unknown partner event: ${type}`);
   if (event.bell && userId) {
@@ -116,13 +127,11 @@ export const notifyPartner = async (type, { userId, to, params = {}, mail = {}, 
       logger.error(`Partner notification "${type}" failed: ${error.message}`)
     );
   }
-  if (!event.email) return true;
+  if (!event.email || bellOnly) return true;
   if (event.optional && prefs?.[event.optional] === false) return true;
   if (event.emailOnRequest && !Object.keys(mail).length) return true;
-  if (!to) return false;
   try {
-    await sendEmail({ email: to, ...event.email(mail) });
-    return true;
+    return await queueEmail({ partner: userId ?? null, type, batch: extra.batch ?? null, to, ...event.email(mail) });
   } catch (error) {
     logger.error(`Partner email "${type}" failed: ${error.message}`);
     return false;

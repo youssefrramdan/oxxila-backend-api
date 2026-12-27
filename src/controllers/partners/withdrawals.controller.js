@@ -114,6 +114,7 @@ export const approveWithdrawal = asyncHandler(async (req, res) => {
   if (current.status !== 'pending') throw handled();
   await assertCovered(current);
   const request = await move(req, current, { from: ['pending'], set: { status: 'approved', approvedAt: new Date(), approvedBy: req.user._id }, summary: `Withdrawal approved: ${current.amount} EGP` });
+  void notifyPartner('withdrawalApproved', { userId: request.partner?._id, params: { amount: request.amount } });
   sendResponse(res, { message: 'Withdrawal approved', data: teamView(request.toObject()) });
 });
 

@@ -14,6 +14,8 @@ import { toursUpdate } from '../../constants/partnerTours.js';
 import { findAccountByEmail, isPlaceholderEmail, onboardingUrl, sendPartnerAccess, setPartnerCode } from '../../services/partners/access.js';
 import { howTopics } from '../../services/partners/knowledge/library.js';
 import { unreadMessagesOf } from '../../services/partners/messages.js';
+import { emailProblem } from '../../utils/emailAddress.js';
+import { mailboxOwner } from '../../services/partners/addresses.js';
 import { notifyPartner } from '../../services/partners/notify.js';
 import { shownRate } from '../../services/partners/caps.js';
 import { missingAccounts } from '../../services/partners/accounts.js';
@@ -77,8 +79,9 @@ export const applyToProgram = asyncHandler(async (req, res) => {
   if (account.partner?.status === 'suspended') throw new ApiError('This partner account is paused. Contact us.', 403, { code: 'SUSPENDED' });
 
   const data = pick(req.body, APPLICATION_FIELDS);
-  // The answer goes to the account's own address, not to whatever was typed.
-  if (!isPlaceholderEmail(account.email)) Object.assign(data, { email: account.email, emailKey: account.email });
+  // The answer goes to the account's own address, not to whatever was typed, unless that address cannot receive mail.
+  if (!emailProblem(account.email)) Object.assign(data, { email: account.email, emailKey: account.email });
+  else if (await mailboxOwner(data.email, account._id)) throw new ApiError('Another account already uses this email', 409, { code: 'EMAIL_TAKEN' });
 
   const last = await latestApplication({ userId: account._id, emailKey: data.emailKey });
   if (last?.status === 'pending') throw new ApiError('Your application is already being reviewed', 409, { code: 'PENDING' });
@@ -326,9 +329,10 @@ const admitPartner = async (req, user, { source, locale, sendEmail = true, body 
   const terms = pick(body, TERMS);
   await savePartnerTerms(user, { ...terms, isPartner: true, ...(locale ? { locale } : {}) }, { source });
   if (body.code) await setPartnerCode(user, body.code);
-  // Without the email the code is still made (the account gets its referral coupon) but nothing is sent.
+  // Without the email they still find it in their account.
   if (!sendEmail) {
-    await ensureReferralCoupon(user);
+    const coupon = await ensureReferralCoupon(user);
+    await notifyPartner('accepted', { userId: user._id, params: { code: coupon.code }, bellOnly: true });
     return false;
   }
   return sendPartnerAccess(user._id, { first: true });

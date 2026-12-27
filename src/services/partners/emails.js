@@ -3,9 +3,10 @@
 // Short Arabic emails for certified partners (and the "new withdrawal" note to the team).
 // Fire-and-forget: every sender logs instead of throwing.
 import logger from '../../config/logger.js';
-import sendEmail from '../../utils/email.js';
 import { clientBaseUrl } from '../../utils/loyalty.js';
-import { contactEmail, isPlaceholderEmail } from './access.js';
+import { emailProblem } from '../../utils/emailAddress.js';
+import { contactEmail } from './access.js';
+import { queueEmail } from './mailQueue.js';
 
 const safe = (s) =>
   String(s ?? '')
@@ -31,13 +32,11 @@ ${lines.map((l) => `<p style="font-size:15px;line-height:1.8;margin:0 0 8px">${l
 ${cta ? `<p style="margin:20px 0 4px"><a href="${safe(cta.url)}" style="display:inline-block;background:#7b65fb;color:#fff;text-decoration:none;border-radius:999px;padding:11px 24px;font-weight:bold">${safe(cta.label)}</a></p>` : ''}
 </td></tr></table></td></tr></table></body></html>`;
 
-const send = async (to, title, lines, cta) => {
-  if (!to) return false;
+const send = async ({ to, type, partner = null }, title, lines, cta) => {
   try {
     const html = layout({ title, lines, cta });
     const text = [title, ...lines.map((l) => l.replace(/<[^>]+>/g, ''))].join('\n');
-    await sendEmail({ email: to, subject: title, html, text });
-    return true;
+    return await queueEmail({ partner, type, to, subject: title, html, text });
   } catch (error) {
     logger.error(`Partner email "${title}" failed: ${error.message}`);
     return false;
@@ -47,12 +46,12 @@ const send = async (to, title, lines, cta) => {
 const partnerUrl = () => `${clientBaseUrl()}/partners/app`;
 const firstName = (name) => safe(String(name || '').trim().split(/\s+/)[0] || '');
 
-/** Money goes to the account's own address. An account made by Facebook without one uses the address of its application. */
-const moneyAddress = (user) => (isPlaceholderEmail(user.email) ? contactEmail(user).catch(() => '') : user.email);
+/** Money goes to the account's own address; an account without a usable one uses the partner's contact address. */
+const moneyAddress = (user) => (emailProblem(user.email) ? contactEmail(user).catch(() => '') : user.email);
 
 export const notifyPayoutMethodAdded = async ({ user, method }) =>
   send(
-    await moneyAddress(user),
+    { to: await moneyAddress(user), type: 'payoutMethodAdded', partner: user._id },
     'اتضافت طريقة صرف جديدة لحسابك',
     [
       `اتضافت ${safe(METHOD[method.type] ?? method.type)} (${safe(maskAccount(method.account))}) كطريقة صرف في حسابك.`,
@@ -64,7 +63,7 @@ export const notifyPayoutMethodAdded = async ({ user, method }) =>
 export const notifyWithdrawalRequested = ({ user, request }) => {
   const to = (process.env.PARTNER_WITHDRAWAL_EMAIL || process.env.ORDER_NOTIFY_EMAIL || 'order@oxxilapharma.com').trim();
   return send(
-    to,
+    { to, type: 'withdrawalTeam' },
     `طلب سحب جديد: ${money(request.amount)} — ${String(user.name || '').trim()}`,
     [
       `الشريك: <b>${safe(user.name)}</b> (${safe(user.email)})`,
@@ -75,9 +74,11 @@ export const notifyWithdrawalRequested = ({ user, request }) => {
   );
 };
 
+const MAIL_TYPE = { approved: 'withdrawalApproved', paid: 'withdrawalPaid', rejected: 'withdrawalRejected' };
+
 export const notifyWithdrawalUpdated = async ({ request }) => {
   const user = request.partner;
-  if (!user?.email) return false;
+  if (!user) return false;
   const lines = {
     approved: [`طلب سحب ${money(request.amount)} اتوافق عليه، والتحويل في الطريق.`],
     paid: [
@@ -88,5 +89,5 @@ export const notifyWithdrawalUpdated = async ({ request }) => {
   }[request.status];
   if (!lines) return false;
   const title = { approved: 'طلب السحب اتوافق عليه', paid: 'فلوسك اتحولت', rejected: 'طلب السحب اترفض' }[request.status];
-  return send(await moneyAddress(user), title, [`أهلًا ${firstName(user.name)}،`, ...lines], { label: 'لوحة الشريك', url: partnerUrl() });
+  return send({ to: await moneyAddress(user), type: MAIL_TYPE[request.status], partner: user._id }, title, [`أهلًا ${firstName(user.name)}،`, ...lines], { label: 'لوحة الشريك', url: partnerUrl() });
 };
