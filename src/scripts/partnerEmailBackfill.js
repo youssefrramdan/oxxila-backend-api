@@ -46,17 +46,25 @@ for (const batch of batches) {
   }
   const rows = [];
   let unmatched = 0;
+  const people = [];
   for (const note of notes) {
     const user = await User.findById(note.partner).select('name email partner.locale partner.contactEmail').lean();
-    if (!user) continue;
+    if (user) people.push({ note, user });
+  }
+  // Two accounts can share one mailbox: each email counts once, and the cleanly written address picks first.
+  const marked = ({ user }) => /[^\x21-\x7e]/.test(user.email || '');
+  people.sort((x, y) => marked(x) - marked(y));
+  for (const { note, user } of people) {
     const to = await contactEmail(user);
     // The row was saved just before its email was handed over. The raw address may still have carried invisible marks.
     const id = [...handed].find(([, h]) => Math.abs(+h.at - +note.createdAt) < 90_000 && (h.to === to || (to && h.to.startsWith(`${to.split('@')[0]}@`))))?.[0];
     const base = { partner: user._id, type: 'message', batch, to, priority: 1, createdAt: note.createdAt, ...teamMessageEmail({ locale: user.partner?.locale || 'ar', name: user.name, ...note.params }) };
     const problem = emailProblem(to);
     if (id) {
+      const { at } = handed.get(id);
+      handed.delete(id);
       const seen = byId.get(id) ?? { status: 'sent', code: null, detail: '' };
-      rows.push({ ...base, ...seen, queueId: id, attempts: 1, sentAt: handed.get(id).at, ...(seen.status === 'sent' ? {} : { doneAt: new Date() }) });
+      rows.push({ ...base, ...seen, queueId: id, attempts: 1, sentAt: at, ...(seen.status === 'sent' ? {} : { doneAt: new Date() }) });
     } else if (problem) rows.push({ ...base, status: 'failed', code: problem, doneAt: note.createdAt });
     else unmatched += 1;
   }
