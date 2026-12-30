@@ -171,3 +171,13 @@ test('descriptions are cut at a word', () => {
   const out = shorten('كلمة '.repeat(80));
   assert.ok(out.length <= 160 && out.endsWith('كلمة…'));
 });
+
+test('the main photo is asked for before the scripts, on its own page only', async () => {
+  const { renderHtml } = await import('../src/services/seo/html.js');
+  const template = '<html lang="ar" dir="rtl"><head><meta name="viewport" content="x" /><meta name="home-photo" content="/assets/a.webp" /><script type="module" src="/m.js"></script></head><body><div id="root"></div></body></html>';
+  const at = (canonical, extra) => renderHtml(template, { lang: 'ar', title: 't', description: 'd', canonical }, extra);
+  for (const home of ['https://x.com/', 'https://x.com', 'https://x.com/en']) assert.match(at(home), /rel="preload" as="image" href="\/assets\/a.webp"[^>]*>.*m\.js/);
+  assert.doesNotMatch(at('https://x.com/shop'), /rel="preload"/);
+  const product = at('https://x.com/products/a', { product: { images: ['https://res.cloudinary.com/x/image/upload/v1/a.png'] } });
+  assert.match(product, /imagesrcset=.*m\.js/s);
+});
