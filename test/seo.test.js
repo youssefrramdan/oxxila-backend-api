@@ -190,3 +190,13 @@ test('the shop page carries its banners and asks for the first one', async () =>
   assert.match(html, /imagesrcset="[^"]*w_480\/v1\/b\.png 480w[^"]*w_1400\/v1\/b\.png 1400w"/);
   assert.match(html, /id="page-banners">\[\{"id":"1"/);
 });
+
+test('the listing carries its first products and asks for the first two photos', async () => {
+  const { renderHtml } = await import('../src/services/seo/html.js');
+  const template = '<html lang="ar" dir="rtl"><head><meta name="viewport" content="x" /></head><body><div id="root"></div></body></html>';
+  const card = (n) => ({ _id: n, images: [`https://res.cloudinary.com/x/image/upload/v1/${n}.png`] });
+  const products = { query: '?page=1&limit=12&sort=-createdAt', data: ['a', 'b', 'c'].map(card), pagination: {} };
+  const html = renderHtml(template, { lang: 'ar', title: 't', description: 'd', canonical: 'https://x.com/categories' }, { products });
+  assert.deepEqual([...html.matchAll(/rel="preload"[^>]*w_800\/v1\/(\w)\.png"/g)].map((m) => m[1]), ['a', 'b']);
+  assert.match(html, /id="page-products">\{"query":"\?page=1&limit=12&sort=-createdAt"/);
+});

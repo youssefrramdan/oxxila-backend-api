@@ -86,6 +86,8 @@ const bodyHtml = (page) => {
 const GALLERY = { widths: [480, 720, 960, 1200], sizes: '(min-width: 1024px) 45vw, 90vw' };
 // BANNER_WIDTHS / BANNER_SIZES in the same file.
 const BANNER = { widths: [480, 720, 960, 1400], sizes: '(min-width: 1536px) 900px, min(828px, 96vw)' };
+// CARD_WIDTHS / CARD_SIZES in the same file; two cards share the first row on most phones.
+const CARD = { widths: [240, 360, 480, 800], sizes: '(min-width: 768px) 300px, (min-width: 400px) 44vw, 90vw' };
 export const photoPreload = (image, { widths, sizes } = GALLERY) => {
   const src = typeof image === 'string' ? image.trim() : '';
   const match = /^(https:\/\/res\.cloudinary\.com\/.*?\/image\/upload\/)(.+)$/.exec(src);
@@ -104,8 +106,8 @@ const homePhotoPreload = (html, page) => {
 const dataScript = (id, data) => (data ? `<script type="application/json" id="${id}">${jsonForScript(data)}</script>\n    ` : '');
 
 // Replacements are functions: product text may contain "$&", which a string replacement would expand.
-// `product`, `topBar` and `banners`: the page's data for the app itself, so showing it never waits for (or fails with) another request.
-export const renderHtml = (template, page, { product, topBar, banners, ...options } = {}) =>
+// `product`, `topBar`, `banners` and `products`: the page's data for the app itself, so showing it never waits for (or fails with) another request.
+export const renderHtml = (template, page, { product, topBar, banners, products, ...options } = {}) =>
   homePhotoPreload(template, page)
     .replace(/<html\b[^>]*>/, (tag) =>
       tag
@@ -118,10 +120,13 @@ export const renderHtml = (template, page, { product, topBar, banners, ...option
       () => `<meta name="description" content="${escapeHtml(page.description)}" />`
     )
     // Before the app's scripts, so the photo is the first thing to arrive.
-    .replace(/<meta name="viewport"[^>]*>/, (tag) => `${tag}\n    ${photoPreload(product?.images?.[0]) || photoPreload(banners?.[0]?.image, BANNER)}`)
+    .replace(/<meta name="viewport"[^>]*>/, (tag) => {
+      const cards = (products?.data ?? []).slice(0, 2).map((card) => photoPreload(card.images?.[0], CARD));
+      return `${tag}\n    ${photoPreload(product?.images?.[0]) || photoPreload(banners?.[0]?.image, BANNER) || cards.join('')}`;
+    })
     .replace('</head>', () => `    ${headTags(page, options)}\n  </head>`)
     .replace(
       '<div id="root">',
       () =>
-        `${dataScript('page-product', product)}${dataScript('page-top-bar', topBar)}${dataScript('page-banners', banners)}<div id="root">\n      ${bodyHtml(page)}`
+        `${dataScript('page-product', product)}${dataScript('page-top-bar', topBar)}${dataScript('page-banners', banners)}${dataScript('page-products', products)}<div id="root">\n      ${bodyHtml(page)}`
     );

@@ -3,6 +3,7 @@
 import { Router } from 'express';
 import logger from '../config/logger.js';
 import { loadProductDetail } from '../services/productDetail.js';
+import { loadFirstProducts } from '../services/productList.js';
 import { buildMetaFeed, buildRobots, buildSitemap, resolvePage } from '../services/seo/index.js';
 import { loadPublicBanners } from '../controllers/banner.controller.js';
 import { loadPublicTopBar } from '../controllers/topBar.controller.js';
@@ -50,6 +51,10 @@ const kept = (load) => {
 const pageTopBar = kept(loadPublicTopBar);
 const pageBanners = kept(loadPublicBanners);
 const isShop = (pathname) => /^\/(en\/)?shop\/?$/.test(pathname);
+// The whole listing, also when an ad added its own parameters; with a filter or a page number the app asks itself.
+const AD_PARAMS = /^(utm_\w+|\w*clid|ref|_g\w+)$/;
+const isWholeListing = (pathname, query) =>
+  /^\/(en\/)?categories\/?$/.test(pathname) && Object.keys(query).every((name) => AD_PARAMS.test(name));
 
 router.get(/^\/page(\/.*)?$/, guarded(async (req, res) => {
   const pathname = req.path.slice('/page'.length) || '/';
@@ -62,12 +67,13 @@ router.get(/^\/page(\/.*)?$/, guarded(async (req, res) => {
     logger.warn(`Page data of ${pathname} failed: ${err.message}`);
     return null;
   };
-  const [product, topBar, banners] = await Promise.all([
+  const [product, topBar, banners, products] = await Promise.all([
     result.productId ? loadProductDetail({ _id: result.productId, isActive: true }).catch(skip) : null,
     pageTopBar().catch(skip),
     isShop(pathname) ? pageBanners().catch(skip) : null,
+    isWholeListing(pathname, req.query) ? loadFirstProducts().catch(skip) : null,
   ]);
-  const html = renderHtml(await readTemplate(), result.page, { ...result.options, product, topBar, banners });
+  const html = renderHtml(await readTemplate(), result.page, { ...result.options, product, topBar, banners, products });
   return res.status(result.status).type('html').send(html);
 }));
 
