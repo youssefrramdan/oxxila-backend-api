@@ -181,3 +181,12 @@ test('the main photo is asked for before the scripts, on its own page only', asy
   const product = at('https://x.com/products/a', { product: { images: ['https://res.cloudinary.com/x/image/upload/v1/a.png'] } });
   assert.match(product, /imagesrcset=.*m\.js/s);
 });
+
+test('the shop page carries its banners and asks for the first one', async () => {
+  const { renderHtml } = await import('../src/services/seo/html.js');
+  const template = '<html lang="ar" dir="rtl"><head><meta name="viewport" content="x" /></head><body><div id="root"></div></body></html>';
+  const banners = [{ id: '1', image: 'https://res.cloudinary.com/x/image/upload/v1/b.png', linkType: 'none' }];
+  const html = renderHtml(template, { lang: 'ar', title: 't', description: 'd', canonical: 'https://x.com/shop' }, { banners });
+  assert.match(html, /imagesrcset="[^"]*w_480\/v1\/b\.png 480w[^"]*w_1400\/v1\/b\.png 1400w"/);
+  assert.match(html, /id="page-banners">\[\{"id":"1"/);
+});

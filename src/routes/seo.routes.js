@@ -4,6 +4,7 @@ import { Router } from 'express';
 import logger from '../config/logger.js';
 import { loadProductDetail } from '../services/productDetail.js';
 import { buildMetaFeed, buildRobots, buildSitemap, resolvePage } from '../services/seo/index.js';
+import { loadPublicBanners } from '../controllers/banner.controller.js';
 import { loadPublicTopBar } from '../controllers/topBar.controller.js';
 import { readTemplate, renderHtml } from '../services/seo/html.js';
 
@@ -37,13 +38,18 @@ router.get('/meta', guarded(async (req, res) => {
   return res.set('Cache-Control', 'no-cache').json({ success: true, message: 'OK', data: location ? { moved: location } : data });
 }));
 
-// The bar is on every page; its slides change rarely, so half a minute of them is kept.
-const TOP_BAR_MS = 30_000;
-let topBarCache = { at: 0, data: null };
-const pageTopBar = async () => {
-  if (Date.now() - topBarCache.at > TOP_BAR_MS) topBarCache = { at: Date.now(), data: await loadPublicTopBar() };
-  return topBarCache.data;
+// The bar and the shop's banners change rarely, so half a minute of them is kept.
+const KEEP_MS = 30_000;
+const kept = (load) => {
+  let cache = { at: 0, data: null };
+  return async () => {
+    if (Date.now() - cache.at > KEEP_MS) cache = { at: Date.now(), data: await load() };
+    return cache.data;
+  };
 };
+const pageTopBar = kept(loadPublicTopBar);
+const pageBanners = kept(loadPublicBanners);
+const isShop = (pathname) => /^\/(en\/)?shop\/?$/.test(pathname);
 
 router.get(/^\/page(\/.*)?$/, guarded(async (req, res) => {
   const pathname = req.path.slice('/page'.length) || '/';
@@ -56,11 +62,12 @@ router.get(/^\/page(\/.*)?$/, guarded(async (req, res) => {
     logger.warn(`Page data of ${pathname} failed: ${err.message}`);
     return null;
   };
-  const [product, topBar] = await Promise.all([
+  const [product, topBar, banners] = await Promise.all([
     result.productId ? loadProductDetail({ _id: result.productId, isActive: true }).catch(skip) : null,
     pageTopBar().catch(skip),
+    isShop(pathname) ? pageBanners().catch(skip) : null,
   ]);
-  const html = renderHtml(await readTemplate(), result.page, { ...result.options, product, topBar });
+  const html = renderHtml(await readTemplate(), result.page, { ...result.options, product, topBar, banners });
   return res.status(result.status).type('html').send(html);
 }));
 

@@ -61,6 +61,10 @@ const mergeBannerBody = (doc, body) => {
   }
 };
 
+/** What the shop page shows: active banners, newest first. */
+export const loadPublicBanners = async () =>
+  (await Banner.find({ isActive: true }).sort({ createdAt: -1 }).lean()).map(toListItem);
+
 /**
  * @desc    List banners (public: active only; admin + includeInactive=true: all)
  * @route   GET /api/v1/banners
