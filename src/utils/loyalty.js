@@ -131,17 +131,19 @@ export const ensureReferralCoupon = async (userOrId) => {
   return coupon;
 };
 
-/** Keep every referral coupon in sync when the dashboard changes the invite discount. */
+/**
+ * The dashboard changed the customers' invite discount: every customer's code follows it.
+ * Partners' codes keep the partner's own discount or their level's (applyPartnerDiscount decides),
+ * and so does a customer who was given a discount of their own; only the minimum order is shared.
+ */
 export const syncReferralCouponTerms = async (settings) => {
-  // Partners with their own discount keep it (only the minimum order follows the settings).
-  const own = await User.find({ 'partner.isPartner': true, 'partner.discountValue': { $ne: null } })
-    .select('referralCoupon')
-    .lean();
-  // So does someone who is not a partner and was given a discount for their code.
-  const customers = await User.find({ 'partner.isPartner': { $ne: true }, codeDiscount: { $ne: null } }).select('referralCoupon').lean();
-  const ownIds = [...own, ...customers].map((u) => u.referralCoupon).filter(Boolean);
+  const [partners, customers] = await Promise.all([
+    User.find({ 'partner.isPartner': true, referralCoupon: { $ne: null } }).select('partner referralCoupon').lean(),
+    User.find({ 'partner.isPartner': { $ne: true }, codeDiscount: { $ne: null } }).select('referralCoupon').lean(),
+  ]);
+  const ownIds = [...partners, ...customers].map((u) => u.referralCoupon).filter(Boolean);
   await Coupon.updateMany({ _id: { $in: ownIds } }, { $set: { minOrderAmount: settings.referralMinOrder } });
-  return Coupon.updateMany(
+  const result = await Coupon.updateMany(
     { source: 'referral', _id: { $nin: ownIds } },
     {
       $set: {
@@ -151,6 +153,9 @@ export const syncReferralCouponTerms = async (settings) => {
       },
     }
   );
+  const { applyPartnerDiscount } = await import('../services/partners/program.js');
+  for (const partner of partners) await applyPartnerDiscount(partner, settings);
+  return result;
 };
 
 // ── Balance changes ──

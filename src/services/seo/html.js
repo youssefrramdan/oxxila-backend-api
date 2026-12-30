@@ -93,12 +93,18 @@ export const photoPreload = (image) => {
   return `<link rel="preload" as="image" href="${escapeHtml(at(1200))}" imagesrcset="${escapeHtml(set)}" imagesizes="(min-width: 1024px) 45vw, 90vw" fetchpriority="high" />\n    `;
 };
 
+/** The home page's main photo: the build names the file in a meta tag, and only the home page asks for it. */
+const homePhotoPreload = (html, page) => {
+  if (!/^https?:\/\/[^/]+(\/en)?\/?$/.test(page.canonical ?? '')) return html;
+  return html.replace(/<meta name="home-photo" content="([^"]+)"[^>]*>/, (_tag, href) => `<link rel="preload" as="image" href="${href}" fetchpriority="high" />`);
+};
+
 const dataScript = (id, data) => (data ? `<script type="application/json" id="${id}">${jsonForScript(data)}</script>\n    ` : '');
 
 // Replacements are functions: product text may contain "$&", which a string replacement would expand.
 // `product` and `topBar`: the page's data for the app itself, so showing it never waits for (or fails with) another request.
 export const renderHtml = (template, page, { product, topBar, ...options } = {}) =>
-  template
+  homePhotoPreload(template, page)
     .replace(/<html\b[^>]*>/, (tag) =>
       tag
         .replace(/\blang="[^"]*"/, () => `lang="${page.lang}"`)
@@ -109,7 +115,9 @@ export const renderHtml = (template, page, { product, topBar, ...options } = {})
       /<meta name="description"[^>]*>/,
       () => `<meta name="description" content="${escapeHtml(page.description)}" />`
     )
-    .replace('</head>', () => `    ${photoPreload(product?.images?.[0])}${headTags(page, options)}\n  </head>`)
+    // Before the app's scripts, so the photo is the first thing to arrive.
+    .replace(/<meta name="viewport"[^>]*>/, (tag) => `${tag}\n    ${photoPreload(product?.images?.[0])}`)
+    .replace('</head>', () => `    ${headTags(page, options)}\n  </head>`)
     .replace(
       '<div id="root">',
       () =>
