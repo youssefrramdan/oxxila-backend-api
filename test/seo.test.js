@@ -62,9 +62,24 @@ test('the offer says what delivery costs, how long it takes and how returns work
   const { shippingDetails: ship, hasMerchantReturnPolicy: back } = offer({ maxShipping: 190 });
   assert.deepEqual(ship.shippingRate, { '@type': 'MonetaryAmount', maxValue: 190, currency: 'EGP' });
   assert.deepEqual([ship.deliveryTime.handlingTime.minValue, ship.deliveryTime.handlingTime.maxValue, ship.deliveryTime.transitTime.maxValue], [1, 2, 4]);
-  assert.deepEqual([back.applicableCountry, back.merchantReturnDays, back.merchantReturnLink], ['EG', 14, 'https://www.example.com/en/refund-policy']);
+  assert.deepEqual([back.applicableCountry, back.merchantReturnDays, back.merchantReturnLink], ['EG', 14, 'https://www.example.com/en/docs#refund-policy']);
   assert.ok(!('returnFees' in back), 'the policy does not say who pays, so neither do we');
   assert.ok(!('shippingRate' in offer({}).shippingDetails), 'no price is made up');
+});
+
+test('the category goes to Google in its own terms, never in Arabic', () => {
+  const ld = (category) => node(buildProductPage({ product: product({ category }), settings: {}, lang: 'ar' }), 'Product').category;
+  const [code, name] = ld({ slug: 'skin-care', name: 'Skin Care', nameAr: 'العناية بالبشرة' });
+  assert.deepEqual([code['@type'], code.codeValue, name], ['CategoryCode', '567', 'Skin Care']);
+  assert.deepEqual(ld({ slug: 'hair', name: 'Hair', nameAr: 'الشعر' }), ['Hair']);
+  assert.equal(ld({ slug: 'x', name: 'الشعر' }), undefined);
+});
+
+test('every page links to the other main pages, in its own language', () => {
+  const hrefs = (page) => [...renderHtml(TEMPLATE, page).matchAll(/<li><a href="https:\/\/www\.example\.com([^"]*)"/g)].map((m) => m[1]);
+  assert.deepEqual(hrefs(buildProductPage({ product: product(), settings: {}, lang: 'en' })), ['/en', '/en/shop', '/en/categories', '/en/docs', '/en/legal', '/en/partners']);
+  assert.deepEqual(hrefs(buildFixedPage({ key: 'legal', settings: {}, lang: 'ar' })), ['/', '/shop', '/categories', '/docs', '/partners']);
+  assert.deepEqual(hrefs(buildFixedPage({ key: 'shop', settings: {}, products: [product()], lang: 'ar' }))[0], '/products/cleanser-250ml');
 });
 
 test('the company data links the TikTok account', () => {

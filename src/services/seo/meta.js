@@ -154,10 +154,25 @@ const returnPolicyLd = (lang) => ({
   returnPolicyCategory: 'https://schema.org/MerchantReturnFiniteReturnWindow',
   merchantReturnDays: RETURN_WINDOW_DAYS,
   returnMethod: 'https://schema.org/ReturnByMail',
-  merchantReturnLink: pageUrl('/refund-policy', lang),
+  // The section itself: /refund-policy only forwards to it, and search engines are kept off that address.
+  merchantReturnLink: `${pageUrl('/docs', lang)}#refund-policy`,
 });
 
 const daysLd = (minValue, maxValue) => ({ '@type': 'QuantitativeValue', minValue, maxValue, unitCode: 'DAY' });
+
+// Google's own number for our category (567 = Health & Beauty > Personal Care > Cosmetics > Skin Care), by category slug.
+const GOOGLE_CATEGORY = { 'skin-care': '567' };
+
+/** Google refuses an Arabic category name, so the English one goes out in both languages. */
+const categoryLd = (category) => {
+  const code = GOOGLE_CATEGORY[category?.slug];
+  const name = nameOf(category, 'en');
+  const list = [
+    code && { '@type': 'CategoryCode', inCodeSet: 'https://www.google.com/basepages/producttype/taxonomy-with-ids.en-US.txt', codeValue: code },
+    /[a-z]/i.test(name) && name,
+  ].filter(Boolean);
+  return list.length ? { category: list } : {};
+};
 
 /** `maxShipping`: the dearest delivery in Egypt now; the price itself depends on the address. */
 export const productLd = (product, lang, settings, { rating, reviews, maxShipping } = {}) => {
@@ -172,7 +187,7 @@ export const productLd = (product, lang, settings, { rating, reviews, maxShippin
     image: (product.images ?? []).filter(Boolean).map(shareImage),
     sku: String(product.catalogId || product._id),
     brand: { '@type': 'Brand', name: product.brand?.nameEn || product.brand?.name || 'Oxxila Pharma' },
-    ...(product.category ? { category: nameOf(product.category, lang) } : {}),
+    ...categoryLd(product.category),
     ...ratingLd(rating, reviews),
     offers: {
       '@type': 'Offer',
@@ -221,6 +236,7 @@ export const buildProductPage = ({ product, faqs, rating, reviews, maxShipping, 
     faq,
     rating: rating?.ratingsQuantity > 0 ? rating : null,
     reviews: visibleReviews(reviews),
+    links: siteLinks(settings, lang),
     jsonLd: graph(
       organizationLd(settings),
       productLd(product, lang, settings, { rating, reviews, maxShipping }),
@@ -247,6 +263,12 @@ export const mergedPages = (settings) => {
   });
 };
 
+/** Links to the store's main pages, as in its menu and footer: how a crawler gets from one page to the rest. */
+const siteLinks = (settings, lang, except) =>
+  mergedPages(settings)
+    .filter((page) => page.key !== except)
+    .map((page) => ({ name: pick(page, 'h1', lang), url: pageUrl(page.path, lang) }));
+
 export const buildFixedPage = ({ key, settings, products = [], lang }) => {
   const page = mergedPages(settings).find((row) => row.key === key);
   const title = pick(page, 'title', lang);
@@ -260,7 +282,10 @@ export const buildFixedPage = ({ key, settings, products = [], lang }) => {
     alternates: alternates(page.path),
     ogType: 'website',
     image: shareImage(settings?.seo?.shareImage || products[0]?.images?.[0]),
-    links: products.map((product) => ({ name: nameOf(product, lang), url: pageUrl(productPath(product.slug), lang) })),
+    links: [
+      ...products.map((product) => ({ name: nameOf(product, lang), url: pageUrl(productPath(product.slug), lang) })),
+      ...siteLinks(settings, lang, key),
+    ],
     jsonLd: graph(
       organizationLd(settings),
       key === 'home'
