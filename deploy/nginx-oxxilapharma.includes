@@ -6,6 +6,11 @@ if ($host = oxxilapharma.com) {
     return 301 https://www.oxxilapharma.com$request_uri;
 }
 
+# The file behind every page is not a page of its own.
+if ($request_uri ~ ^/index\.html) {
+    return 301 https://www.oxxilapharma.com/;
+}
+
 # Files for crawlers, built from the live catalogue. "=" wins over the static *.xml / *.txt rule.
 location = /robots.txt     { proxy_pass http://127.0.0.1:3000/api/v1/seo/robots.txt;     include /etc/nginx/proxy_params; }
 location = /sitemap.xml    { proxy_pass http://127.0.0.1:3000/api/v1/seo/sitemap.xml;    include /etc/nginx/proxy_params; }
@@ -26,6 +31,19 @@ location ~ ^/(?:en/?)?$|^/(?:en/)?(?:home|shop|docs|legal|partners)/?$|^/(?:en/)
 
 location @oxxila_app {
     rewrite ^ /index.html break;
+}
+
+# Every other address of the app (cart, checkout, sign-in, account, mistyped ones) gets the same index.html, so search
+# engines saw them as copies of one page. Must stay below the public pages above: the first matching rule wins.
+location ~ ^[^.]*$ {
+    add_header X-Robots-Tag "noindex" always;
+    try_files /index.html =404;
+}
+
+# The plain copy of /legal is for Meta's crawler; Google keeps /legal itself.
+location = /legal.html {
+    add_header X-Robots-Tag "googlebot: noindex" always;
+    try_files /legal.html =404;
 }
 
 # Built files carry a hash in their name: a new build has new names, so browsers may keep these for good.
