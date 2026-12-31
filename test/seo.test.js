@@ -63,7 +63,7 @@ test('the offer says what delivery costs, how long it takes and how returns work
   assert.deepEqual(ship.shippingRate, { '@type': 'MonetaryAmount', maxValue: 190, currency: 'EGP' });
   assert.deepEqual([ship.deliveryTime.handlingTime.minValue, ship.deliveryTime.handlingTime.maxValue, ship.deliveryTime.transitTime.maxValue], [1, 2, 4]);
   assert.deepEqual([back.applicableCountry, back.merchantReturnDays, back.merchantReturnLink], ['EG', 14, 'https://www.example.com/en/docs#refund-policy']);
-  assert.ok(!('returnFees' in back), 'the policy does not say who pays, so neither do we');
+  assert.equal(back.returnFees, 'https://schema.org/FreeReturn');
   assert.ok(!('shippingRate' in offer({}).shippingDetails), 'no price is made up');
 });
 

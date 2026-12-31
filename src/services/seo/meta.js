@@ -146,7 +146,7 @@ export const productTexts = (product, lang) => {
   };
 };
 
-/** The returns rule every order follows. Who pays to send it back is not promised, so it is not claimed. */
+/** The returns rule every order follows. The store pays to send it back, as the policy page says (docsContent.ts). */
 const returnPolicyLd = (lang) => ({
   '@type': 'MerchantReturnPolicy',
   applicableCountry: 'EG',
@@ -154,6 +154,7 @@ const returnPolicyLd = (lang) => ({
   returnPolicyCategory: 'https://schema.org/MerchantReturnFiniteReturnWindow',
   merchantReturnDays: RETURN_WINDOW_DAYS,
   returnMethod: 'https://schema.org/ReturnByMail',
+  returnFees: 'https://schema.org/FreeReturn',
   // The section itself: /refund-policy only forwards to it, and search engines are kept off that address.
   merchantReturnLink: `${pageUrl('/docs', lang)}#refund-policy`,
 });
