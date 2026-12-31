@@ -150,6 +150,20 @@ const orderSchema = new mongoose.Schema(
       ),
       default: null,
     },
+    /** The email asking for a review (services/reviewRequests.js). `result`: null = not yet, 'sending', 'sent', 'failed', or why nobody was asked. */
+    reviewRequest: {
+      type: new mongoose.Schema(
+        {
+          result: { type: String, default: null },
+          at: { type: Date, default: null },
+          attempts: { type: Number, default: 0 },
+          nextAt: { type: Date, default: null },
+        },
+        { _id: false }
+      ),
+      default: undefined,
+      select: false,
+    },
     statusUpdatedBy: { type: mongoose.Schema.Types.ObjectId, ref: 'User', default: null },
     // Created by src/scripts/seedTestDeliveredOrders.js — lets `--clean` find and remove them.
     isTestSeed: { type: Boolean, default: false, select: false },
